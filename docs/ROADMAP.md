@@ -1,7 +1,7 @@
 # Roadmap & status
 
 Living plan for Ages of Siege. Update the status column whenever something ships so work can continue on another day.
-Approved by the user on 2026-11-28 (see "Decisions" below). Next big mode after this list: **Evolution mode**.
+Approved by the user on 2026-11-28 (see "Decisions" below). The Raspberry Pi game server is the next multiplayer milestone on the way to **Evolution mode**.
 
 ## Decisions (2026-11-28)
 - **Campaign stars:** ★★★ = no raider reached the Keep, ★★ = up to the level's leak limit, ★ = won with more leaks.
@@ -44,7 +44,22 @@ Public endpoint: Tailscale Funnel `ages-of-siege-pi5.tail20b2a.ts.net:443` → `
 - Snow/marsh ground tint (today only lighting, fog and weather change per chapter).
 - More levels and chapters (Gunpowder era levels once eras exist).
 
-## Next: Evolution mode (not started)
+## Raspberry Pi game server
+
+- **M2 · Party Co-op:** the Kotlin game server (`gameserver/`) runs behind the Node relay (`AOS1 GAME`) on the Pi.
+  Open **Play with a friend → Party 2–4**, create a party, and share the four-character code. Players defend one
+  campaign map and have separate gold. For two players the server pauses on disconnect. With three or four,
+  the connected players can keep fighting, and a returning player replays the server's turn log.
+  A Pixel 7 Pro and the Pi bot completed a live test covering tower placement, pause, rejoin and team results.
+- Build the server distribution and test it with `./gradlew :core:test :gameserver:test :gameserver:installDist`.
+  The installer is `server/install-game-pi.sh`. The game service listens on loopback port 47823.
+- **M1 · Realm matches:** choose **Realm FFA** (2–4 players) or **Realm 2v2** (four players) in the Party lobby.
+  The Pi runs the shared map and marches. The phone runs its own tower-defense base during play. Two-player matches
+  pause on disconnect. With three or four, the Pi resolves attacks on offline players using their last reported defense.
+  A teammate can receive supplies and reinforcements. Players can rejoin with their base during the same app session.
+- **M3 · Verified scores and polish:** verify scores by replaying the command log on the server.
+
+## Evolution mode (not started)
 The user's next request after the five steps: a long-term **city-building mode like Travian**, evolving the city through the
 eras **from medieval to modern times**. Notes for planning (present a plan and get approval first, see
 `docs/GAME_DESIGN.md` → Eras):
@@ -55,8 +70,8 @@ eras **from medieval to modern times**. Notes for planning (present a plan and g
   Gatling → MG Bunker, keeping veterancy) and units, and changes the look of the city.
 - **Time:** design for offline progression (timers keep running while the app is closed). This needs a server-side
   simulation or careful catch-up math in `:core` (deterministic, command-based), which fits the multiplayer plan.
-- **Multiplayer:** a shared world on the Pi with friends: trade, alliances, raids. The relay would grow into an
-  authoritative `:core`-based server (Kotlin/JVM on the Pi), or the Node relay stores the state while phones simulate.
+- **Multiplayer:** a shared world on the Pi with friends: trade, alliances, raids. Reuse the authoritative
+  `:core`-based server (Kotlin/JVM on the Pi) introduced for Party Co-op.
 - **Reuse:** `World`/`RealmView` (map), `BaseGame` (defending raids as tower defense), `Campaign` rival AI, the
   `PlayerProfile` save pattern, and the friends lobby for identities.
 - **Open questions for the user:** separate save or replaces the realm sandbox? How fast are timers (minutes vs hours)?

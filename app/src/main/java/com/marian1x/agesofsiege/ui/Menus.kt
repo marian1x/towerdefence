@@ -260,14 +260,19 @@ fun PauseMenu(c: GameController) {
             Spacer(Modifier.height(8.dp))
             MenuButton("SETTINGS", Modifier.fillMaxWidth()) { c.hud.overlay = Overlay.SETTINGS }
             Spacer(Modifier.height(8.dp))
-            if (battle.race == null) {
+            if (battle.race == null && battle.coop == null) {
                 MenuButton("RESTART BATTLE", Modifier.fillMaxWidth(), danger = true) { c.retryBattle() }
                 Spacer(Modifier.height(8.dp))
             } else if (c.inMatch) {
-                Text("The race keeps running while this menu is open.", color = TextDim, fontSize = 12.sp)
+                Text("The battle keeps running while this menu is open.", color = TextDim, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
             }
-            MenuButton(if (battle.race != null) "LEAVE RACE" else "RETREAT", Modifier.fillMaxWidth()) { c.leaveBattle() }
+            val leave = when {
+                battle.race != null -> "LEAVE RACE"
+                battle.coop != null -> "LEAVE BATTLE"
+                else -> "RETREAT"
+            }
+            MenuButton(leave, Modifier.fillMaxWidth()) { c.leaveBattle() }
             return@GameDialog
         }
         Text("${c.hud.settings.lordName} · ${c.hud.settings.difficulty.label} · ${c.hud.settings.pace.label} pace", color = TextDim, fontSize = 13.sp)

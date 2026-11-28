@@ -370,16 +370,34 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
             if (r.firstWin && s.hasNext) Text("New battle unlocked!", color = Color(0xFF7CFC9A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         s.race?.let { Text(it.text, color = if (it.youWon) Color(0xFF7CFC9A) else Color(0xFFFFB070), fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
+        if (s.mode == LevelMode.COOP) {
+            SectionLabel("Team")
+            val team = s.team
+            if (team == null) Text("Collecting results…", color = TextDim, fontSize = 12.sp)
+            else for (p in team.sortedByDescending { it.kills }) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF000000 or com.marian1x.agesofsiege.game.CoopInfo.COLORS[p.slot.coerceIn(0, 3)].toLong())))
+                    Spacer(Modifier.width(8.dp))
+                    Text(p.name, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("${p.kills} kills · ${p.gold} gold", color = TextDim, fontSize = 12.sp)
+                }
+            }
+        }
         if (s.board != null && !Leaderboards.available(LocalContext.current)) {
             Text("Add a friends lobby to compare scores with friends.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (s.race == null) {
+            if (s.race == null && s.mode != LevelMode.COOP) {
                 MenuButton("RETRY", Modifier.weight(1f), primary = !s.won || (s.stars < 3 && !s.hasNext)) { c.retryBattle() }
             }
             if (s.hasNext) MenuButton("NEXT ▶", Modifier.weight(1f), primary = true) { c.nextLevel() }
-            MenuButton(if (s.race != null || s.mode == LevelMode.DAILY) "DONE" else "MAP", Modifier.weight(1f)) { c.leaveBattle() }
+            val back = when {
+                s.mode == LevelMode.COOP -> "BACK TO PARTY"
+                s.race != null || s.mode == LevelMode.DAILY -> "DONE"
+                else -> "MAP"
+            }
+            MenuButton(back, Modifier.weight(1f), primary = s.mode == LevelMode.COOP) { c.leaveBattle() }
         }
         if (s.board != null) {
             Spacer(Modifier.height(8.dp))

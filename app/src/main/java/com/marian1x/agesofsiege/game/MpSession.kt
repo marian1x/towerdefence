@@ -15,6 +15,8 @@ import com.marian1x.agesofsiege.core.MatchSetup
 import com.marian1x.agesofsiege.core.MpPlayer
 import com.marian1x.agesofsiege.core.NetMsg
 import com.marian1x.agesofsiege.core.Pace
+import com.marian1x.agesofsiege.core.PartyPhase
+import com.marian1x.agesofsiege.core.RealmStart
 import com.marian1x.agesofsiege.core.World
 import com.marian1x.agesofsiege.net.Connection
 import com.marian1x.agesofsiege.net.LanHost
@@ -33,6 +35,8 @@ class MpSession private constructor(
     val isHost: Boolean,
     val myName: String,
     val isOnline: Boolean = false,
+    private val server: PartySession? = null,
+    private val serverSlot: Int = 0,
 ) {
     enum class Phase { CONNECTING, LOBBY, PLAYING, ENDED }
 
@@ -46,8 +50,11 @@ class MpSession private constructor(
         private set
     var connecting by mutableStateOf(false)
         private set
+    var realmPlayers by mutableStateOf<List<MpPlayer>>(emptyList())
+        private set
 
-    private val mySlot get() = if (isHost) 0 else 1
+    private val mySlot get() = if (server != null) serverSlot else if (isHost) 0 else 1
+    val onGameServer get() = server != null
     private var peerName: String? = null
     private var mode = MatchMode.VERSUS
     /** Race: the level the host picked (null = random). */
@@ -76,6 +83,9 @@ class MpSession private constructor(
 
     companion object {
         private const val TIMEOUT_MS = 7000L
+
+        internal fun serverRealm(c: GameController, server: PartySession, start: RealmStart) =
+            MpSession(c, server.isHost, start.setup.players[start.yourSlot].name, true, server, start.yourSlot)
 
         fun host(
             c: GameController,
@@ -144,7 +154,7 @@ class MpSession private constructor(
     }
 
     fun reconnect() {
-        if (isHost || phase == Phase.ENDED || connecting || peerConnected) return
+        if (server != null || isHost || phase == Phase.ENDED || connecting || peerConnected) return
         connecting = true
         status = if (isOnline) "Joining the room…" else "Connecting to $hostAddress…"
         val connected: (Result<Socket>) -> Unit = { result ->
@@ -360,18 +370,57 @@ class MpSession private constructor(
         status = "${peerName ?: "Your friend"} $reason."
     }
 
+    internal fun enterServerRealm(party: PartySession, start: RealmStart): Boolean {
+        if (party !== server || phase == Phase.ENDED || setup?.matchId?.let { it != start.setup.matchId } == true) return false
+        setup = start.setup
+        phase = Phase.PLAYING
+        received = maxOf(received, start.deliveredThrough)
+        nextSequence = maxOf(nextSequence, start.receivedThrough + 1)
+        pending.keys.removeAll { it <= start.receivedThrough }
+        updateRealmPresence(party)
+        pending.values.forEach { party.sendRealm(it) }
+        return true
+    }
+
+    internal fun updateRealmPresence(party: PartySession) {
+        if (party !== server || phase != Phase.PLAYING) return
+        val current = party.party
+        peerConnected = party.online && current?.phase == PartyPhase.BATTLE &&
+            (setup?.players?.size != 2 || current.members.count { it.connected } == 2)
+        status = party.status
+    }
+
+    internal fun onServerRealmMessage(party: PartySession, msg: NetMsg) {
+        if (party !== server || phase != Phase.PLAYING) return
+        when (msg) {
+            is NetMsg.Snapshot -> applyLocal(msg)
+            is NetMsg.Delivery -> receive(msg, party::sendRealm, ::applyLocal)
+            is NetMsg.Ack -> pending.remove(msg.sequence)
+            is NetMsg.Bye -> {
+                phase = Phase.ENDED
+                peerConnected = false
+                status = msg.reason
+            }
+            else -> Unit
+        }
+    }
+
     private fun sendReliably(msg: NetMsg) {
         val delivery = NetMsg.Delivery(nextSequence++, msg)
         pending[delivery.sequence] = delivery
-        if (peerConnected) link?.send(delivery)
+        if (server != null) server.sendRealm(delivery) else if (peerConnected) link?.send(delivery)
     }
 
     private fun receive(from: Connection, delivery: NetMsg.Delivery, apply: (NetMsg) -> Unit) {
+        receive(delivery, from::send, apply)
+    }
+
+    private fun receive(delivery: NetMsg.Delivery, reply: (NetMsg) -> Unit, apply: (NetMsg) -> Unit) {
         if (delivery.sequence == received + 1) {
             apply(delivery.message)
             received = delivery.sequence
         }
-        if (delivery.sequence <= received) from.send(NetMsg.Ack(delivery.sequence))
+        if (delivery.sequence <= received) reply(NetMsg.Ack(delivery.sequence))
     }
 
     private fun applyLocal(msg: NetMsg) {
@@ -379,6 +428,7 @@ class MpSession private constructor(
         when (msg) {
             is NetMsg.Snapshot -> {
                 camp.applySnapshot(msg)
+                if (server != null) realmPlayers = msg.players
                 camp.base.awayTroops += pending.values.sumOf { (it.message as? NetMsg.SendArmy)?.troops?.size ?: 0 }
             }
             is NetMsg.ArmyHome -> {
@@ -387,18 +437,34 @@ class MpSession private constructor(
             }
             is NetMsg.Report -> c.mpReport(msg.text, msg.good)
             is NetMsg.Assault -> camp.base.launchAssault(msg.assaultId, msg.units, msg.hp, msg.from, msg.enemyId)
+            is NetMsg.AssaultCancelled -> camp.base.cancelAssault(msg.assaultId)
+            is NetMsg.RealmPlunder -> {
+                val res = camp.base.res
+                res.gold = (res.gold - msg.amount.gold).coerceAtLeast(0f)
+                res.wood = (res.wood - msg.amount.wood).coerceAtLeast(0f)
+                res.stone = (res.stone - msg.amount.stone).coerceAtLeast(0f)
+            }
             is NetMsg.RaceSend -> c.onRaceAttack(msg)
             else -> Unit
         }
     }
 
     private fun toRealm(msg: NetMsg) {
-        if (isHost) realm?.handle(0, msg) else sendReliably(msg)
+        if (isHost && server == null) realm?.handle(0, msg) else sendReliably(msg)
     }
 
     val running: Boolean get() = phase == Phase.PLAYING && peerConnected
 
     fun tick(dt: Float) {
+        if (server != null) {
+            statusTimer -= dt
+            if (phase == Phase.PLAYING && server.online && statusTimer <= 0f) {
+                statusTimer = 1f
+                val base = c.campaign.base
+                server.sendRealm(NetMsg.Status(mySlot, MatchRules.defenseOf(base), base.troops.size, base.wave))
+            }
+            return
+        }
         val connection = link ?: return
         if (connection.closed || phase == Phase.ENDED) return
         if (SystemClock.elapsedRealtime() - connection.lastHeard > TIMEOUT_MS) {
@@ -448,10 +514,12 @@ class MpSession private constructor(
 
     fun sendSupplies(amount: Cost): String? {
         if (!running) return "Wait for your friend to reconnect"
+        val rules = setup ?: return "No match"
+        val ally = rules.players.firstOrNull { rules.allied(mySlot, it.slot) } ?: return "No ally"
         val res = c.campaign.base.res
         if (!res.canAfford(amount)) return "Not enough resources"
         res.pay(amount)
-        toRealm(NetMsg.Supplies(mySlot, 1 - mySlot, amount))
+        toRealm(NetMsg.Supplies(mySlot, ally.slot, amount))
         return null
     }
 
@@ -459,11 +527,12 @@ class MpSession private constructor(
         if (phase != Phase.PLAYING) return
         val base = c.campaign.base
         val stolen = MatchRules.plunder(base.res, ev.reached)
-        base.res.pay(stolen)
+        if (server == null) base.res.pay(stolen)
         toRealm(NetMsg.AssaultResult(ev.assaultId, ev.total, ev.killed, ev.reached, stolen))
     }
 
     fun close() {
+        server?.leaveParty()
         if (phase == Phase.ENDED) return
         val goodbye = if (phase == Phase.PLAYING && peerConnected) NetMsg.Bye("left the match") else null
         phase = Phase.ENDED

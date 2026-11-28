@@ -1,6 +1,6 @@
 import { createLobby, KEY_PATTERN, matchesKey } from './lobby.mjs';
 import { createScores } from './scores.mjs';
-import { createServer } from 'node:net';
+import { connect as connectTcp, createServer } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
 const ROOM_PATTERN = /^[a-f0-9]{32}$/;
@@ -8,7 +8,7 @@ const MAX_HANDSHAKE_BYTES = 256;
 const MAX_ROOMS = 8;
 const HANDSHAKE_TIMEOUT_MS = 5000;
 
-export function createRelay(hostKey, lobbyKey, scoresFile = null) {
+export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 47823) {
     if (!KEY_PATTERN.test(hostKey ?? '')) {
         throw new Error('Set AGES_OF_SIEGE_HOST_KEY to a random 32–128 character key.');
     }
@@ -70,6 +70,30 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null) {
                 const error = lobby.attach(socket, code, key);
                 if (error) reject(error);
                 else clearTimeout(handshakeTimeout);
+                return;
+            }
+            if (command === 'GAME' && key === undefined) {
+                // Friends only: forward to the Kotlin game server on this machine (co-op battles, later the shared world).
+                if (!lobbySecret) reject('lobby-unavailable');
+                else if (!matchesKey(code, lobbySecret)) reject('lobby-key');
+                else {
+                    clearTimeout(handshakeTimeout);
+                    const upstream = connectTcp(gamePort, '127.0.0.1');
+                    let ready = false;
+                    upstream.setNoDelay(true);
+                    upstream.once('connect', () => {
+                        ready = true;
+                        socket.write('READY\n');
+                        socket.pipe(upstream);
+                        upstream.pipe(socket);
+                    });
+                    upstream.on('error', () => {
+                        if (!ready) socket.end('ERROR game-unavailable\n');
+                        else socket.destroy();
+                    });
+                    upstream.on('close', () => socket.destroy());
+                    socket.on('close', () => upstream.destroy());
+                }
                 return;
             }
             if (command === 'SCORES' && key === undefined) {
@@ -134,6 +158,7 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const dataDir = process.env.STATE_DIRECTORY ?? process.env.AGES_OF_SIEGE_DATA ?? '.';
-    const server = createRelay(process.env.AGES_OF_SIEGE_HOST_KEY, process.env.AGES_OF_SIEGE_LOBBY_KEY, `${dataDir}/scores.json`);
+    const gamePort = Number(process.env.AOS_GAME_PORT ?? 47823);
+    const server = createRelay(process.env.AGES_OF_SIEGE_HOST_KEY, process.env.AGES_OF_SIEGE_LOBBY_KEY, `${dataDir}/scores.json`, gamePort);
     server.listen(47822, '127.0.0.1', () => console.log('Game relay listening on 127.0.0.1:47822'));
 }

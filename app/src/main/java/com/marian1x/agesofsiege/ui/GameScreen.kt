@@ -150,6 +150,7 @@ fun GameScreen(c: GameController) {
         }
         if (hud.screen != Screen.MENU) {
             WaitingForFriend(c)
+            if (hud.screen == Screen.GAME) CoopWaiting(c)
             Toasts(c)
         }
     }
@@ -277,6 +278,7 @@ private fun Hud(c: GameController) {
             }
             MatchBadge(c, Modifier.padding(top = 6.dp))
             RacePanel(c, Modifier.padding(top = 6.dp))
+            TeamPanel(c, Modifier.padding(top = 6.dp))
         }
         // Top-center wave banner.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -604,6 +606,9 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                 Text("✕", color = TextDim, fontSize = 16.sp, modifier = Modifier.clickable { c.deselect() }.padding(4.dp))
             }
             if (s.maxLevel > 1) Text("Level ${s.level}/${s.maxLevel}", color = TextDim, fontSize = 12.sp)
+            s.ownerName?.let { owner ->
+                Text(if (s.mine) "Built by you" else "Built by $owner", color = Color(0xFF000000 or s.ownerColor.toLong()), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
             Spacer(Modifier.height(4.dp))
             Text(s.stats, color = Color.White, fontSize = 12.sp)
             if (s.kind == StructureKind.TOWER) {
@@ -624,11 +629,11 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                 val specialization = s.specialization
                 if (specialization != null) {
                     Text("${specialization.label} · ${specialization.benefit}", color = Gold, fontSize = 11.sp)
-                } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support) {
+                } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine) {
                     Spacer(Modifier.height(5.dp))
                     NavButton("SPECIALIZE") { c.hud.overlay = Overlay.SPECIALIZATION }
                 }
-                if (!s.support) {
+                if (!s.support && s.mine) {
                     Spacer(Modifier.height(6.dp))
                     Text("TARGET", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -644,7 +649,7 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                     }
                 }
             }
-            if (s.kind != StructureKind.KEEP) {
+            if (s.kind != StructureKind.KEEP && s.mine) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val up = s.upgradeCost

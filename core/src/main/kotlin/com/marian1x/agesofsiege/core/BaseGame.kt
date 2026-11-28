@@ -1,7 +1,6 @@
 package com.marian1x.agesofsiege.core
 
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -28,6 +27,9 @@ class Structure(
     /** Seconds since last shot – lets the renderer animate recoil. */
     var sinceShot = 99f
     var invested = Cost()
+    /** Player slot that built it (co-op battles); 0 otherwise. */
+    var owner = 0
+        internal set
     var specialization: TowerSpecialization? = null
         internal set
     var priority = TargetPriority.FIRST
@@ -106,6 +108,8 @@ class Troop(
     /** Where a summoned soldier guards (NaN = the Keep's rally point). */
     var homeX = Float.NaN
     var homeY = Float.NaN
+    /** Player slot whose ability summoned it (kill gold goes there). */
+    var owner = 0
     val summoned get() = ttl >= 0f
     val rank get() = Content.rankFor(xp)
     fun toData() = TroopData(def.id, hp, xp, kills)
@@ -139,7 +143,17 @@ class Projectile(
     var progress = 0f
 }
 
-class PendingVolley(val x: Float, val y: Float, var timer: Float, val damage: Float)
+class PendingVolley(val x: Float, val y: Float, var timer: Float, val damage: Float, val owner: Int = 0)
+
+/**
+ * Deterministic trigonometry: [StrictMath] gives bit-identical results on every JVM and Android device,
+ * which lockstep multiplayer needs (kotlin.math may use faster, platform-dependent intrinsics).
+ */
+internal object Det {
+    fun sin(a: Float) = StrictMath.sin(a.toDouble()).toFloat()
+    fun cos(a: Float) = StrictMath.cos(a.toDouble()).toFloat()
+    fun atan2(y: Float, x: Float) = StrictMath.atan2(y.toDouble(), x.toDouble()).toFloat()
+}
 
 class TarPit(val x: Float, val y: Float, var timer: Float)
 
@@ -160,6 +174,9 @@ class BattleStats {
     var towersBuilt = 0
     var wallsBuilt = 0
     var earlyCallSeconds = 0
+    /** Co-op battles: kills and gold earned per player slot. */
+    val killsByPlayer = IntArray(4)
+    val goldByPlayer = IntArray(4)
 }
 
 sealed class GameEvent {
@@ -201,16 +218,26 @@ sealed class GameEvent {
     data class MilitiaGone(val troopId: Int, val x: Float, val y: Float) : GameEvent()
 }
 
-/** Every player action is a command. A server can later validate the same commands. */
+/** Every player action is a command. Co-op battles send them over the network and the server validates them. */
+@kotlinx.serialization.Serializable
 sealed class Command {
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("place")
     data class Place(val defId: String, val x: Int, val y: Int) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("upgrade")
     data class Upgrade(val structureId: Int) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("specialize")
     data class Specialize(val structureId: Int, val specialization: TowerSpecialization) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("sell")
     data class Sell(val structureId: Int) : Command()
-    object StartWave : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("wave")
+    data object StartWave : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("volley")
     data class CastVolley(val x: Float, val y: Float) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("cast")
     data class CastAbility(val ability: Ability, val x: Float, val y: Float) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("priority")
     data class SetPriority(val structureId: Int, val priority: TargetPriority) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("recruit")
     data class Recruit(val unitId: String) : Command()
 }
 
@@ -249,13 +276,21 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val goldOnly = setup != null
     /** Road levels: raiders stay on the road, towers go on the grass beside it. */
     val roadsOnly = level?.roads == true
+    /** Players sharing this battlefield (co-op battles), each with their own gold. */
+    val playerCount: Int = (setup?.players ?: 1).coerceIn(1, 4)
 
-    val res = MutableRes(
+    private fun startPurse() = MutableRes(
         if (setup == null) Content.startResources else Cost(
             gold = (setup.level.startGold * (1f + 0.08f * setup.perk("war_chest")) *
-                (if (setup.has(BattleModifier.LEAN)) 0.7f else 1f)).toInt(),
+                (if (setup.has(BattleModifier.LEAN)) 0.7f else 1f) * (if (playerCount > 1) 0.75f else 1f)).toInt(),
         ),
     )
+
+    /** Gold (and wood/stone in the realm) of each player. */
+    val purses: Array<MutableRes> = Array(playerCount) { startPurse() }
+    /** The first (or only) player's resources. */
+    val res: MutableRes get() = purses[0]
+    fun purse(player: Int): MutableRes = purses[player.coerceIn(0, playerCount - 1)]
     val structures = LinkedHashMap<Int, Structure>()
     val enemies = ArrayList<Enemy>()
     val projectiles = ArrayList<Projectile>()
@@ -319,8 +354,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         private set
     val stars: Int get() = if (outcome == Outcome.WON) level?.starsFor(leaks) ?: 0 else 0
 
-    private val cooldowns = HashMap<Ability, Float>()
-    fun cooldown(a: Ability) = cooldowns[a] ?: 0f
+    private val cooldowns = Array(playerCount) { HashMap<Ability, Float>() }
+    fun cooldown(a: Ability, player: Int = 0) = cooldowns[player.coerceIn(0, playerCount - 1)][a] ?: 0f
     fun cooldownMax(a: Ability): Float {
         var c = a.cooldown
         if (setup != null) {
@@ -472,7 +507,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     // ---------------------------------------------------------------- commands
 
-    fun canPlace(defId: String, x: Int, y: Int): String? {
+    fun canPlace(defId: String, x: Int, y: Int, player: Int = 0): String? {
+        val res = purse(player)
         if (!inBounds(x, y)) return "Outside the base"
         val i = idx(x, y)
         if (occupant[i] >= 0) return "Tile is occupied"
@@ -520,11 +556,30 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     fun specializationCost(): Cost = price(Content.specializationCost)
 
-    fun execute(cmd: Command): CommandResult {
+    /** Rejects actions on another player's structure in co-op battles. */
+    private fun notYours(s: Structure?, player: Int): Boolean = s != null && playerCount > 1 && s.kind != StructureKind.KEEP && s.owner != player
+
+    /**
+     * Runs a player action. [player] is the slot in a co-op battle (0 otherwise): it pays from that player's
+     * purse and may only change that player's own towers.
+     */
+    fun execute(cmd: Command, player: Int = 0): CommandResult {
         if (outcome != null) return CommandResult.Rejected("The battle is over")
+        if (player !in 0 until playerCount) return CommandResult.Rejected("Unknown player")
+        val res = purses[player]
+        if (cmd is Command.Upgrade || cmd is Command.Sell || cmd is Command.Specialize || cmd is Command.SetPriority) {
+            val id = when (cmd) {
+                is Command.Upgrade -> cmd.structureId
+                is Command.Sell -> cmd.structureId
+                is Command.Specialize -> cmd.structureId
+                is Command.SetPriority -> cmd.structureId
+                else -> -1
+            }
+            if (notYours(structures[id], player)) return CommandResult.Rejected("That tower belongs to an ally")
+        }
         return when (cmd) {
             is Command.Place -> {
-                val err = canPlace(cmd.defId, cmd.x, cmd.y)
+                val err = canPlace(cmd.defId, cmd.x, cmd.y, player)
                 if (err != null) CommandResult.Rejected(err) else {
                     val kind = when {
                         Content.isBuilding(cmd.defId) -> StructureKind.BUILDING
@@ -535,6 +590,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     res.pay(cost)
                     val s = Structure(nextId++, kind, cmd.defId, cmd.x, cmd.y)
                     s.invested = cost
+                    s.owner = player
                     s.perkDamage = perkDamageFor(cmd.defId)
                     addStructure(s)
                     recomputeFlow()
@@ -600,12 +656,13 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     res.gold += bonus
                     stats.earlyCallSeconds += bonus
                     stats.goldEarned += bonus
+                    stats.goldByPlayer[player] += bonus
                     startWave()
                     CommandResult.Ok
                 }
             }
-            is Command.CastVolley -> execute(Command.CastAbility(Ability.VOLLEY, cmd.x, cmd.y))
-            is Command.CastAbility -> castAbility(cmd.ability, cmd.x, cmd.y)
+            is Command.CastVolley -> execute(Command.CastAbility(Ability.VOLLEY, cmd.x, cmd.y), player)
+            is Command.CastAbility -> castAbility(cmd.ability, cmd.x, cmd.y, player)
             is Command.Recruit -> {
                 val def = Content.unit(cmd.unitId)
                 when {
@@ -633,14 +690,15 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
     }
 
-    private fun castAbility(a: Ability, x: Float, y: Float): CommandResult {
+    private fun castAbility(a: Ability, x: Float, y: Float, player: Int): CommandResult {
         if (!abilityAllowed(a)) return CommandResult.Rejected("${a.label} is not available here")
-        if (cooldown(a) > 0f) return CommandResult.Rejected("${a.label} recharging")
-        cooldowns[a] = cooldownMax(a)
+        if (cooldown(a, player) > 0f) return CommandResult.Rejected("${a.label} recharging")
+        if (!x.isFinite() || !y.isFinite()) return CommandResult.Rejected("Invalid target")
+        cooldowns[player][a] = cooldownMax(a)
         stats.abilitiesUsed++
         when (a) {
             Ability.VOLLEY -> {
-                volleys += PendingVolley(x, y, Content.VOLLEY_DELAY, 40f + 6f * wave)
+                volleys += PendingVolley(x, y, Content.VOLLEY_DELAY, 40f + 6f * wave, player)
                 events += GameEvent.VolleyCast(x, y)
             }
             Ability.TAR -> {
@@ -653,6 +711,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     val ox = (k - 1) * 0.45f
                     val t = Troop(nextId++, Content.militia, x + ox, y - 0.3f, Content.militia.hp * hpMult, 0, 0)
                     t.ttl = Content.MILITIA_SECONDS
+                    t.owner = player
                     t.homeX = x + ox
                     t.homeY = y + if (k == 1) 0.35f else 0f
                     troops += t
@@ -670,7 +729,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         time += DT
         tick++
         produce()
-        for (a in Ability.entries) cooldowns[a]?.let { if (it > 0f) cooldowns[a] = max(0f, it - DT) }
+        for (cd in cooldowns) for (a in Ability.entries) cd[a]?.let { if (it > 0f) cd[a] = max(0f, it - DT) }
         when (phase) {
             Phase.PREP -> {
                 countdown -= DT
@@ -744,6 +803,13 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         events += GameEvent.AssaultStarted(assaultId, units, from)
     }
 
+    fun cancelAssault(assaultId: Int) {
+        assaults.remove(assaultId)
+        assaultQueue.removeAll { it.assaultId == assaultId }
+        enemies.removeAll { it.assaultId == assaultId }
+        events.removeAll { it is GameEvent.AssaultStarted && it.assaultId == assaultId }
+    }
+
     private fun stepAssaults() {
         if (assaultQueue.isEmpty()) return
         val it = assaultQueue.iterator()
@@ -771,7 +837,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     private fun waveCleared() {
         val reward = level?.waveReward(wave) ?: Content.waveReward(wave)
-        res.gold += reward
+        for ((p, purse) in purses.withIndex()) {
+            purse.gold += reward
+            stats.goldByPlayer[p] += reward
+        }
         stats.goldEarned += reward
         events += GameEvent.WaveCleared(wave, reward)
         bestWave = max(bestWave, wave)
@@ -819,7 +888,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     /** HP of a raider of [def] spawned in wave [w]. */
     private fun spawnHp(def: EnemyDef, w: Int): Float {
         val s = setup ?: return def.hp * Content.waveHpScale(w) * hpModifier
-        var m = s.level.hpFor(w)
+        var m = s.level.hpFor(w) * (1f + 0.55f * (playerCount - 1))
         if (s.mode == LevelMode.HEROIC) m *= 1.3f
         if (s.has(BattleModifier.ARMORED)) m *= 1.25f
         return def.hp * m
@@ -832,7 +901,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     /** Levels pay more per kill: gold is the only income there. */
     private val bountyMult: Float = if (setup == null) 1f else
-        1.35f * (1f + 0.08f * setup.perk("plunder")) * (if (setup.has(BattleModifier.GOLD_RUSH)) 1.5f else 1f)
+        1.35f * (1f + 0.08f * setup.perk("plunder")) * (if (setup.has(BattleModifier.GOLD_RUSH)) 1.5f else 1f) *
+            (1f + 0.5f * (setup.players.coerceIn(1, 4) - 1))
 
     /** Just outside the map edge next to a gate, so raiders "march in". */
     private fun spawnPoint(g: Pair<Int, Int>): Pair<Float, Float> {
@@ -938,14 +1008,14 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 }
                 e.x += dx / len * speed
                 e.y += dy / len * speed
-                e.heading = atan2(dx, dy)
+                e.heading = Det.atan2(dx, dy)
                 continue
             }
             // Blocked by a soldier: stop and fight.
             val foe = troops.firstOrNull { it.alive && dist(it.x, it.y, e.x, e.y) < 0.7f }
             if (foe != null) {
                 e.engaged = true
-                e.heading = atan2(foe.x - e.x, foe.y - e.y)
+                e.heading = Det.atan2(foe.x - e.x, foe.y - e.y)
                 if (e.attackCd > 0f) e.attackCd -= DT else {
                     e.attackCd = 1f
                     foe.hp -= e.def.damage
@@ -1023,7 +1093,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 val m = min(speed, len)
                 e.x += dx / len * m
                 e.y += dy / len * m
-                e.heading = atan2(dx, dy)
+                e.heading = Det.atan2(dx, dy)
             }
         }
     }
@@ -1102,7 +1172,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 }
             }
             if (target != null) {
-                t.heading = atan2(target.x - t.x, target.y - t.y)
+                t.heading = Det.atan2(target.x - t.x, target.y - t.y)
                 if (best > t.def.range) {
                     moveToward(t, target.x, target.y)
                 } else if (t.cooldown <= 0f) {
@@ -1115,7 +1185,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                             t.x, t.y, target.x, target.y, 11f,
                         )
                     } else {
-                        val dealt = damage(target, dmg, t.def.damageType, null, t)
+                        val dealt = damage(target, dmg, t.def.damageType, null, t, payer = t.owner)
                         events += GameEvent.Hit(target.x, target.y, dealt, t.def.damageType, 0f)
                     }
                 }
@@ -1134,7 +1204,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         val m = min(t.def.speed * DT, len)
         t.x += dx / len * m
         t.y += dy / len * m
-        t.heading = atan2(dx, dy)
+        t.heading = Det.atan2(dx, dy)
         t.moving = true
     }
 
@@ -1174,7 +1244,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 }
             }
             if (target == null) continue
-            s.aim = atan2(target.x - s.cx, target.y - s.cy)
+            s.aim = Det.atan2(target.x - s.cx, target.y - s.cy)
             if (s.cooldown > 0f) continue
             s.cooldown = 1f / s.towerFireRate
             s.sinceShot = 0f
@@ -1224,17 +1294,18 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     private fun impact(p: Projectile) {
         val owner = structures[p.ownerId]
         val troopOwner = if (owner == null) troops.firstOrNull { it.id == p.ownerId } else null
+        val payer = owner?.owner ?: troopOwner?.owner ?: 0
         if (p.splash > 0f) {
             for (e in enemies) if (e.alive && dist(e.x, e.y, p.x, p.y) <= p.splash) {
                 if (p.groundOnly && e.def.flying) continue
                 val dmg = p.damage * (1f - e.def.splashResist)
-                damage(e, dmg, p.type, owner, visual = p.visual)
+                damage(e, dmg, p.type, owner, visual = p.visual, payer = payer)
                 e.slowTimer = max(e.slowTimer, p.chillSeconds)
             }
             events += GameEvent.Hit(p.x, p.y, p.damage.toInt(), p.type, p.splash, p.visual)
         } else {
             val t = enemies.firstOrNull { it.id == p.targetId && it.alive } ?: return
-            val dealt = damage(t, p.damage, p.type, owner, troopOwner, p.visual)
+            val dealt = damage(t, p.damage, p.type, owner, troopOwner, p.visual, payer)
             t.slowTimer = max(t.slowTimer, p.chillSeconds)
             events += GameEvent.Hit(t.x, t.y, dealt, p.type, 0f, p.visual)
         }
@@ -1246,7 +1317,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             val v = it.next()
             v.timer -= DT
             if (v.timer > 0f) continue
-            for (e in enemies) if (e.alive && dist(e.x, e.y, v.x, v.y) <= Content.VOLLEY_RADIUS) damage(e, v.damage, DamageType.PIERCE, null)
+            for (e in enemies) if (e.alive && dist(e.x, e.y, v.x, v.y) <= Content.VOLLEY_RADIUS) damage(e, v.damage, DamageType.PIERCE, null, payer = v.owner)
             events += GameEvent.VolleyImpact(v.x, v.y)
             it.remove()
         }
@@ -1261,7 +1332,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
     }
 
-    private fun damage(e: Enemy, raw: Float, type: DamageType, owner: Structure?, troop: Troop? = null, visual: String = ""): Int {
+    private fun damage(e: Enemy, raw: Float, type: DamageType, owner: Structure?, troop: Troop? = null, visual: String = "", payer: Int = 0): Int {
         var dealt = raw * Content.damageMultiplier(type, e.def.armor)
         // Combo: fire on a chilled raider shatters the ice.
         if (visual == "brazier" && e.slowTimer > 0f) {
@@ -1275,8 +1346,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             e.alive = false
             if (e.assaultId != 0) assaultOutcome(e.assaultId, killed = true)
             val bounty = (e.def.bounty * bountyMult).roundToInt()
-            res.gold += bounty
+            val p = payer.coerceIn(0, playerCount - 1)
+            purses[p].gold += bounty
             stats.goldEarned += bounty
+            stats.goldByPlayer[p] += bounty
+            stats.killsByPlayer[p]++
             stats.kills++
             stats.killScore += bounty * 10
             stats.killsByType[e.def.id] = (stats.killsByType[e.def.id] ?: 0) + 1
@@ -1299,7 +1373,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 repeat(e.def.splitCount) { k ->
                     val a = k * 2.094f
                     val c = Enemy(
-                        nextId++, cd, e.x + kotlin.math.sin(a) * 0.3f, e.y + kotlin.math.cos(a) * 0.3f,
+                        nextId++, cd, e.x + Det.sin(a) * 0.3f, e.y + Det.cos(a) * 0.3f,
                         spawnHp(cd, wave), rng.range(-0.28f, 0.28f),
                     )
                     c.lastTile = e.lastTile
@@ -1327,6 +1401,23 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         val copy = ArrayList(events)
         events.clear()
         return copy
+    }
+
+    /**
+     * Fingerprint of the whole battle state. Lockstep players compare it to detect a desync
+     * (every phone must compute exactly the same battle).
+     */
+    fun stateHash(): Long {
+        var h = 1125899906842597L
+        fun mix(v: Long) { h = 31 * h + v }
+        fun mix(f: Float) = mix(f.toRawBits().toLong())
+        mix(tick.toLong()); mix(wave.toLong()); mix(keepHp.toLong()); mix(leaks.toLong()); mix(countdown)
+        for (p in purses) { mix(p.gold); mix(p.wood); mix(p.stone) }
+        for (s in structures.values) { mix(s.id.toLong()); mix(s.level.toLong()); mix(s.xp.toLong()); mix(s.cooldown) }
+        for (e in enemies) { mix(e.id.toLong()); mix(e.x); mix(e.y); mix(e.hp) }
+        for (t in troops) { mix(t.id.toLong()); mix(t.x); mix(t.y); mix(t.hp) }
+        for (p in projectiles) { mix(p.id.toLong()); mix(p.x); mix(p.y) }
+        return h
     }
 
     // ---------------------------------------------------------------- save / load

@@ -67,6 +67,7 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
     private val pathMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
 
     private val poiModels = HashMap<Int, Model>()
+    private val capitalModels = HashMap<Int, Model>()
     private var homeModel: Model? = null
     private var allyModel: Model? = null
 
@@ -150,7 +151,7 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
         val world = camp.world
         buildHeights(world)
         addStatic(buildTerrain(world), r3d.litInstance(0xFFFFFF), shadows = false)
-        addStatic(buildScenery(world), r3d.litInstance(0xFFFFFF), shadows = true)
+        addStatic(buildScenery(camp), r3d.litInstance(0xFFFFFF), shadows = true)
         addStatic(buildWater(), r3d.waterMaterial.createInstance(), shadows = false, y = WATER_Y)
         fogExplored = -1
     }
@@ -176,6 +177,8 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
         pathKey = ""
         for (m in poiModels.values) models.release(m)
         poiModels.clear()
+        for (m in capitalModels.values) models.release(m)
+        capitalModels.clear()
         homeModel?.let { models.release(it) }; homeModel = null
         allyModel?.let { models.release(it) }; allyModel = null
         for (a in armies.values) a.models.forEach { models.release(it) }
@@ -245,12 +248,15 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
     }
 
     /** Forests, lone trees, bushes and mountain rocks – one merged mesh. */
-    private fun buildScenery(world: World): MeshBuilder {
+    private fun buildScenery(camp: Campaign): MeshBuilder {
+        val world = camp.world
         val b = MeshBuilder()
         val rnd = Random(world.seed)
         val blocked = HashSet<Int>()
         for (p in world.pois) blocked += world.idx(p.x, p.y)
-        for (h in listOfNotNull(world.home, world.allyHome, world.rivalHome)) for (dy in -1..1) for (dx in -1..1) {
+        val homes = camp.mp?.takeIf { it.setup.realmFormat != null }?.players?.map { it.home }
+            ?: listOfNotNull(world.home, world.allyHome, world.rivalHome)
+        for (h in homes) for (dy in -1..1) for (dx in -1..1) {
             val hx = h.first + dx; val hy = h.second + dy
             if (world.inBounds(hx, hy)) blocked += world.idx(hx, hy)
         }
@@ -396,6 +402,18 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
                 r3d.setTransform(it.root, cx, heightAt(cx, cz), cz, yaw = 0.4f, scale = 0.95f)
             }
         }
+        val view = camp.mp
+        if (view != null && view.setup.realmFormat != null) {
+            for (p in view.players) {
+                if (p.slot == view.mySlot || p.slot in capitalModels) continue
+                val enemy = view.isOpponent(p.slot)
+                capitalModels[p.slot] = models.acquire(if (enemy) "realm_rival_castle" else "keep", if (enemy) 4 else 1, r3d.realmScene).also {
+                    val cx = cellCenter(p.homeX)
+                    val cz = cellCenter(p.homeY)
+                    r3d.setTransform(it.root, cx, heightAt(cx, cz), cz, scale = 1.05f)
+                }
+            }
+        }
         for (p in world.pois) {
             val visible = (world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact)) &&
                 !(p.cleared && (p.kind == PoiKind.CACHE || p.kind == PoiKind.CAMP))
@@ -438,7 +456,7 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
         for (e in camp.expeditions) {
             alive += e.id
             val army = armies.getOrPut(e.id) {
-                val enemy = camp.mp?.let { it.mode == com.marian1x.agesofsiege.core.MatchMode.VERSUS && e.owner != it.mySlot } == true
+                val enemy = camp.mp?.isOpponent(e.owner) == true
                 val defs = e.troops.take(3).map { if (enemy) "rival" else soldierModel(it.defId) }.ifEmpty { listOf(if (enemy) "rival" else "swordsman") }
                 Army(defs.map { models.acquire(it, 4, r3d.realmScene) })
             }
@@ -454,7 +472,7 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
             // Enemy armies stay hidden under your fog of war.
             val view = camp.mp
             val hereCell = e.path[e.progress.toInt().coerceIn(0, e.path.size - 1)]
-            val hidden = view != null && e.owner != view.mySlot && view.mode == com.marian1x.agesofsiege.core.MatchMode.VERSUS &&
+            val hidden = view?.isOpponent(e.owner) == true &&
                 !camp.world.isExplored(hereCell % World.W, hereCell / World.W)
             army.models.forEachIndexed { k, m ->
                 if (hidden) {

@@ -91,6 +91,7 @@ internal fun Socket.expectReply(expected: String) {
         "ERROR lobby-full" -> RelayException("This lobby is full.")
         "ERROR room-unavailable" -> RelayException("This room is unavailable. Ask the host to check the invite.")
         "ERROR invalid-request" -> RelayException("The game server is out of date. Update it with server/install-pi.sh.", retryable = false)
+        "ERROR game-unavailable" -> RelayException("The game server isn't running right now.")
         else -> RelayException("Invalid response from the relay.", retryable = false)
     }
 }
@@ -164,3 +165,18 @@ internal fun joinRelay(invite: RelayInvite, complete: (Result<Socket>) -> Unit) 
 }
 
 internal fun onlineConnectionError(error: Throwable) = relayError(error)
+
+/** Opens a TLS connection to the Kotlin game server behind the relay (friends only: needs the lobby key). */
+internal fun connectGameServer(endpoint: RelayEndpoint, lobbyKey: String, complete: (Result<Socket>) -> Unit) {
+    thread(name = "net-game-connect", isDaemon = true) {
+        val raw = Socket()
+        val result = runCatching {
+            openSocket(raw, endpoint).apply {
+                relayRequest("GAME $lobbyKey")
+                expectReply("READY")
+                soTimeout = 0
+            }
+        }.onFailure { runCatching { raw.close() } }
+        relayMain.post { complete(result) }
+    }
+}

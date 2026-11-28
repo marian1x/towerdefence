@@ -79,6 +79,10 @@ data class SelectedInfo(
     val priority: TargetPriority = TargetPriority.FIRST,
     val support: Boolean = false,
     val specCost: Cost = Content.specializationCost,
+    /** Co-op: who built it, and whether it is yours to upgrade or sell. */
+    val ownerName: String? = null,
+    val ownerColor: Int = 0,
+    val mine: Boolean = true,
 )
 
 data class Toast(val id: Long, val text: String, val color: Long)
@@ -167,6 +171,10 @@ class HudState {
     var leaderboardTitle by mutableStateOf("")
     var race by mutableStateOf<RaceInfo?>(null)
     var raceVersion by mutableIntStateOf(0)
+    /** Co-op battle on the game server (team, my slot), or null. */
+    var coop by mutableStateOf<CoopInfo?>(null)
+    /** True when no turns arrived for a while in a co-op battle (someone away or a bad connection). */
+    var coopWaiting by mutableStateOf(false)
 }
 
 /** Where a camera looks from: orbit target, distance, pitch and yaw. One per view (base / realm). */
@@ -309,6 +317,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         get() {
             val b = battle
             if (b != null && (b.intro > 0f || b.finished || hud.screen != Screen.GAME)) return false
+            if (b?.coop != null) return true // co-op battles are paced by the server's turns
             if (inMatch) return mp?.running == true
             return (hud.screen == Screen.GAME || hud.screen == Screen.WORLD) && !hud.paused &&
                 (hud.overlay == Overlay.NONE || hud.overlay == Overlay.ARMY)
@@ -416,10 +425,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun startDaily() = startBattle(DailyChallenge.forDay(today()))
 
-    private fun startBattle(setup: BattleSetup, seed: Long = System.nanoTime() and 0xffffff, race: RaceInfo? = null) {
+    private fun startBattle(setup: BattleSetup, seed: Long = System.nanoTime() and 0xffffff, race: RaceInfo? = null, coop: CoopInfo? = null) {
         if (battle == null && campaign.mp == null) save() // keep the realm safe
         clearVisuals()
-        battle = LevelBattle(setup, BaseGame(seed, setup), race)
+        battle = LevelBattle(setup, BaseGame(seed, setup), race, coop)
+        hud.coop = coop
         hud.race = race
         buildWorld()
         hud.selected = null
@@ -461,11 +471,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         startLevel(next, LevelMode.NORMAL)
     }
 
-    /** Leaves the battle (to the campaign map, or the menu after a Daily/Race). */
+    /** Leaves the battle (to the campaign map, or the menu after a Daily/Race, or back to the party). */
     fun leaveBattle() {
         val b = battle ?: return
         endBattle()
         when {
+            b.coop != null -> {
+                if (!b.finished) party?.leaveParty()
+                hud.screen = Screen.MENU
+                hud.overlay = Overlay.MULTIPLAYER
+            }
             b.race != null -> {
                 mp?.close()
                 mp = null
@@ -483,6 +498,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         clearVisuals()
         battle = null
         hud.race = null
+        hud.coop = null
         hud.summary = null
         buildWorld()
         r3d.camTargetX = 14f
@@ -509,7 +525,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             LevelMode.DAILY -> DailyChallenge.boardId(today())
             LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON -> if (won) "level-${b.level.id}-${b.mode.name.lowercase()}" else null
             LevelMode.ENDLESS -> "endless-${b.level.id}"
-            LevelMode.RACE -> null
+            LevelMode.RACE, LevelMode.COOP -> null
         }
         if (board != null) Leaderboards.submit(context, board, playerName(), score, g.stars, g.wave)
         hud.summary = BattleSummary(
@@ -518,6 +534,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             hasNext = won && b.mode == LevelMode.NORMAL && Levels.next(b.level.id)?.let { profile.isUnlocked(it) } == true,
             board = board,
             race = b.race?.let { raceResult(it) },
+            team = b.coop?.team,
+            teamNames = b.coop?.names.orEmpty(),
         )
         if (b.race != null) mp?.raceStatus(g, force = true)
         if (won) {
@@ -571,6 +589,143 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.leaderboardId = board
         hud.leaderboardTitle = title
         hud.overlay = Overlay.LEADERBOARD
+    }
+
+    // ------------------------------------------------------------ co-op battles (game server on the Pi)
+
+    /** The link to the game server (party of up to 4), or null. */
+    var party by mutableStateOf<PartySession?>(null)
+        private set
+
+    fun openParty(): PartySession {
+        party?.let { if (it.state != PartySession.State.CLOSED) return it }
+        return PartySession(this, context, playerName()).also { party = it }
+    }
+
+    fun closeParty() {
+        party?.close()
+        party = null
+    }
+
+    internal fun partyMessage(text: String, error: Boolean) = toast(text, if (error) 0xFFFFB0A0 else 0xFF9FD8FF)
+
+    /** This phone's player slot in a co-op battle (0 otherwise). */
+    val mySlot: Int get() = battle?.coop?.slot ?: 0
+
+    internal fun beginCoopBattle(session: PartySession, msg: com.marian1x.agesofsiege.core.BattleStart) {
+        party = session
+        val current = battle?.coop
+        if (current != null && current.battleId == msg.battleId) return // rejoining: the turn log follows
+        val setup = com.marian1x.agesofsiege.core.Lockstep.setup(msg.levelId, msg.names.size) ?: return
+        startBattle(setup, seed = msg.seed, coop = CoopInfo(msg.battleId, msg.seed, msg.yourSlot, msg.names))
+        val others = msg.names.filterIndexed { i, _ -> i != msg.yourSlot }
+        toast(if (others.isEmpty()) "Co-op battle (solo)" else "Co-op with ${others.joinToString()} – everyone has their own gold!", 0xFF7CFC9A)
+    }
+
+    internal fun onCoopTurn(t: com.marian1x.agesofsiege.core.NetMsg.Turn) {
+        val co = battle?.coop ?: return
+        if (t.turn < co.nextTurn && !co.rebuilding) return
+        co.turns.addLast(t)
+        co.quiet = 0f
+    }
+
+    /** Rebuild the battle by replaying the server's log (rejoin or desync), in the background. */
+    internal fun onCoopLog(log: com.marian1x.agesofsiege.core.BattleLog) {
+        val b = battle ?: return
+        val co = b.coop ?: return
+        if (log.battleId != co.battleId || co.rebuilding) return
+        co.rebuilding = true
+        kotlin.concurrent.thread(name = "coop-replay", isDaemon = true) {
+            val g = BaseGame(co.seed, b.setup)
+            val byTurn = log.turns.associateBy { it.turn }
+            for (t in 0..log.lastTurn) com.marian1x.agesofsiege.core.Lockstep.apply(g, byTurn[t] ?: com.marian1x.agesofsiege.core.NetMsg.Turn(t))
+            g.drainEvents()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (battle !== b) return@post
+                clearVisuals()
+                b.game = g
+                b.intro = 0f
+                co.nextTurn = log.lastTurn + 1
+                co.ticksLeft = 0
+                co.acc = 0f
+                while (co.turns.isNotEmpty() && co.turns.first().turn < co.nextTurn) co.turns.removeFirst()
+                co.rebuilding = false
+                refreshHud()
+            }
+        }
+    }
+
+    internal fun onCoopEnd(msg: com.marian1x.agesofsiege.core.BattleEnd) {
+        val co = battle?.coop ?: return
+        co.team = msg.players
+        hud.summary?.let { hud.summary = it.copy(team = msg.players) }
+    }
+
+    internal fun onCoopPartyGone() {
+        if (battle?.coop != null && battle?.finished == false) toast("You left the party", 0xFFFFB0A0)
+    }
+
+    /** Plays the server's turns tick by tick (smooth, interpolated), speeding up a little when behind. */
+    private fun stepCoop(b: LevelBattle, co: CoopInfo, dt: Float) {
+        if (co.rebuilding) return
+        co.quiet += dt
+        val behind = co.turns.size
+        co.acc += dt * (if (behind > 8) 4f else if (behind > 3) 1.5f else 1f)
+        var steps = 0
+        while (co.acc >= BaseGame.DT && steps < 90) {
+            if (co.ticksLeft == 0) {
+                var t = co.turns.removeFirstOrNull()
+                while (t != null && t.turn < co.nextTurn) t = co.turns.removeFirstOrNull()
+                if (t == null) {
+                    co.acc = min(co.acc, BaseGame.DT * 0.99f) // wait for the server
+                    return
+                }
+                if (t.turn > co.nextTurn) {
+                    // A turn went missing: ask the server for the log.
+                    co.turns.clear()
+                    party?.resync()
+                    return
+                }
+                for (c in t.cmds) b.game.execute(c.cmd, c.slot)
+                handleEvents(b.game.drainEvents())
+                co.current = t.turn
+                co.ticksLeft = com.marian1x.agesofsiege.core.Lockstep.TURN_TICKS
+            }
+            b.game.step()
+            handleEvents(b.game.drainEvents())
+            co.ticksLeft--
+            co.acc -= BaseGame.DT
+            steps++
+            if (co.ticksLeft == 0) {
+                if (co.current % com.marian1x.agesofsiege.core.Lockstep.HASH_EVERY == 0) party?.hash(co.current, b.game.stateHash())
+                co.nextTurn = co.current + 1
+            }
+            if (battle !== b) return
+        }
+    }
+
+    /** Every player action goes through here: local battles apply it, co-op battles send it to the server. */
+    private fun act(cmd: Command): CommandResult {
+        val co = battle?.coop ?: return game.execute(cmd)
+        val g = game
+        val err = when (cmd) {
+            is Command.Place -> g.canPlace(cmd.defId, cmd.x, cmd.y, co.slot)
+            is Command.Upgrade -> g.structures[cmd.structureId]?.let { s ->
+                val cost = g.upgradeCost(s)
+                when {
+                    s.owner != co.slot -> "That tower belongs to an ally"
+                    cost == null -> "Max level"
+                    !g.purse(co.slot).canAfford(cost) -> "Not enough gold"
+                    else -> null
+                }
+            }
+            is Command.Sell -> g.structures[cmd.structureId]?.let { if (it.owner != co.slot) "That tower belongs to an ally" else null }
+            is Command.CastAbility -> if (g.cooldown(cmd.ability, co.slot) > 0f) "${cmd.ability.label} recharging" else null
+            else -> null
+        }
+        if (err != null) return CommandResult.Rejected(err)
+        if (party?.command(cmd) != true) return CommandResult.Rejected("Not connected")
+        return CommandResult.Ok
     }
 
     // ------------------------------------------------------------ race (same level, two phones)
@@ -658,8 +813,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     var mp by mutableStateOf<MpSession?>(null)
         private set
 
-    /** A live two-player game: a realm match, or a Race whose opponent is still connected. */
-    val inMatch: Boolean get() = campaign.mp != null || (battle?.race != null && mp != null && mp?.phase != MpSession.Phase.ENDED)
+    /** A live multiplayer game: a realm match, a co-op battle, or a Race whose opponent is still connected. */
+    val inMatch: Boolean get() = campaign.mp != null || battle?.coop != null ||
+        (battle?.race != null && mp != null && mp?.phase != MpSession.Phase.ENDED)
     private var raceMatchId = 0L
 
     fun hostMatch(
@@ -712,7 +868,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         mp = null
     }
 
-    /** Both phones enter the match: a fresh base for each, the shared realm from [setup]. */
+    internal fun beginServerRealm(party: PartySession, start: com.marian1x.agesofsiege.core.RealmStart) {
+        val current = mp
+        if (current?.enterServerRealm(party, start) == true) return
+        val session = MpSession.serverRealm(this, party, start)
+        if (session.enterServerRealm(party, start)) beginMatch(session, start.setup, start.yourSlot)
+    }
+
+    /** Players enter the match with a fresh base and a shared realm from [setup]. */
     internal fun beginMatch(session: MpSession, setup: com.marian1x.agesofsiege.core.MatchSetup, slot: Int) {
         if (campaign.mp?.setup?.matchId == setup.matchId) {
             // Reconnected to the same match: keep this phone's base as it is.
@@ -728,7 +891,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         buildWorld()
         resetHudForNewGame()
         val other = setup.players.first { it.slot != slot }.name
-        toast(if (setup.mode == com.marian1x.agesofsiege.core.MatchMode.VERSUS) "Match on! Defend your keep and raid $other's capital." else "Co-op with $other: defeat the rival lord together!", 0xFF7CFC9A)
+        val format = setup.realmFormat
+        val intro = when {
+            format != null -> "Realm ${format.label} · Defend your keep and raid enemy capitals!"
+            setup.mode == com.marian1x.agesofsiege.core.MatchMode.VERSUS -> "Match on! Defend your keep and raid $other's capital."
+            else -> "Co-op with $other: defeat the rival lord together!"
+        }
+        toast(intro, 0xFF7CFC9A)
     }
 
     /** Ends the match for this phone and goes back to the single-player game. */
@@ -928,10 +1097,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             else -> models.headY(baseName)
         }
         val trim = if (s.kind == StructureKind.TOWER && battle != null) profile.towerTier(s.defId) else 0
-        val detail = if (s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0)) {
-            meshPiece("tower-detail-${s.level}-${s.specialization}-$trim") {
-                TowerArt.upgradeDetail(this, s.level, s.specialization)
-                if (trim > 0) BattleArt.gildedTrim(this, trim)
+        // Co-op: a ring in the builder's colour around every tower and wall.
+        val ring = if (battle?.coop != null && (s.kind == StructureKind.TOWER || s.kind == StructureKind.WALL)) CoopInfo.COLORS[s.owner.coerceIn(0, 3)] else null
+        val detail = if (ring != null || (s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0))) {
+            meshPiece("tower-detail-${s.kind}-${s.level}-${s.specialization}-$trim-$ring") {
+                if (s.kind == StructureKind.TOWER) {
+                    TowerArt.upgradeDetail(this, s.level, s.specialization)
+                    if (trim > 0) BattleArt.gildedTrim(this, trim)
+                }
+                if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)
             }
         } else null
         r3d.setTransform(base.root, s.cx, 0f, s.cy)
@@ -1090,11 +1264,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         lastNanos = frameTimeNanos
 
         mp?.tick(dt)
+        party?.tick(dt)
         val b = battle
+        val co = b?.coop
         var timeScale = (if (inMatch) 1 else hud.speed).toFloat()
         if (b != null) {
             if (b.intro > 0f && hud.screen == Screen.GAME) introFlight(b, dt)
-            if (b.hitStop > 0f) {
+            if (co != null) {
+                // Lockstep battles keep the server's pace: no slow motion or hit-stop.
+                b.hitStop = 0f
+                b.slowMo = 0f
+            } else if (b.hitStop > 0f) {
                 b.hitStop -= dt
                 timeScale = 0f
             } else if (b.slowMo > 0f) {
@@ -1102,7 +1282,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 timeScale *= 0.3f
             }
         }
-        if (simulating) {
+        if (simulating && b != null && co != null) {
+            stepCoop(b, co, dt)
+        } else if (simulating) {
             acc += dt * timeScale
             var steps = 0
             while (acc >= BaseGame.DT && steps < 12) {
@@ -1114,7 +1296,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             if (steps == 12) acc = 0f
         }
-        val alpha = (acc / BaseGame.DT).coerceIn(0f, 1f)
+        if (co != null) {
+            val waiting = !co.rebuilding && b.intro <= 0f && !b.finished && co.quiet > 1.5f
+            if (waiting != hud.coopWaiting) hud.coopWaiting = waiting
+        }
+        val alpha = ((co?.acc ?: acc) / BaseGame.DT).coerceIn(0f, 1f)
         val simDt = if (!simulating) 0f else dt * timeScale
         audio.music.intensity = if (hud.screen == Screen.GAME && game.phase == Phase.ACTIVE && game.enemies.isNotEmpty()) 1f else 0f
         syncView()
@@ -1824,9 +2010,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun refreshHud() {
         val g = game
-        hud.gold = g.res.gold.toInt()
-        hud.wood = g.res.wood.toInt()
-        hud.stone = g.res.stone.toInt()
+        val purse = g.purse(mySlot)
+        hud.gold = purse.gold.toInt()
+        hud.wood = purse.wood.toInt()
+        hud.stone = purse.stone.toInt()
         hud.wave = g.wave
         hud.bestWave = g.bestWave
         hud.phase = g.phase
@@ -1851,7 +2038,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (towers != hud.towers) hud.towers = towers
         val abilities = Ability.entries.filter { g.abilityAllowed(it) && (b != null || it == Ability.VOLLEY || g.structures.values.any { s -> s.defId == "barracks" }) }
         if (abilities != hud.abilities) hud.abilities = abilities
-        hud.abilityReady = abilities.associateWith { 1f - g.cooldown(it) / g.cooldownMax(it) }
+        hud.abilityReady = abilities.associateWith { 1f - g.cooldown(it, mySlot) / g.cooldownMax(it) }
         hud.selected = hud.selected?.let { sel -> g.structures[sel.id]?.let { info(it) } }
         hud.garrison = g.garrison()
         hud.armyCap = g.armyCap()
@@ -1908,6 +2095,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             priority = s.priority,
             support = s.kind == StructureKind.TOWER && s.towerDef.isSupport,
             specCost = game.specializationCost(),
+            ownerName = battle?.coop?.let { co -> if (s.kind == StructureKind.KEEP) null else co.names.getOrNull(s.owner) },
+            ownerColor = CoopInfo.COLORS[s.owner.coerceIn(0, 3)],
+            mine = battle?.coop == null || s.kind == StructureKind.KEEP || s.owner == mySlot,
         )
     }
 
@@ -1929,7 +2119,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         when (val mode = hud.mode) {
             is InputMode.Build -> {
                 if (!game.inBounds(tx, ty)) return
-                val result = game.execute(Command.Place(mode.defId, tx, ty))
+                val result = act(Command.Place(mode.defId, tx, ty))
                 r3d.setTransform(ghostEntity, tx + 0.5f, 0f, ty + 0.5f)
                 ghostTimer = 0.35f
                 if (result is CommandResult.Rejected) {
@@ -1940,11 +2130,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     r3d.setTint(ghostMi, 0x55FF77, 0.45f)
                     handleEvents(game.drainEvents())
                     // Keep building; stop automatically when out of resources.
-                    if (!game.res.canAfford(game.costOf(mode.defId))) hud.mode = InputMode.Normal
+                    if (battle?.coop == null && !game.purse(mySlot).canAfford(game.costOf(mode.defId))) hud.mode = InputMode.Normal
                 }
             }
             is InputMode.Cast -> {
-                val r = game.execute(Command.CastAbility(mode.ability, p[0], p[2]))
+                val r = act(Command.CastAbility(mode.ability, p[0], p[2]))
                 if (r is CommandResult.Rejected) {
                     toast(r.reason, 0xFFFFB0A0)
                     audio.play("error", 0.6f)
@@ -2186,7 +2376,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     fun armVolley() = armAbility(Ability.VOLLEY)
 
     fun armAbility(a: Ability) {
-        if (game.cooldown(a) > 0f) {
+        if (game.cooldown(a, mySlot) > 0f) {
             toast("${a.label} recharging", 0xFFFFB0A0)
             audio.play("error", 0.5f)
             return
@@ -2199,20 +2389,20 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun setPriority(p: TargetPriority) {
         val sel = hud.selected ?: return
-        game.execute(Command.SetPriority(sel.id, p))
+        act(Command.SetPriority(sel.id, p))
         audio.play("toggle", 0.5f)
         refreshHud()
     }
 
     fun callWave() {
-        val r = game.execute(Command.StartWave)
+        val r = act(Command.StartWave)
         if (r is CommandResult.Ok) handleEvents(game.drainEvents())
         refreshHud()
     }
 
     fun upgradeSelected() {
         val sel = hud.selected ?: return
-        val r = game.execute(Command.Upgrade(sel.id))
+        val r = act(Command.Upgrade(sel.id))
         if (r is CommandResult.Rejected) {
             toast(r.reason, 0xFFFFB0A0)
             audio.play("error", 0.6f)
@@ -2222,7 +2412,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun specializeSelected(specialization: TowerSpecialization) {
         val sel = hud.selected ?: return
-        val result = game.execute(Command.Specialize(sel.id, specialization))
+        val result = act(Command.Specialize(sel.id, specialization))
         if (result is CommandResult.Rejected) {
             toast(result.reason, 0xFFFFB0A0)
         } else {
@@ -2234,7 +2424,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun sellSelected() {
         val sel = hud.selected ?: return
-        val r = game.execute(Command.Sell(sel.id))
+        val r = act(Command.Sell(sel.id))
         if (r is CommandResult.Rejected) toast(r.reason, 0xFFFFB0A0)
         hud.selected = null
         refreshHud()
@@ -2263,18 +2453,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val view = campaign.mp
         val session = mp
         if (view != null && session != null) {
-            // Match: the host moves armies. Capitals are attacked (Versus) or reinforced (Co-op) as players.
-            val world = campaign.world
-            val poi = world.pois.firstOrNull { it.id == poiId }
-            val other = view.other?.slot ?: -1
-            val atOther = (poi?.kind == com.marian1x.agesofsiege.core.PoiKind.RIVAL_CAPITAL && view.mode == com.marian1x.agesofsiege.core.MatchMode.VERSUS) ||
-                (world.allyHome == (cellX to cellY))
-            val err = if (atOther) session.sendArmy(counts, -1, cellX, cellY, other) else session.sendArmy(counts, poiId, cellX, cellY, -1)
+            val target = view.players.firstOrNull { it.slot != view.mySlot && it.home == (cellX to cellY) }
+            val err = session.sendArmy(counts, if (target == null) poiId else -1, cellX, cellY, target?.slot ?: -1)
             if (err != null) {
                 toast(err, 0xFFFFB0A0)
                 return false
             }
-            toast(if (atOther && view.mode == com.marian1x.agesofsiege.core.MatchMode.COOP) "Reinforcements march to your ally!" else "Your army marches out!", 0xFF7CFC9A)
+            val reinforcing = target != null && view.setup.allied(view.mySlot, target.slot)
+            toast(if (reinforcing) "Reinforcements march to your ally!" else "Your army marches out!", 0xFF7CFC9A)
             refreshHud()
             return true
         }

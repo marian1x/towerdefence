@@ -1,0 +1,21 @@
+[Unit]
+Description=Ages of Siege game server (co-op battles, shared world)
+After=network.target
+
+[Service]
+# The Node relay forwards "AOS1 GAME" connections from friends to this port on loopback.
+Environment=AOS_GAME_PORT=47823
+Environment="JAVA_OPTS=-Xmx384m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
+ExecStart=/opt/ages-of-siege-game/bin/ages-of-siege-game
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+StateDirectory=ages-of-siege-game
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

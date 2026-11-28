@@ -43,6 +43,23 @@ class MultiplayerTest {
     }
 
     @Test
+    fun serverAndPhonesBuildMatchingConnectedCapitals() {
+        for (seed in 0L..6L) {
+            for ((format, count) in listOf(RealmFormat.FREE_FOR_ALL to 3, RealmFormat.TEAMS to 4)) {
+                val setup = MatchRules.realmSetup(seed, seed, format, List(count) { "Player $it" })
+                val server = MatchRealm(setup)
+                for (p in setup.players) {
+                    val phone = Campaign(seed, CampaignSettings()).also { it.setupMultiplayer(setup, p.slot) }
+                    phone.applySnapshot(server.snapshot())
+                    assertTrue(server.world.terrain.contentEquals(phone.world.terrain))
+                    assertEquals(p.home, phone.world.home)
+                    for (other in setup.players) assertNotNull(server.world.path(p.homeX, p.homeY, other.homeX, other.homeY))
+                }
+            }
+        }
+    }
+
+    @Test
     fun bothPhonesBuildTheSameRealm() {
         val s = setup(MatchMode.COOP)
         val host = MatchRealm(s)

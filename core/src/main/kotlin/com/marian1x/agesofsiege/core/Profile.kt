@@ -133,7 +133,7 @@ class PlayerProfile(
         LevelMode.NORMAL -> isUnlocked(level)
         LevelMode.HEROIC, LevelMode.IRON -> stars(level.id) >= 3
         LevelMode.ENDLESS -> stars(level.id) >= 1
-        LevelMode.DAILY, LevelMode.RACE -> true
+        LevelMode.DAILY, LevelMode.RACE, LevelMode.COOP -> true
     }
 
     /** The first level that still needs winning (or the last one). */
@@ -205,7 +205,7 @@ class PlayerProfile(
                     lastDailyDay = r.day
                 }
             }
-            LevelMode.RACE -> Unit
+            LevelMode.RACE, LevelMode.COOP -> Unit
         }
         if (r.won) {
             rec.wins++

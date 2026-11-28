@@ -31,6 +31,7 @@ data class MpPlayer(
     var army: Int = 0,
     var wave: Int = 1,
     var connected: Boolean = true,
+    var left: Boolean = false,
 ) {
     val home get() = homeX to homeY
 }
@@ -45,7 +46,11 @@ data class MatchSetup(
     val players: List<MpPlayer>,
     /** Race: the campaign level both players fight on. */
     val level: String? = null,
-)
+    val realmFormat: RealmFormat? = null,
+) {
+    fun allied(a: Int, b: Int): Boolean =
+        a != b && (mode == MatchMode.COOP || realmFormat?.let { it.team(a) == it.team(b) } == true)
+}
 
 /** Wire protocol: one JSON object per line. */
 @Serializable
@@ -110,7 +115,15 @@ sealed class NetMsg {
     @Serializable @SerialName("assaultResult")
     data class AssaultResult(val assaultId: Int, val total: Int, val killed: Int, val reached: Int, val stolen: Cost) : NetMsg()
 
-    /** Co-op: gift resources to the ally. */
+    /** The server resolved this assault while its defender was disconnected. */
+    @Serializable @SerialName("assaultCancelled")
+    data class AssaultCancelled(val assaultId: Int) : NetMsg()
+
+    /** An accepted live assault result charges the defending base once. */
+    @Serializable @SerialName("realmPlunder")
+    data class RealmPlunder(val amount: Cost) : NetMsg()
+
+    /** Gift resources to an ally. */
     @Serializable @SerialName("supplies")
     data class Supplies(val from: Int, val to: Int, val amount: Cost) : NetMsg()
 
@@ -124,6 +137,10 @@ sealed class NetMsg {
     /** Race: a raider squad sent into the other player's battlefield. */
     @Serializable @SerialName("raceSend")
     data class RaceSend(val id: Int, val units: Int, val hp: Float, val enemyId: String) : NetMsg()
+
+    /** Co-op battle turn [turn]: the commands to apply before its ticks (lockstep, see Party.kt). */
+    @Serializable @SerialName("turn")
+    data class Turn(val turn: Int, val cmds: List<SlotCommand> = emptyList()) : NetMsg()
 
     /** A game action or result that must survive a temporary connection loss. */
     @Serializable @SerialName("delivery")
@@ -148,7 +165,7 @@ object NetCodec {
 }
 
 object MatchRules {
-    const val PROTOCOL = 3
+    const val PROTOCOL = 4
     const val PORT = 47821
 
     /** Same derivation as [Campaign] so every phone builds the identical realm. */
@@ -183,6 +200,41 @@ object MatchRules {
         if (mode == MatchMode.COOP) {
             val (cx, cy) = coopHome(world)
             for (y in cy - 1..cy + 1) for (x in cx - 1..cx + 1) if (world.inBounds(x, y)) world.terrain[world.idx(x, y)] = Terrain.GRASS
+        }
+    }
+
+    fun realmSetup(matchId: Long, seed: Long, format: RealmFormat, names: List<String>): MatchSetup {
+        require(names.size in format.minimum..format.maximum)
+        val homes = when (names.size) {
+            2 -> listOf(3 to World.H / 2, World.W - 4 to World.H / 2)
+            3 -> listOf(4 to 5, World.W - 5 to 5, World.W / 2 to World.H - 5)
+            else -> listOf(4 to 5, World.W - 5 to 5, 4 to World.H - 6, World.W - 5 to World.H - 6)
+        }
+        return MatchSetup(matchId, seed, MatchMode.VERSUS, Difficulty.NORMAL, Pace.STANDARD,
+            names.mapIndexed { slot, name -> MpPlayer(slot, name, homes[slot].first, homes[slot].second) },
+            realmFormat = format)
+    }
+
+    fun prepareWorld(world: World, setup: MatchSetup) {
+        prepareWorld(world, setup.mode)
+        if (setup.realmFormat == null) return
+        val homes = setup.players.map { it.home }
+        for ((x, y) in homes) {
+            for (dy in -1..1) for (dx in -1..1) world.terrain[world.idx(x + dx, y + dy)] = Terrain.GRASS
+            val (hx, hy) = world.home
+            if (world.path(hx, hy, x, y) != null) continue
+            // Join an isolated capital to the generated realm's original connected capitals.
+            for (row in min(y, hy)..max(y, hy)) {
+                val i = world.idx(x, row)
+                if (!world.terrain[i].passable) world.terrain[i] = Terrain.GRASS
+            }
+            for (col in min(x, hx)..max(x, hx)) {
+                val i = world.idx(col, hy)
+                if (!world.terrain[i].passable) world.terrain[i] = Terrain.GRASS
+            }
+        }
+        world.pois.removeAll { poi ->
+            poi.kind == PoiKind.RIVAL_CAPITAL || homes.any { (x, y) -> abs(x - poi.x) <= 1 && abs(y - poi.y) <= 1 }
         }
     }
 
@@ -233,7 +285,7 @@ class MatchRealm(val setup: MatchSetup) {
     private var rivalTargetToggle = 0
 
     init {
-        MatchRules.prepareWorld(world, setup.mode)
+        MatchRules.prepareWorld(world, setup)
         if (setup.mode == MatchMode.VERSUS) {
             // The world's "rival capital" landmark is player 2's capital; it is attacked like a player.
             world.pois.removeAll { it.kind == PoiKind.RIVAL_CAPITAL }
@@ -261,16 +313,23 @@ class MatchRealm(val setup: MatchSetup) {
     fun handle(slot: Int, msg: NetMsg) {
         when (msg) {
             is NetMsg.Status -> players.getOrNull(slot)?.let {
-                it.defense = msg.defense
-                it.army = msg.army
-                it.wave = msg.wave
+                if (msg.defense.isFinite() && msg.defense >= 0f && msg.army >= 0 && msg.wave > 0) {
+                    it.defense = msg.defense
+                    it.army = msg.army
+                    it.wave = msg.wave
+                }
             }
             is NetMsg.SendArmy -> dispatch(slot, msg)
             is NetMsg.AssaultResult -> assaultResult(slot, msg)
-            is NetMsg.Supplies -> if (setup.mode == MatchMode.COOP && msg.to in players.indices && msg.to != slot && msg.amount.isNonnegative()) {
-                send(msg.to, NetMsg.ArmyHome(emptyList(), msg.amount))
-                report(msg.to, "${name(slot)} sent you supplies: ${lootText(msg.amount)}.", true)
-                report(slot, "Supplies delivered to ${name(msg.to)}.", true)
+            is NetMsg.Supplies -> if (msg.to in players.indices && setup.allied(slot, msg.to) && msg.amount.isNonnegative()) {
+                if (players[msg.to].left) {
+                    send(slot, NetMsg.ArmyHome(emptyList(), msg.amount))
+                    report(slot, "${name(msg.to)} left. Your supplies were returned.", false)
+                } else {
+                    send(msg.to, NetMsg.ArmyHome(emptyList(), msg.amount))
+                    report(msg.to, "${name(slot)} sent you supplies: ${lootText(msg.amount)}.", true)
+                    report(slot, "Supplies delivered to ${name(msg.to)}.", true)
+                }
             }
             else -> Unit
         }
@@ -278,6 +337,11 @@ class MatchRealm(val setup: MatchSetup) {
 
     fun setConnected(slot: Int, connected: Boolean) {
         players.getOrNull(slot)?.connected = connected
+    }
+
+    fun markLeft(slot: Int) {
+        players[slot].connected = false
+        players[slot].left = true
     }
 
     private fun refund(slot: Int, troops: List<TroopData>, reason: String) {
@@ -290,7 +354,11 @@ class MatchRealm(val setup: MatchSetup) {
         if (m.troops.isEmpty() || m.troops.any { !Content.isUnit(it.defId) || it.hp <= 0f || !it.hp.isFinite() }) return
         val (hx, hy) = owner.home
         val target: Pair<Int, Int> = when {
-            m.targetPlayer >= 0 -> players.getOrNull(m.targetPlayer)?.home ?: return refund(slot, m.troops, "Unknown capital")
+            m.targetPlayer >= 0 -> {
+                val capital = players.getOrNull(m.targetPlayer) ?: return refund(slot, m.troops, "Unknown capital")
+                if (capital.left) return refund(slot, m.troops, "${capital.name} left the match")
+                capital.home
+            }
             m.poiId >= 0 -> world.pois.firstOrNull { it.id == m.poiId }?.let { it.x to it.y } ?: return refund(slot, m.troops, "Unknown target")
             else -> m.cellX to m.cellY
         }
@@ -307,6 +375,7 @@ class MatchRealm(val setup: MatchSetup) {
     fun step(dt: Float) {
         val sdt = dt * setup.pace.mult
         worldTime += sdt
+        if (setup.realmFormat != null) resolveOfflineSieges()
         val it = expeditions.iterator()
         val finished = ArrayList<Expedition>()
         while (it.hasNext()) {
@@ -322,9 +391,7 @@ class MatchRealm(val setup: MatchSetup) {
                     finished += e
                     continue
                 }
-                e.returning = true
-                e.path = e.path.reversed()
-                e.progress = 0f
+                turnHome(e)
             } else {
                 send(e.owner, NetMsg.ArmyHome(e.troops.toList(), e.loot))
                 val lt = lootText(e.loot)
@@ -388,7 +455,11 @@ class MatchRealm(val setup: MatchSetup) {
 
     private fun arriveAtCapital(e: Expedition) {
         val defender = players.getOrNull(e.targetPlayer) ?: return
-        if (setup.mode == MatchMode.COOP) {
+        if (defender.left) {
+            report(e.owner, "${defender.name} left the match. Your army is returning.", false)
+            return
+        }
+        if (setup.allied(e.owner, defender.slot)) {
             // Reinforcements join the ally's garrison for good.
             send(defender.slot, NetMsg.ArmyHome(e.troops.toList(), Cost()))
             report(defender.slot, "${name(e.owner)} sent you ${e.troops.size} soldiers as reinforcements!", true)
@@ -397,15 +468,7 @@ class MatchRealm(val setup: MatchSetup) {
             return
         }
         if (!defender.connected) {
-            // Nobody home to fight it out live: auto-resolve against the last reported defense.
-            val (won, lost) = battle(e.troops, max(30f, defender.defense))
-            if (won) {
-                val loot = Cost(60, 30, 30)
-                e.loot = e.loot + loot
-                report(e.owner, "${defender.name}'s capital was caught off guard! Loot: ${lootText(loot)}. Lost $lost soldiers.", true)
-            } else {
-                report(e.owner, "${defender.name}'s defenders held. Lost $lost soldiers.", false)
-            }
+            resolveOfflineAssault(e, defender)
             return
         }
         val (units, hp) = MatchRules.assaultFor(e.troops)
@@ -417,13 +480,51 @@ class MatchRealm(val setup: MatchSetup) {
         report(e.owner, "Your army reached ${defender.name}'s capital – the assault begins!", true)
     }
 
+    private fun resolveOfflineAssault(e: Expedition, defender: MpPlayer) {
+        val (won, lost) = battle(e.troops, max(30f, defender.defense))
+        if (won) {
+            val loot = Cost(60, 30, 30)
+            e.loot = e.loot + loot
+            report(e.owner, "${defender.name}'s capital was caught off guard! Loot: ${lootText(loot)}. Lost $lost soldiers.", true)
+        } else {
+            report(e.owner, "${defender.name}'s defenders held. Lost $lost soldiers.", false)
+        }
+        if (setup.realmFormat != null) report(defender.slot, "${name(e.owner)} attacked while you were away. " +
+            if (won) "Your capital was raided." else "Your defenders held.", !won)
+    }
+
+    private fun resolveOfflineSieges() {
+        val it = assaultToExpedition.iterator()
+        while (it.hasNext()) {
+            val (assaultId, expId) = it.next()
+            val e = expeditions.firstOrNull { it.id == expId } ?: continue
+            val defender = players[e.targetPlayer]
+            if (defender.connected) continue
+            it.remove()
+            send(defender.slot, NetMsg.AssaultCancelled(assaultId))
+            if (defender.left) {
+                report(e.owner, "${defender.name} left the match. Your army is returning.", false)
+            } else {
+                resolveOfflineAssault(e, defender)
+            }
+            e.besieging = false
+            if (e.troops.isEmpty()) expeditions.remove(e) else turnHome(e)
+        }
+    }
+
+    private fun turnHome(e: Expedition) {
+        e.returning = true
+        e.path = e.path.reversed()
+        e.progress = 0f
+    }
+
     private fun assaultResult(defenderSlot: Int, r: NetMsg.AssaultResult) {
         if (r.total <= 0 || r.killed !in 0..r.total || r.reached != r.total - r.killed || !r.stolen.isNonnegative()) return
         val expId = assaultToExpedition[r.assaultId]
         val e = expeditions.firstOrNull { it.id == expId }
         if (e == null) {
             // A rival (AI) assault in co-op – nothing to send home.
-            if (r.reached > 0) report(defenderSlot, "Raiders broke through and stole ${lootText(r.stolen)}.", false)
+            if (rival != null && r.reached > 0) report(defenderSlot, "Raiders broke through and stole ${lootText(r.stolen)}.", false)
             return
         }
         if (e.targetPlayer != defenderSlot || r.total != MatchRules.assaultFor(e.troops).first) return
@@ -435,7 +536,9 @@ class MatchRealm(val setup: MatchSetup) {
         e.troops.clear()
         e.troops += survivors
         for (t in e.troops) t.xp += 25
-        e.loot = e.loot + r.stolen
+        val stolen = if (r.reached > 0) r.stolen else Cost()
+        e.loot = e.loot + stolen
+        if (setup.realmFormat != null && stolen != Cost()) send(defenderSlot, NetMsg.RealmPlunder(stolen))
         val defender = name(defenderSlot)
         if (r.reached > 0) {
             report(e.owner, "Your soldiers broke into $defender's keep and plundered ${lootText(r.stolen)}! ${e.troops.size} survivors march home.", true)
@@ -448,9 +551,7 @@ class MatchRealm(val setup: MatchSetup) {
             expeditions.remove(e)
             return
         }
-        e.returning = true
-        e.path = e.path.reversed()
-        e.progress = 0f
+        turnHome(e)
     }
 
     /** Auto-resolved battle (same rules as single-player). Mutates [troops]. */

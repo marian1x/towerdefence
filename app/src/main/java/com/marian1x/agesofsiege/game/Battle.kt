@@ -9,9 +9,12 @@ import com.marian1x.agesofsiege.core.RecordOutcome
 import com.marian1x.agesofsiege.engine.Renderer3D
 
 /** A campaign battle in progress: a level, the Daily Challenge, Endless or a Race against a friend. */
-class LevelBattle(val setup: BattleSetup, val game: BaseGame, val race: RaceInfo? = null) {
+class LevelBattle(val setup: BattleSetup, game: BaseGame, val race: RaceInfo? = null, val coop: CoopInfo? = null) {
+    /** Replaced when a co-op battle is rebuilt from the server's turn log. */
+    var game: BaseGame = game
+        internal set
     /** Seconds left of the opening camera flight (the countdown waits). */
-    var intro = if (race == null) 3.4f else 2f
+    var intro = if (race == null && coop == null) 3.4f else 2f
     /** Real seconds of slow motion left (last kill, boss death). */
     var slowMo = 0f
     /** Real seconds the simulation freezes for a heavy hit. */
@@ -39,9 +42,33 @@ data class BattleSummary(
     /** Online board this score was sent to (null = offline). */
     val board: String?,
     val race: RaceResult? = null,
+    /** Co-op battles: everyone's kills and gold. */
+    val team: List<com.marian1x.agesofsiege.core.PlayerResult>? = null,
+    val teamNames: List<String> = emptyList(),
 )
 
 data class RaceResult(val youWon: Boolean, val opponent: String, val text: String)
+
+/** A co-op battle on the game server: turns arrive from the Pi and are played in order (lockstep). */
+class CoopInfo(val battleId: Long, val seed: Long, val slot: Int, val names: List<String>) {
+    val turns = ArrayDeque<com.marian1x.agesofsiege.core.NetMsg.Turn>()
+    /** Next turn number to play. */
+    var nextTurn = 0
+    /** Real seconds banked toward the next 100 ms turn. */
+    var acc = 0f
+    /** Seconds since the last turn arrived (a long gap = someone is away). */
+    var quiet = 0f
+    /** True while a log replay is being built in the background. */
+    var rebuilding = false
+    /** The turn being played and its ticks still to run. */
+    var current = -1
+    var ticksLeft = 0
+    var team: List<com.marian1x.agesofsiege.core.PlayerResult>? = null
+
+    companion object {
+        val COLORS = intArrayOf(0x4FA3FF, 0xFF6B5A, 0x7CFC9A, 0xFFD34D)
+    }
+}
 
 /** The other player in a Race: what they report every second. */
 class RaceInfo(val opponent: String) {

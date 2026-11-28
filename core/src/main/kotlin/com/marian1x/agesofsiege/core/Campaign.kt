@@ -133,12 +133,13 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
 
     // -------------------------------------------------------------- multiplayer
 
-    /** This phone's view of a two-player match (null in single-player). */
+    /** This phone's view of a multiplayer realm (null in single-player). */
     class MpView(val setup: MatchSetup, val mySlot: Int) {
         var players: List<MpPlayer> = setup.players
         val mode get() = setup.mode
         val me get() = players[mySlot]
         val other get() = players.firstOrNull { it.slot != mySlot }
+        fun isOpponent(slot: Int) = mode == MatchMode.VERSUS && slot != mySlot && !setup.allied(mySlot, slot)
     }
 
     var mp: MpView? = null
@@ -148,21 +149,27 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
     fun setupMultiplayer(setup: MatchSetup, mySlot: Int) {
         val view = MpView(setup, mySlot)
         mp = view
-        MatchRules.prepareWorld(world, setup.mode)
+        MatchRules.prepareWorld(world, setup)
         val me = setup.players[mySlot]
         val other = setup.players.first { it.slot != mySlot }
         world.home = me.home
-        if (setup.mode == MatchMode.VERSUS) {
-            // The "rival capital" landmark becomes the opponent's capital.
-            world.rivalHome = other.home
-            world.pois.firstOrNull { it.kind == PoiKind.RIVAL_CAPITAL }?.let { it.x = other.homeX; it.y = other.homeY }
-            rival = Rival(name = other.name, defense = other.defense, contact = true)
-        } else {
-            world.allyHome = other.home
-        }
-        for (i in world.explored.indices) world.explored[i] = false
+        world.explored.fill(false)
         world.reveal(me.homeX, me.homeY, 5)
-        if (setup.mode == MatchMode.COOP) world.reveal(other.homeX, other.homeY, 3)
+        when {
+            setup.realmFormat != null -> for (p in setup.players) if (p.slot != mySlot) {
+                world.reveal(p.homeX, p.homeY, if (setup.allied(mySlot, p.slot)) 5 else 2)
+            }
+            setup.mode == MatchMode.VERSUS -> {
+                // The rival landmark becomes the opponent's capital in phone-hosted Versus.
+                world.rivalHome = other.home
+                world.pois.firstOrNull { it.kind == PoiKind.RIVAL_CAPITAL }?.let { it.x = other.homeX; it.y = other.homeY }
+                rival = Rival(name = other.name, defense = other.defense, contact = true)
+            }
+            else -> {
+                world.allyHome = other.home
+                if (setup.mode == MatchMode.COOP) world.reveal(other.homeX, other.homeY, 3)
+            }
+        }
         expeditions.clear()
         applyModifiers()
     }
@@ -180,14 +187,14 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
         expeditions += s.expeditions
         worldTime = s.worldTime
         for (e in s.expeditions) {
-            if (e.owner != view.mySlot && view.mode == MatchMode.VERSUS) continue
+            if (view.isOpponent(e.owner)) continue
             val cell = e.path[e.progress.toInt().coerceIn(0, e.path.size - 1)]
             world.reveal(cell % World.W, cell / World.W, 2)
         }
         if (view.mode == MatchMode.VERSUS) {
             val o = view.other
             if (o != null) rival = rival.copy(name = o.name, defense = o.defense, contact = true)
-            world.rivalPoi().power = rival.defense
+            world.pois.firstOrNull { it.kind == PoiKind.RIVAL_CAPITAL }?.power = rival.defense
         } else {
             s.rival?.let { rival = it }
             world.pois.firstOrNull { it.kind == PoiKind.RIVAL_CAPITAL }?.power = rival.defense

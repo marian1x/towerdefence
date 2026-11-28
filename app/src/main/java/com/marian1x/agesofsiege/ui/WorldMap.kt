@@ -172,6 +172,15 @@ private fun RealmLabels(c: GameController) {
         val home = c.realm.labelAnchor(world.home.first, world.home.second, 2.9f)
         val view = camp.mp
         tag(home[0], home[1], home[2], view?.me?.name ?: c.hud.settings.lordName, 0xFF9FC8FF.toInt())
+        if (view != null && view.setup.realmFormat != null) {
+            for (p in view.players) {
+                if (p.slot == view.mySlot) continue
+                val a = c.realm.labelAnchor(p.homeX, p.homeY, 3f)
+                val enemy = view.isOpponent(p.slot)
+                val label = if (enemy) "${p.name} ⚔${p.defense.toInt()}" else "🤝 ${p.name}"
+                tag(a[0], a[1], a[2], label, if (enemy) 0xFFFF8A7A.toInt() else 0xFF7FB8FF.toInt())
+            }
+        }
         world.allyHome?.let { (ax, ay) ->
             val a = c.realm.labelAnchor(ax, ay, 2.9f)
             tag(a[0], a[1], a[2], "🤝 ${view?.other?.name ?: "Ally"}", 0xFF7FB8FF.toInt())
@@ -197,7 +206,7 @@ private fun RealmLabels(c: GameController) {
             if (!mine && view != null && !world.isExplored(e.path[e.progress.toInt().coerceIn(0, e.path.size - 1)] % com.marian1x.agesofsiege.core.World.W, e.path[e.progress.toInt().coerceIn(0, e.path.size - 1)] / com.marian1x.agesofsiege.core.World.W)) continue
             val owner = if (mine) "" else "${view?.players?.getOrNull(e.owner)?.name ?: "?"} "
             val color = when {
-                !mine && view?.mode == MatchMode.VERSUS -> 0xFFFF8A7A.toInt()
+                view?.isOpponent(e.owner) == true -> 0xFFFF8A7A.toInt()
                 !mine -> 0xFF9FC8FF.toInt()
                 e.returning -> 0xFF9CE8A8.toInt()
                 else -> 0xFFFFD34D.toInt()
@@ -229,16 +238,25 @@ private fun RivalStatus(camp: Campaign) {
 private fun MatchStatus(c: GameController) {
     val camp = c.campaign
     val view = camp.mp ?: return
-    val other = view.other
+    val format = view.setup.realmFormat
     val connected = c.mp?.peerConnected == true
-    SectionLabel(if (view.mode == MatchMode.VERSUS) "Opponent" else "Ally")
-    if (other != null) {
+    SectionLabel(format?.let { "Realm ${it.label}" } ?: if (view.mode == MatchMode.VERSUS) "Opponent" else "Ally")
+    val players = c.mp?.realmPlayers.orEmpty().ifEmpty { view.players }
+    for (other in players.filter { it.slot != view.mySlot }) {
+        val isOnline = if (format != null) other.connected else connected
         Text(
-            other.name, fontFamily = GameFont, fontSize = 16.sp,
-            color = if (view.mode == MatchMode.VERSUS) Color(0xFFFF8A7A) else Color(0xFF9FC8FF),
+            other.name + if (format != null && view.setup.allied(view.mySlot, other.slot)) " · Ally" else "",
+            fontFamily = GameFont, fontSize = 16.sp,
+            color = if (view.isOpponent(other.slot)) Color(0xFFFF8A7A) else Color(0xFF9FC8FF),
         )
         Text("Capital ⚔ ${other.defense.toInt()} · ${other.army} soldiers home · wave ${other.wave}", color = Color.White, fontSize = 12.sp)
-        Text(if (connected) "● connected" else "○ not connected – game paused", color = if (connected) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp)
+        val presence = when {
+            other.left -> "○ left the match"
+            isOnline -> "● connected"
+            connected -> "○ away"
+            else -> "○ not connected – game paused"
+        }
+        Text(presence, color = if (isOnline) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp)
     }
     if (view.mode == MatchMode.COOP) {
         val r = camp.rival
@@ -267,19 +285,25 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
     val terrain = world.terrainAt(x, y)
     val poi = world.poiAt(x, y)?.takeIf { explored || (it.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact) }
     val isHome = x == world.home.first && y == world.home.second
-    val isAlly = world.allyHome == (x to y)
     val view = camp.mp
+    val players = c.mp?.realmPlayers.orEmpty().ifEmpty { view?.players.orEmpty() }
+    val target = players.firstOrNull { it.slot != view?.mySlot && it.home == (x to y) }
+    val isAlly = view != null && target != null && view.setup.allied(view.mySlot, target.slot)
     val counts = remember(x, y) { mutableStateMapOf<String, Int>() }
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF232A39)).padding(10.dp)) {
         val title = when {
             isHome -> "Your capital"
-            isAlly -> "${view?.other?.name ?: "Ally"}'s capital"
+            target != null -> "${target.name}'s capital"
             poi != null -> if (poi.kind == PoiKind.RIVAL_CAPITAL) "${camp.rival.name}'s capital" else poi.kind.label
             !explored -> "Unexplored land"
             else -> terrain.name.lowercase().replaceFirstChar { it.uppercase() }
         }
         Text(title, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
+        if (target?.left == true) {
+            Text("This player left the match.", color = TextDim, fontSize = 12.sp)
+            return@Column
+        }
         when {
             isHome -> {
                 Text("Your keep and its defenders.", color = TextDim, fontSize = 12.sp)
@@ -302,6 +326,10 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             }
         }
         if (isAlly) Unit
+        else if (target != null) Text(
+            "Defense ⚔ ${target.defense.toInt()}. March here to attack their keep.",
+            color = TextDim, fontSize = 12.sp,
+        )
         else if (poi != null) PoiDetails(camp, poi)
         else Text(if (explored) "Send scouts to reveal the land around it." else "Unknown. Send soldiers to scout.", color = TextDim, fontSize = 12.sp)
         if (poi?.cleared == true && poi.kind != PoiKind.RIVAL_CAPITAL) return@Column
@@ -326,7 +354,8 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             }
         }
         val power = counts.entries.sumOf { (id, n) -> (Content.unit(id).power * n).toDouble() }.toInt()
-        val defense = poi?.let { if (it.kind == PoiKind.RIVAL_CAPITAL) camp.rival.defense else it.power }?.toInt() ?: 0
+        val defense = target?.takeUnless { isAlly }?.defense?.toInt()
+            ?: poi?.let { if (it.kind == PoiKind.RIVAL_CAPITAL) camp.rival.defense else it.power }?.toInt() ?: 0
         Text(
             "Squad power ⚔ $power" + if (defense > 0) "  vs  defense ⚔ $defense" else "",
             color = if (defense == 0 || power >= defense) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 13.sp,
@@ -337,7 +366,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             MenuButton("ALL") { for (u in Content.units) counts[u.id] = hud.garrison[u.id] ?: 0 }
             val action = when {
                 isAlly -> "REINFORCE"
-                poi?.kind == PoiKind.RIVAL_CAPITAL && view?.mode == MatchMode.VERSUS -> "ATTACK"
+                target != null -> "ATTACK"
                 poi != null -> "MARCH"
                 else -> "SCOUT"
             }

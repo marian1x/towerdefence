@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -110,6 +110,40 @@ test('friends share leaderboards; strangers and bad scores are refused', async t
     reader.send(JSON.stringify({ t: 'top', board: 'daily-20000' }));
     const top = JSON.parse(await reader.read());
     assert.deepEqual(top.entries.map(e => [e.name, e.score]), [['Bob', 1200], ['Alice', 900]]);
+});
+
+test('forwards friends to the game server and refuses strangers', async t => {
+    // A stand-in for the Kotlin game server: echoes lines back with a prefix.
+    const sockets = [];
+    const game = createServer(s => {
+        sockets.push(s);
+        s.on('data', d => s.write('echo:' + d.toString()));
+    });
+    game.listen(0, '127.0.0.1');
+    await once(game, 'listening');
+    const server = createRelay(hostKey, lobbyKey, null, game.address().port);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(async () => {
+        sockets.forEach(s => s.destroy());
+        await new Promise(resolve => server.close(resolve));
+        await new Promise(resolve => game.close(resolve));
+    });
+    const open = async () => {
+        const socket = connect(server.address().port, '127.0.0.1');
+        sockets.push(socket);
+        const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+        await once(socket, 'connect');
+        return { send: l => socket.write(l + '\n'), read: async () => (await lines.next()).value };
+    };
+    const stranger = await open();
+    stranger.send(`AOS1 GAME ${hostKey}`);
+    assert.equal(await stranger.read(), 'ERROR lobby-key');
+    const friend = await open();
+    friend.send(`AOS1 GAME ${lobbyKey}`);
+    assert.equal(await friend.read(), 'READY');
+    friend.send('{"t":"ping"}');
+    assert.equal(await friend.read(), 'echo:{"t":"ping"}');
 });
 
 async function readMessage(client, type) {

@@ -21,7 +21,7 @@ enum class LevelTheme { MEADOW, AUTUMN, FROST, NIGHT, MARSH, EMBER }
 
 @Serializable
 enum class LevelMode(val label: String) {
-    NORMAL("Normal"), HEROIC("Heroic"), IRON("Iron"), ENDLESS("Endless"), DAILY("Daily"), RACE("Race"),
+    NORMAL("Normal"), HEROIC("Heroic"), IRON("Iron"), ENDLESS("Endless"), DAILY("Daily"), RACE("Race"), COOP("Co-op"),
 }
 
 /** Optional rule changes (Daily Challenge). */
@@ -115,6 +115,8 @@ data class BattleSetup(
     val modifiers: Set<BattleModifier> = emptySet(),
     /** Glory perk levels (empty for Daily/Race so every player is equal). */
     val perks: Map<String, Int> = emptyMap(),
+    /** Co-op battles: players sharing the battlefield (raiders get tougher, everyone has their own gold). */
+    val players: Int = 1,
 ) {
     fun has(m: BattleModifier) = m in modifiers
     fun perk(id: String) = perks[id] ?: 0

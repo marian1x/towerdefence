@@ -91,7 +91,7 @@ internal fun TextFieldRow(
 @Composable
 fun MultiplayerPanel(c: GameController) {
     val session = c.mp
-    var connectionMode by remember { mutableIntStateOf(0) }
+    var connectionMode by remember { mutableIntStateOf(if (c.party?.party != null) 3 else 0) }
     val close = {
         if (c.mp?.phase != MpSession.Phase.PLAYING) c.cancelMatch()
         c.hud.overlay = Overlay.NONE
@@ -102,9 +102,10 @@ fun MultiplayerPanel(c: GameController) {
                 Text(session.status, color = Color(0xFFFFB070), fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
             }
-            ChipRow(listOf("SAME WI-FI", "FRIENDS LOBBY", "DIRECT ONLINE"), connectionMode) { connectionMode = it }
+            ChipRow(listOf("WI-FI", "FRIENDS LOBBY", "DIRECT", "PARTY 2–4"), connectionMode) { connectionMode = it }
             Spacer(Modifier.height(8.dp))
             when {
+                connectionMode == 3 -> PartyPanel(c)
                 connectionMode == 1 -> FriendsLobbyPanel(c)
                 connectionMode == 2 -> SetupTabs(c, online = true, retryJoin = session != null)
                 Build.VERSION.SDK_INT >= 37 -> LocalNetworkPermission { SetupTabs(c, online = false, retryJoin = session != null) }
@@ -327,7 +328,7 @@ internal fun MatchBadge(c: GameController, modifier: Modifier = Modifier) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (connected) Color(0xFF7CFC9A) else Color(0xFFFFB070)))
         Spacer(Modifier.padding(3.dp))
         Text(
-            (if (view.mode == MatchMode.VERSUS) "⚔ vs " else "🤝 ") + other.name,
+            view.setup.realmFormat?.let { "Realm ${it.label}" } ?: ((if (view.mode == MatchMode.VERSUS) "⚔ vs " else "🤝 ") + other.name),
             color = Color.White, fontSize = 13.sp, fontFamily = GameFont,
         )
     }
@@ -357,11 +358,16 @@ internal fun WaitingForFriend(c: GameController) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val ended = s.phase == MpSession.Phase.ENDED
-            val title = if (ended) "Match ended" else "Waiting for ${otherName ?: "your friend"}…"
+            val title = when {
+                ended -> "Match ended"
+                s.onGameServer && c.party?.online != true -> "Reconnecting to the game server…"
+                else -> "Waiting for ${otherName ?: "your friend"}…"
+            }
             Text(title, fontFamily = GameFont, fontSize = 22.sp, color = Gold)
             Text(
                 when {
                     ended -> s.status
+                    s.onGameServer -> "The match resumes automatically when the connection returns."
                     s.isHost -> "The game is paused. Your friend can reconnect from their match screen."
                     s.isOnline -> "The game is paused. Check your internet connection and reconnect."
                     else -> "The game is paused. Keep both phones on the same Wi-Fi, then reconnect."
@@ -370,7 +376,7 @@ internal fun WaitingForFriend(c: GameController) {
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!s.isHost && !ended) {
+                if (!s.onGameServer && !s.isHost && !ended) {
                     MenuButton("RECONNECT", primary = true, enabled = !s.connecting) { c.reconnectMatch() }
                 }
                 MenuButton("LEAVE MATCH", danger = true) { c.leaveMatch() }
