@@ -69,11 +69,18 @@ class Renderer3D(context: Context) {
     lateinit var waterMaterial: Material
     /** Shared instance for static scenery (white tint, no flash). */
     val defaultLit: MaterialInstance
+    /** Shared instance for ocean & pond water (biome-updated per chapter). */
+    val waterInstance: MaterialInstance
 
     private val sunEntity: Int
     private val realmSunEntity: Int
+    private val pointLights = IntArray(MAX_POINT_LIGHTS)
     private val entities = HashSet<Int>()
     private val meshes = ArrayList<Mesh>()
+
+    companion object {
+        const val MAX_POINT_LIGHTS = 8
+    }
 
     var width = 1
         private set
@@ -109,6 +116,13 @@ class Renderer3D(context: Context) {
         buildWaterMaterial()
         MaterialBuilder.shutdown()
         defaultLit = litInstance(0xFFFFFF)
+        waterInstance = waterMaterial.createInstance()
+        applyWaterBiome(
+            floatArrayOf(0.05f, 0.22f, 0.40f),
+            floatArrayOf(0.12f, 0.48f, 0.56f),
+            floatArrayOf(0.84f, 0.93f, 0.97f),
+            emissive = 0f,
+        )
 
         setupPostProcessing()
 
@@ -127,7 +141,7 @@ class Renderer3D(context: Context) {
         realmScene.skybox = scene.skybox
         realmScene.indirectLight = scene.indirectLight
 
-        // Warm sun with soft shadows.
+        // Warm sun with 2-cascade stable soft shadows.
         sunEntity = EntityManager.get().create()
         LightManager.Builder(LightManager.Type.SUN)
             .color(1.0f, 0.92f, 0.80f)
@@ -137,14 +151,28 @@ class Renderer3D(context: Context) {
             .castShadows(true)
             .shadowOptions(LightManager.ShadowOptions().apply {
                 mapSize = 2048
-                shadowCascades = 1
-                stable = false
-                constantBias = 0.002f
-                normalBias = 0.6f
-                shadowFar = 70f
+                shadowCascades = 2
+                stable = true
+                constantBias = 0.0025f
+                normalBias = 0.65f
+                shadowFar = 72f
             })
             .build(engine, sunEntity)
         scene.addEntity(sunEntity)
+
+        // Pooled dynamic point lights for braziers, frost spires, burning Keep and explosions.
+        for (i in 0 until MAX_POINT_LIGHTS) {
+            val e = EntityManager.get().create()
+            LightManager.Builder(LightManager.Type.POINT)
+                .color(1f, 0.65f, 0.25f)
+                .intensity(0f)
+                .falloff(4.5f)
+                .position(0f, -10f, 0f)
+                .castShadows(false)
+                .build(engine, e)
+            scene.addEntity(e)
+            pointLights[i] = e
+        }
 
         realmSunEntity = EntityManager.get().create()
         LightManager.Builder(LightManager.Type.SUN)
@@ -197,19 +225,29 @@ class Renderer3D(context: Context) {
             MaterialBuilder()
                 .name("vertexColorLit")
                 .require(MaterialBuilder.VertexAttribute.COLOR)
+                .variable(MaterialBuilder.Variable.CUSTOM0, "wpos")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
                 .shading(MaterialBuilder.Shading.LIT)
                 .doubleSided(true)
+                .materialVertex(
+                    """
+                    void materialVertex(inout MaterialVertexInputs material) {
+                        material.wpos = getPosition();
+                    }
+                    """.trimIndent()
+                )
                 .material(
                     """
                     void material(inout MaterialInputs material) {
                         prepareMaterial(material);
-                        vec3 c = getColor().rgb * materialParams.tint.rgb;
+                        vec3 wp = variable_wpos.xyz;
+                        float grain = sin(wp.x * 11.3 + wp.z * 7.9) * cos(wp.z * 9.7 - wp.x * 6.1) * 0.035;
+                        vec3 c = getColor().rgb * materialParams.tint.rgb * (1.0 + grain);
                         material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
-                        material.roughness = 0.78;
+                        material.roughness = clamp(0.78 - grain * 1.4, 0.65, 0.90);
                         material.metallic = 0.0;
-                        material.reflectance = 0.35;
+                        material.reflectance = 0.36;
                     }
                     """.trimIndent()
                 )
@@ -301,6 +339,9 @@ class Renderer3D(context: Context) {
             MaterialBuilder()
                 .name("water")
                 .variable(MaterialBuilder.Variable.CUSTOM0, "pos")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "deepColor")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "shallowColor")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "foamColor")
                 .shading(MaterialBuilder.Shading.LIT)
                 .materialVertex(
                     """
@@ -326,19 +367,47 @@ class Renderer3D(context: Context) {
                         float shallow = exp(-max(edgeDist, 0.0) * 0.22);
                         float waveFoam = smoothstep(0.55, 0.92, sin(edgeDist * 2.8 - t * 2.4 + a * 1.3));
                         float foam = clamp(exp(-max(edgeDist, 0.0) * 0.95) * 0.65 + exp(-max(edgeDist, 0.0) * 0.45) * waveFoam * 0.38, 0.0, 1.0);
-                        vec3 deepCol = vec3(0.05, 0.22, 0.40);
-                        vec3 shallowCol = vec3(0.12, 0.48, 0.56);
-                        vec3 foamCol = vec3(0.84, 0.93, 0.97);
+                        vec3 deepCol = materialParams.deepColor.rgb;
+                        vec3 shallowCol = materialParams.shallowColor.rgb;
+                        vec3 foamCol = materialParams.foamColor.rgb;
+                        float emStrength = materialParams.foamColor.a;
                         vec3 col = mix(deepCol, shallowCol, shallow);
                         col = mix(col, foamCol, foam * 0.72);
                         material.baseColor = vec4(col, 1.0);
                         material.roughness = mix(0.11, 0.45, foam);
                         material.metallic = 0.0;
                         material.reflectance = mix(0.85, 0.35, foam);
+                        if (emStrength > 0.001) {
+                            float glowMask = clamp(foam * 0.85 + shallow * 0.45 + waveFoam * 0.25, 0.0, 1.2);
+                            material.emissive = vec4(foamCol * glowMask * emStrength, 0.0);
+                        }
                     }
                     """.trimIndent()
                 )
         )
+    }
+
+    fun applyWaterBiome(deep: FloatArray, shallow: FloatArray, foam: FloatArray, emissive: Float = 0f) {
+        waterInstance.setParameter("deepColor", deep[0], deep[1], deep[2], 1f)
+        waterInstance.setParameter("shallowColor", shallow[0], shallow[1], shallow[2], 1f)
+        waterInstance.setParameter("foamColor", foam[0], foam[1], foam[2], emissive)
+    }
+
+    fun setPointLight(slot: Int, x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, intensity: Float, falloff: Float = 4.8f) {
+        if (slot !in pointLights.indices) return
+        val lm = engine.lightManager
+        val li = lm.getInstance(pointLights[slot])
+        lm.setPosition(li, x, y, z)
+        lm.setColor(li, r, g, b)
+        lm.setIntensity(li, intensity)
+        lm.setFalloff(li, falloff)
+    }
+
+    fun clearPointLights(fromSlot: Int = 0) {
+        val lm = engine.lightManager
+        for (i in fromSlot.coerceAtLeast(0) until pointLights.size) {
+            lm.setIntensity(lm.getInstance(pointLights[i]), 0f)
+        }
     }
 
     private fun compile(builder: MaterialBuilder): Material {

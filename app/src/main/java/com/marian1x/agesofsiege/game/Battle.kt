@@ -45,6 +45,9 @@ data class BattleSummary(
     /** Co-op battles: everyone's kills and gold. */
     val team: List<com.marian1x.agesofsiege.core.PlayerResult>? = null,
     val teamNames: List<String> = emptyList(),
+    /** Best-performing tower type or tower in this battle. */
+    val mvpTowerName: String? = null,
+    val mvpTowerKills: Int = 0,
 )
 
 data class RaceResult(val youWon: Boolean, val opponent: String, val text: String)
@@ -91,6 +94,10 @@ data class BiomeVisual(
     val roadColor: Int,
     val roadDark: Int,
     val curbColor: Int,
+    val waterDeep: FloatArray,
+    val waterShallow: FloatArray,
+    val waterFoam: FloatArray,
+    val waterEmissive: Float = 0f,
 )
 
 object Looks {
@@ -117,11 +124,30 @@ object Looks {
     }
 
     fun biome(theme: LevelTheme): BiomeVisual = when (theme) {
-        LevelTheme.MEADOW -> BiomeVisual(f(1.0f, 1.0f, 1.0f), f(1.0f, 1.0f, 1.0f), 0xB89058, 0x94703F, 0xCCC8BE)
-        LevelTheme.AUTUMN -> BiomeVisual(f(1.12f, 0.90f, 0.66f), f(1.28f, 0.72f, 0.44f), 0xA87C4B, 0x825A34, 0xC6B79E)
-        LevelTheme.FROST -> BiomeVisual(f(1.38f, 1.46f, 1.56f), f(0.92f, 1.12f, 1.28f), 0x9CA9B8, 0x7A8796, 0xDCE7F2)
-        LevelTheme.NIGHT -> BiomeVisual(f(0.76f, 0.84f, 1.05f), f(0.70f, 0.82f, 1.02f), 0x7E7886, 0x5E5868, 0x9DA4B8)
-        LevelTheme.MARSH -> BiomeVisual(f(0.76f, 0.86f, 0.62f), f(0.68f, 0.78f, 0.56f), 0x7D6A4E, 0x5A4A35, 0x8F8C78)
-        LevelTheme.EMBER -> BiomeVisual(f(0.62f, 0.48f, 0.44f), f(0.68f, 0.42f, 0.32f), 0x5E4B44, 0x3D2E2A, 0x7C6A64)
+        LevelTheme.MEADOW -> BiomeVisual(
+            f(1.0f, 1.0f, 1.0f), f(1.0f, 1.0f, 1.0f), 0xB89058, 0x94703F, 0xCCC8BE,
+            f(0.05f, 0.22f, 0.40f), f(0.12f, 0.48f, 0.56f), f(0.84f, 0.93f, 0.97f),
+        )
+        LevelTheme.AUTUMN -> BiomeVisual(
+            f(1.12f, 0.90f, 0.66f), f(1.28f, 0.72f, 0.44f), 0xA87C4B, 0x825A34, 0xC6B79E,
+            f(0.07f, 0.22f, 0.34f), f(0.16f, 0.42f, 0.46f), f(0.88f, 0.89f, 0.84f),
+        )
+        LevelTheme.FROST -> BiomeVisual(
+            f(1.38f, 1.46f, 1.56f), f(0.92f, 1.12f, 1.28f), 0x9CA9B8, 0x7A8796, 0xDCE7F2,
+            f(0.10f, 0.28f, 0.48f), f(0.42f, 0.72f, 0.88f), f(0.94f, 0.98f, 1.0f),
+        )
+        LevelTheme.NIGHT -> BiomeVisual(
+            f(0.76f, 0.84f, 1.05f), f(0.70f, 0.82f, 1.02f), 0x7E7886, 0x5E5868, 0x9DA4B8,
+            f(0.03f, 0.07f, 0.18f), f(0.07f, 0.18f, 0.32f), f(0.55f, 0.68f, 0.85f),
+        )
+        LevelTheme.MARSH -> BiomeVisual(
+            f(0.76f, 0.86f, 0.62f), f(0.68f, 0.78f, 0.56f), 0x7D6A4E, 0x5A4A35, 0x8F8C78,
+            f(0.06f, 0.16f, 0.12f), f(0.16f, 0.30f, 0.18f), f(0.58f, 0.70f, 0.52f),
+        )
+        LevelTheme.EMBER -> BiomeVisual(
+            f(0.62f, 0.48f, 0.44f), f(0.68f, 0.42f, 0.32f), 0x5E4B44, 0x3D2E2A, 0x7C6A64,
+            f(0.16f, 0.05f, 0.04f), f(0.58f, 0.18f, 0.05f), f(1.0f, 0.52f, 0.14f),
+            waterEmissive = 1.6f,
+        )
     }
 }

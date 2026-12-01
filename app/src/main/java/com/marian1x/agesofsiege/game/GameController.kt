@@ -109,6 +109,9 @@ data class SelectedInfo(
 
 data class Toast(val id: Long, val text: String, val color: Long)
 
+/** Short cinematic banner shown when a new wave or boss wave begins. */
+data class WaveBannerNotice(val id: Long, val title: String, val subtitle: String, val isBoss: Boolean)
+
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
@@ -203,6 +206,8 @@ class HudState {
     var bestiaryEnemyId by mutableStateOf<String?>(null)
     /** Active interactive tutorial step on Level 1-1 (null when inactive/complete). */
     var tutorialStep by mutableStateOf<TutorialStep?>(null)
+    /** Cinematic wave-start announcement banner (auto-dismissed in UI). */
+    var waveNotice by mutableStateOf<WaveBannerNotice?>(null)
 }
 
 /** Where a camera looks from: orbit target, distance, pitch and yaw. One per view (base / realm). */
@@ -274,6 +279,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var tutorialActive = false
     private var tutorialUsedVolley = false
     private var tutorialUpgraded = false
+
+    // Transient dynamic point-light flashes (explosions, shatter, upgrades).
+    private class LightFlash(
+        val x: Float, val y: Float, val z: Float,
+        val r: Float, val g: Float, val b: Float,
+        var life: Float, val maxLife: Float,
+        val intensity: Float, val falloff: Float,
+    )
+    private val lightFlashes = ArrayList<LightFlash>()
+    private var lightClock = 0f
+    private var noticeId = 1L
 
     private class EnemyVisual(val model: Model, val def: EnemyDef) {
         var lastHp = Float.MAX_VALUE
@@ -514,6 +530,20 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         finishTutorial(completed = false)
     }
 
+    fun replayTutorial() {
+        profile.tutorialDone = false
+        tutorialUsedVolley = false
+        tutorialUpgraded = false
+        saveProfile()
+        startBattle(BattleSetup(Levels.all.first(), LevelMode.NORMAL, perks = perksFor(LevelMode.NORMAL)))
+        tutorialActive = true
+        refreshHud()
+    }
+
+    fun dismissWaveNotice(id: Long) {
+        if (hud.waveNotice?.id == id) hud.waveNotice = null
+    }
+
     private fun finishTutorial(completed: Boolean) {
         tutorialActive = false
         hud.tutorialStep = null
@@ -600,6 +630,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             LevelMode.RACE, LevelMode.COOP -> null
         }
         if (board != null) Leaderboards.submit(context, board, playerName(), score, g.stars, g.wave)
+        val mvpStruct = g.structures.values
+            .filter { it.kind == StructureKind.TOWER && it.kills > 0 }
+            .maxByOrNull { it.kills }
+        val mvpType = if (mvpStruct == null) g.stats.killsByTower.maxByOrNull { it.value } else null
+        val mvpName = mvpStruct?.let { s ->
+            val spec = s.specProfile?.name
+            if (spec != null) "${s.towerDef.name} ($spec)" else "${s.towerDef.name} Lv.${s.level}"
+        } ?: mvpType?.let { Content.tower(it.key).name }
+        val mvpKills = mvpStruct?.kills ?: mvpType?.value ?: 0
         hud.summary = BattleSummary(
             b.level.id, b.level.name, b.mode, won, g.stars, g.leaks, b.level.twoStarLeaks, score, g.wave,
             if (g.totalWaves == Int.MAX_VALUE) 0 else g.totalWaves, g.stats.kills, record,
@@ -608,6 +647,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             race = b.race?.let { raceResult(it) },
             team = b.coop?.team,
             teamNames = b.coop?.names.orEmpty(),
+            mvpTowerName = mvpName,
+            mvpTowerKills = mvpKills,
         )
         if (b.race != null) mp?.raceStatus(g, force = true)
         if (won) {
@@ -1257,10 +1298,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     )
                 }
             }
-            waterEntity = r3d.createRenderable(r3d.upload(water), r3d.waterMaterial.createInstance(), shadows = false)
+            waterEntity = r3d.createRenderable(r3d.upload(water), r3d.waterInstance, shadows = false)
             r3d.setTransform(waterEntity, 0f, WATER_LEVEL, 0f)
             r3d.scene.addEntity(waterEntity)
         }
+        r3d.applyWaterBiome(biome.waterDeep, biome.waterShallow, biome.waterFoam, biome.waterEmissive)
 
         // Trees and rocks inside the base (seeded per save, tinted to match chapter biome).
         for (o in g.obstacles) {
@@ -1277,7 +1319,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             worldModels += m
         }
 
-        // Per-battlefield pieces: gate flags, roads, ponds.
+        // Per-battlefield pieces: gate flags, biome gate entrances, roads, ponds.
         for ((e, m) in levelPieces) {
             r3d.destroyEntity(e)
             m?.let { r3d.destroyMesh(it) }
@@ -1292,6 +1334,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             levelPieces += e to m
         }
         addPiece(MeshBuilder().apply { TowerArt.gates(this, g.gates, allOpen = g.level != null, width = g.width, height = g.height) }, towerMaterial, true)
+        addPiece(
+            MeshBuilder().apply { BattleArt.gateEntrances(this, g.gates, g.width, g.height, biome.roadColor, biome.roadDark, biome.curbColor) },
+            r3d.defaultLit,
+            false,
+        )
         if (g.level != null) {
             addPiece(MeshBuilder().apply { BattleArt.shores(this, g.tiles, g.width, g.height) }, r3d.defaultLit, false)
             addPiece(
@@ -1299,7 +1346,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 r3d.defaultLit,
                 false,
             )
-            addPiece(MeshBuilder().apply { BattleArt.water(this, g.tiles, g.width, g.height) }, r3d.waterMaterial.createInstance(), false, y = 0.02f)
+            addPiece(MeshBuilder().apply { BattleArt.water(this, g.tiles, g.width, g.height) }, r3d.waterInstance, false, y = 0.02f)
         }
         r3d.applyLook(Looks.of(theme))
         audio.music.setTheme(theme, isMenu = g.level == null)
@@ -1349,6 +1396,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         selectionFor = -1
         fx.clear()
         floatingTexts.clear()
+        lightFlashes.clear()
+        r3d.clearPointLights()
+        hud.waveNotice = null
     }
 
     // ------------------------------------------------------------ frame loop
@@ -1439,6 +1489,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             else -> 0f
         }
         fx.update(fxDt)
+        updatePointLights(dt)
         updateTexts(simDt)
         updateCoins(dt)
         applyShake(dt)
@@ -1515,6 +1566,67 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val z = k.cy + Random.nextFloat() * 1.2f - 0.6f
         fx.burst(x, 1.6f, z, 1, 0x4A4A4E, speed = 0.15f, up = 0.6f, size = 0.16f, life = 2.4f, gravity = -0.2f, grow = true)
         if (f < 0.33f) fx.burst(x, 1.2f, z, 2, TowerArt.FIRE, glow = true, speed = 0.4f, up = 1.4f, size = 0.07f, life = 0.5f, gravity = -1f, glowIntensity = 3f)
+    }
+
+    /** Spawn a transient dynamic point light flash (explosions, shatter, upgrades). */
+    private fun flashLight(
+        x: Float, y: Float, z: Float,
+        r: Float, g: Float, b: Float,
+        life: Float, intensity: Float, falloff: Float,
+    ) {
+        if (!prefs.highQuality || r3d.showingRealm) return
+        if (lightFlashes.size >= Renderer3D.MAX_POINT_LIGHTS) lightFlashes.removeAt(0)
+        lightFlashes += LightFlash(x, y, z, r, g, b, life, life, intensity, falloff)
+    }
+
+    /** Update pooled dynamic point lights: transient flashes first, then warm braziers, frost spires, and burning Keep. */
+    private fun updatePointLights(dt: Float) {
+        if (!prefs.highQuality || r3d.showingRealm) {
+            if (lightFlashes.isNotEmpty()) lightFlashes.clear()
+            r3d.clearPointLights(0)
+            return
+        }
+        lightClock += dt
+        var slot = 0
+        val it = lightFlashes.iterator()
+        while (it.hasNext()) {
+            val f = it.next()
+            f.life -= dt
+            if (f.life <= 0f) {
+                it.remove()
+                continue
+            }
+            if (slot < Renderer3D.MAX_POINT_LIGHTS) {
+                val frac = (f.life / f.maxLife).coerceIn(0f, 1f)
+                r3d.setPointLight(slot++, f.x, f.y, f.z, f.r, f.g, f.b, f.intensity * frac * frac, f.falloff)
+            }
+        }
+        val g = game
+        val keepFrac = g.keepHp / g.keepMaxHp.toFloat()
+        if (slot < Renderer3D.MAX_POINT_LIGHTS && keepFrac < 0.45f) {
+            val k = g.keep
+            val flick = 0.82f + 0.18f * sin(lightClock * 15f)
+            r3d.setPointLight(slot++, k.cx, 1.55f, k.cy, 1f, 0.42f, 0.14f, 65_000f * flick, 5.5f)
+        }
+        if (slot < Renderer3D.MAX_POINT_LIGHTS) {
+            for (s in g.structures.values) {
+                if (slot >= Renderer3D.MAX_POINT_LIGHTS) break
+                if (s.kind != StructureKind.TOWER) continue
+                when (s.defId) {
+                    "brazier" -> {
+                        val hy = structureVisuals[s.id]?.headY ?: 1.35f
+                        val flick = 0.86f + 0.14f * sin(lightClock * 11f + s.id * 1.7f)
+                        r3d.setPointLight(slot++, s.cx, hy + 0.55f, s.cy, 1f, 0.48f, 0.16f, 52_000f * flick, 4.6f)
+                    }
+                    "frost" -> {
+                        val hy = structureVisuals[s.id]?.headY ?: 1.35f
+                        val pulse = 0.88f + 0.12f * sin(lightClock * 4.5f + s.id * 1.3f)
+                        r3d.setPointLight(slot++, s.cx, hy + 0.55f, s.cy, 0.45f, 0.88f, 1f, 44_000f * pulse, 4.4f)
+                    }
+                }
+            }
+        }
+        r3d.clearPointLights(slot)
     }
 
     /** Dark sticky discs where Tar Pits were cast. */
@@ -1981,6 +2093,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 a.play("shatter", 0.6f, minGapMs = 60)
                 fx.burst(ev.x, 0.5f, ev.y, 16, TowerArt.ICE, glow = true, speed = 3.2f, up = 2.6f, size = 0.06f, life = 0.6f, glowIntensity = 3f)
                 fx.shockwave(ev.x, ev.y, 1.55f, 0x9FEFFF, life = 0.36f)
+                flashLight(ev.x, 0.9f, ev.y, 0.55f, 0.92f, 1f, 0.28f, 85_000f, 5.2f)
                 floatingTexts += FloatingText(ev.x, 1.3f, ev.y, "SHATTER! ${ev.damage}", 0xFF9FEFFF.toInt(), big = true)
                 battle?.hitStop = 0.04f
             }
@@ -1995,6 +2108,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 shake = max(shake, 0.6f)
                 fx.ring(ev.x, 0.2f, ev.y, 30, 0xFF3A2A, speed = 3.4f, life = 0.7f, glowIntensity = 3.5f)
                 fx.shockwave(ev.x, ev.y, 3.0f, 0xFF3A2A, life = 0.55f)
+                flashLight(ev.x, 1.4f, ev.y, 1f, 0.2f, 0.14f, 0.45f, 120_000f, 7f)
                 toast("The Warlord is enraged!", 0xFFFF5A4A)
             }
             is GameEvent.BossSummon -> {
@@ -2047,11 +2161,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (ev.visual == "frost") {
                     fx.burst(ev.x, 0.15f, ev.y, 17, TowerArt.ICE, glow = true, speed = 2.1f, up = 1.9f, size = 0.07f, life = 0.55f, glowIntensity = 2.5f)
                     fx.shockwave(ev.x, ev.y, max(0.85f, ev.splash), TowerArt.ICE, life = 0.36f)
+                    flashLight(ev.x, 0.8f, ev.y, 0.45f, 0.88f, 1f, 0.2f, 55_000f, 4.2f)
                 } else if (ev.splash > 0f) {
                     val smoke = if (ev.visual == "brazier") 0x694155 else Palette.DIRT_DARK
                     fx.burst(ev.x, 0.15f, ev.y, 14, smoke, speed = 3f, up = 3.5f, size = 0.09f, life = 0.8f)
                     fx.burst(ev.x, 0.25f, ev.y, 10, 0xFFA640, glow = true, speed = 2.5f, up = 2f, size = 0.1f, life = 0.35f, glowIntensity = 3f)
                     fx.shockwave(ev.x, ev.y, ev.splash, if (ev.visual == "brazier") TowerArt.FIRE else 0xFFA640, life = 0.38f)
+                    flashLight(ev.x, 0.9f, ev.y, 1f, 0.56f, 0.2f, 0.24f, 80_000f, 5.2f)
                     if (ev.visual == "catapult") shake = max(shake, 0.25f)
                 } else {
                     fx.burst(ev.x, 0.35f, ev.y, 4, 0xFFE2A0, glow = true, speed = 1.8f, up = 1.5f, size = 0.04f, life = 0.25f, glowIntensity = 2f)
@@ -2075,7 +2191,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 fx.shockwave(s.cx, s.cy, 1.3f, 0xFFE066, life = 0.45f)
                 floatingTexts += FloatingText(s.cx, hy + 1.1f, s.cy, "RANK ${roman(ev.rank)}", 0xFFFFE066.toInt(), big = true)
             }
-            is GameEvent.WaveStarted -> toast("Wave ${ev.wave} — the Marauders attack!", 0xFFFF7A59)
+            is GameEvent.WaveStarted -> {
+                val preview = game.nextWavePreview()
+                val hasBoss = preview.any { Content.enemy(it.first).boss }
+                val sub = preview.take(3).joinToString(" · ") { (id, n) -> "${Content.enemy(id).name} ×$n" }
+                hud.waveNotice = WaveBannerNotice(
+                    noticeId++,
+                    if (hasBoss) "BOSS WAVE ${ev.wave}" else "WAVE ${ev.wave}",
+                    if (hasBoss) "A Marauder Warlord marches on your Keep!" else sub.ifBlank { "The Marauders attack!" },
+                    isBoss = hasBoss,
+                )
+            }
             is GameEvent.WaveCleared -> {
                 toast("Wave ${ev.wave} repelled! +${ev.reward} gold", 0xFF7CFC9A)
                 save()
@@ -2097,6 +2223,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 fx.burst(ev.x, 0.15f, ev.y, 26, Palette.WOOD, speed = 3.2f, up = 2.5f, size = 0.05f, life = 0.7f)
                 fx.burst(ev.x, 0.2f, ev.y, 12, 0xFFE2A0, glow = true, speed = 3f, up = 1.5f, size = 0.04f, life = 0.3f, glowIntensity = 2f)
                 fx.shockwave(ev.x, ev.y, Content.VOLLEY_RADIUS, 0xFFD66B, life = 0.45f)
+                flashLight(ev.x, 1.2f, ev.y, 1f, 0.85f, 0.45f, 0.25f, 95_000f, 6.5f)
                 shake = max(shake, 0.2f)
             }
             is GameEvent.Built -> {
@@ -2109,11 +2236,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 val s = game.structures[ev.structureId] ?: continue
                 fx.burst(s.cx, 1f, s.cy, 16, 0x9FE3FF, glow = true, speed = 1.5f, up = 3f, size = 0.05f, life = 0.8f, gravity = 3f, glowIntensity = 2.5f)
                 fx.shockwave(s.cx, s.cy, 1.35f, 0x9FE3FF, life = 0.42f)
+                flashLight(s.cx, 1.3f, s.cy, 0.6f, 0.9f, 1f, 0.32f, 75_000f, 5.2f)
             }
             is GameEvent.Specialized -> {
                 val s = game.structures[ev.structureId] ?: continue
                 fx.shockwave(s.cx, s.cy, 1.6f, 0xFFD66B, life = 0.5f)
                 fx.burst(s.cx, 1f, s.cy, 20, Palette.GOLD, glow = true, speed = 1.5f, up = 3f, size = 0.05f, life = 0.65f)
+                flashLight(s.cx, 1.5f, s.cy, 1f, 0.84f, 0.35f, 0.4f, 100_000f, 6f)
                 val specName = Content.specProfile(s.defId, ev.specialization).name
                 toast("${s.towerDef.name} gained $specName", 0xFFFFD34D)
                 save()

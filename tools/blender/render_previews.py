@@ -86,17 +86,31 @@ ICON_SET = {
 }
 
 
-def icons():
-    for key, fn in ICON_SET.items():
+ENEMY_ICON_SET = {
+    "enemy_raider": lambda: load("raider", pose="walk", frame=8),
+    "enemy_outrider": lambda: load("outrider", pose="sprint", frame=6),
+    "enemy_brute": lambda: load("brute", pose="attack-melee-right", frame=6),
+    "enemy_warlord": lambda: load("warlord", pose="attack-melee-right", frame=5),
+    "enemy_shieldbearer": lambda: load("rival", pose="holding-right", frame=4),
+    "enemy_shaman": lambda: load("villager_f", pose="holding-right", frame=4),
+    "enemy_harpy": lambda: load("outrider", pose="sprint", frame=3),
+    "enemy_ram": lambda: load("brute", pose="walk", frame=6),
+}
+
+
+def icons(only_enemies=False):
+    items = ENEMY_ICON_SET if only_enemies else {**ICON_SET, **ENEMY_ICON_SET}
+    for key, fn in items.items():
         c.reset()
         objs = fn()
         c.setup_render(res=256, transparent=True)
-        if key.startswith("unit_"):
+        if key.startswith("unit_") or key.startswith("enemy_"):
             # Skinned meshes report loose bounds; characters are ~1 unit tall from the origin.
-            c.frame_camera(box=((0.0, 0.0, 0.48), 1.05), margin=1.0, yaw=30.0, pitch=15.0)
+            c.frame_camera(box=((0.0, 0.0, 0.48), 1.02), margin=1.0, yaw=28.0, pitch=14.0)
         else:
             c.frame_camera(objs, margin=1.0, yaw=35.0, pitch=28.0)
-        c.render(os.path.join(ICONS, ("ic_%s.png" if key.startswith("unit_") else "ic_build_%s.png") % key))
+        fname = ("ic_%s.png" if (key.startswith("unit_") or key.startswith("enemy_")) else "ic_build_%s.png") % key
+        c.render(os.path.join(ICONS, fname))
 
 
 def chars():
@@ -113,6 +127,8 @@ if MODE == "sheet":
     sheet()
 elif MODE == "chars":
     chars()
+elif MODE == "enemies":
+    icons(only_enemies=True)
 else:
     icons()
 print("DONE", MODE)

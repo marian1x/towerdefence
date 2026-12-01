@@ -59,27 +59,38 @@ Public endpoint: Tailscale Funnel `ages-of-siege-pi5.tail20b2a.ts.net:443` → `
   A teammate can receive supplies and reinforcements. Players can rejoin with their base during the same app session.
 - **M3 · Verified scores and polish:** verify scores by replaying the command log on the server.
 
-## Evolution mode (not started)
-The user's next request after the five steps: a long-term **city-building mode like Travian**, evolving the city through the
-eras **from medieval to modern times**. Notes for planning (present a plan and get approval first, see
-`docs/GAME_DESIGN.md` → Eras):
-- **Shape:** persistent city and villages on the realm map. Resource fields (wood, clay/stone, iron, food) are upgraded over
-  real time. Building queues with timers, warehouse limits, troop training queues, and marches that take real time.
-  Travian-like, but with this game's 3D realm and tower defense when raids hit.
-- **Eras:** Medieval → Gunpowder → Industrial → Modern (later Future). Each era unlocks buildings, towers (Archer → Musket →
-  Gatling → MG Bunker, keeping veterancy) and units, and changes the look of the city.
-- **Time:** design for offline progression (timers keep running while the app is closed). This needs a server-side
-  simulation or careful catch-up math in `:core` (deterministic, command-based), which fits the multiplayer plan.
-- **Multiplayer:** a shared world on the Pi with friends: trade, alliances, raids. Reuse the authoritative
-  `:core`-based server (Kotlin/JVM on the Pi) introduced for Party Co-op.
-- **Reuse:** `World`/`RealmView` (map), `BaseGame` (defending raids as tower defense), `Campaign` rival AI, the
-  `PlayerProfile` save pattern, and the friends lobby for identities.
-- **Open questions for the user:** separate save or replaces the realm sandbox? How fast are timers (minutes vs hours)?
-  Shared persistent server world with friends from day one, or single-player first?
+## 3-Pillar Product Vision — "Something for Every Player"
+Ages of Siege aims to serve all playstyles — from a 5-minute offline tram ride to a multi-month competitive online season:
+
+### Pillar 1 — Quick Play & Mini-Games (100% Offline, Bite-Sized Fun)
+Designed for commutes (train/tram), flights (no internet), or quick skill tests:
+- **Campaign Battles** (5–10 min tactical TD levels across biomes & chapters)
+- **Daily Challenge & Endless Mode**
+- **Tactical Mini-Games (planned):** Fast 2–4 minute skill challenges (e.g., *Last Stand* / fixed-gold puzzle wave, *Maze Master* pathing challenge, *Boss Rush*, *Volley Sniper* / artillery challenge) playable completely offline.
+
+### Pillar 2 — Offline Evolution Mode (vs AI, Pauses When Closed)
+Full multi-era empire & city evolution against smart AI lords and NPC realms, **100% playable offline**:
+- **Zero FOMO:** Time completely **pauses while the app is closed** — nothing decays or gets raided overnight. Ideal for advancing little by little on a flight or commute.
+- Same multi-city expansion, 5-era visual & tech evolution (Medieval → Cyberpunk), and Endgame Wonder victory as Online mode, balanced for solo play with adjustable pace.
+
+### Pillar 3 — Online Evolution Mode (Travian-Style Persistent Seasons)
+Long-term competitive multiplayer mode combining **Travian-style persistent world strategy** with **Ages of Siege's 3D Tower Defense**:
+- **Season Structure (multi-month):** Persistent online servers running from **Server Start** to **Endgame Victory** over weeks/months. Slow, rewarding progression where players accumulate resources continuously (server-authoritative timers).
+- **Multi-City Empire:** Start with a humble medieval fortress and expand into **multiple cities/outposts** across the shared world map, upgrading resource fields (wood, stone, iron, food/energy), warehouses, research, and defenses.
+- **Historical → Futuristic Eras (Slow Multi-Month Evolution):**
+  - **Medieval Age** (stone keep, archers, ballistas, catapults, swordsmen, knights)
+  - **Gunpowder Age** (star forts, muskets, cannons, mortars, dragoons)
+  - **Industrial Age** (steel bunkers, Gatling guns, artillery, armored trains/tanks)
+  - **Modern Age** (reinforced bases, SAM batteries, radar, mechanized infantry)
+  - **Cyberpunk / Future Age** (neon megacity citadel, plasma/laser turrets, missile silos, drone swarms & cyber troops)
+  - Every era transforms the 3D visual look of the city, towers (keeping veterancy), and armies.
+- **Competitive PvP & PvE Conquest:** Train armies across cities and march in real time to **raid or conquer NPC cities and other online players' cities**. Defenders fight off incoming assaults via the 3D Tower Defense base layout (live or via saved defensive layouts when offline), with alliances, trade, and seasonal leaderboards.
+- **Endgame Climax — Grand World Wonder (No Nukes):** Instead of destructive weapons, the ultimate win condition is constructing and defending a monumental multi-stage **World Wonder / Cyberpunk Megastructure** (candidates: *The Orbital Ark / Starspire*, *The Aether Citadel*, *The Chrono-Beacon*, or *The World Tree Megadome* — requiring massive cross-city resources, alliance defense against rival sieges, and culminating in a dramatic 3D launch/activation sequence that crowns the Season Winner).
+- **Technical Foundation:** Built on the deterministic `:core` simulation + authoritative Kotlin `:gameserver` (first tested on Pi, later scaled to cloud).
 
 ## Commercial polish & visual overhaul (approved 2026-12-01)
-Goal: elevate UI, 3D graphics/VFX, and gameplay depth to Google Play commercial quality.
-Etapa 4 (Play Store packaging & monetization) is intentionally deferred until Etapele 1–3 are finished and tested via GitHub releases.
+Goal: elevate UI, 3D graphics/VFX, and gameplay depth to Google Play commercial quality before starting Evolution Mode.
+Etapa 4 (Play Store packaging & monetization) is intentionally deferred until development and testing via GitHub releases are finished.
 
 ### Etapa 1 — UI Redesign & Medieval Design System
 | Task | Details | Status |
@@ -97,6 +108,14 @@ Etapa 4 (Play Store packaging & monetization) is intentionally deferred until Et
 | 2.3 Biome Terrain & Clean Ground | Remove baked dirt entrances from `ground.glb` (or procedural clean ground/tint); biome-tinted terrain & foliage per chapter (snowy Frostpeak, golden Autumn, marshy green, volcanic Ashen Marches) | ✅ |
 | 2.4 Unified 3D Tower Art & Rich VFX | Upgrade procedural towers (`frost`, `brazier`, `repeater`, `banner`) & icons for visual cohesion with Kenney GLBs; shockwave impact rings, War Banner aura ring, Shaman heal ring, chilled/burning visual feedback on raiders | ✅ |
 
+### Etapa 2.5 — Advanced Visual Polish, Menus & 3D Asset Pipeline
+| Task | Details | Status |
+|---|---|---|
+| 2.5.1 Dynamic Point Lights, Biome Water & Shadows | Pooled Filament `POINT` lights on Braziers, Frost Spires, burning Keep & explosions; biome-tinted water/lava/marsh shader; 2-cascade stable sun shadows; procedural micro-noise on `litMaterial`; ground shadow under flying raiders | ✅ |
+| 2.5.2 Blender Clean Ground & 3D Enemy Portraits | Rebuild `ground.glb` without baked dirt entrances + procedural biome gate entrances; render 3D enemy portraits (`ic_enemy_*.png`) for Bestiary & Briefings | ✅ |
+| 2.5.3 Ornate UI, Wave Banner, Map Badges & MVP | Ornate corner rivets/filigree on `Panel`; cinematic animated Wave Start / Boss announcement banner; floating 3D upgrade/specialize crown badges above towers; BuildCard live stat strip; MVP Tower + 3-star sparks in `ResultsDialog` | ✅ |
+| 2.5.4 Menu Overhaul & Smooth Transitions | Animated screen & dialog transitions; upgraded Main Menu (Commander badge, Next Battle subtitle on Campaign CTA, Bestiary/Perks shortcuts); enhanced Pause Menu (quick mute & Bestiary) & card-grouped Settings (with Replay Tutorial) | ✅ |
+
 ### Etapa 3 — Gameplay Polish & Retention
 | Task | Details | Status |
 |---|---|---|
@@ -104,7 +123,7 @@ Etapa 4 (Play Store packaging & monetization) is intentionally deferred until Et
 | 3.2 Distinct Tower Specializations | Upgraded `TowerSpecialization` in `:core` with per-tower `SpecProfile` branches (18 doctrines: Bodkin Arrows / Twin Volley / Siege Bolt / Greek Pot / Brittle Ice / Blizzard / Permafrost / Greek Fire / Inferno / Wildfire / Armor Shredder / Twin Crank, etc.) + unit tests | ✅ |
 | 3.3 Quick Bestiary / Enemy Info | Tappable enemy chips in wave preview (`WaveBanner`), tappable raider rows in `BriefingDialog`, and `FOES` button on Campaign Map opening `BestiaryDialog` with stats, armor/trait badges & recommended counters | ✅ |
 
-### Etapa 4 — Google Play & Commercial Launch (deferred until after Etapele 1–3)
+### Etapa 4 — Google Play & Commercial Launch (deferred until after development & GitHub testing)
 | Task | Details | Status |
 |---|---|---|
 | 4.1 Play Build Flavor | Split `play` vs `direct` flavors; strip `AppUpdater` & `REQUEST_INSTALL_PACKAGES` from `play` flavor | ⬜ |

@@ -121,15 +121,8 @@ def join_instances(name):
 
 def ground():
     rnd = random.Random(7)
-    roads = {}
-    for gx, gy in GATES:
-        if gx == 0:
-            for x in range(-BORDER, 1):
-                roads[(x, gy)] = ('ew', x == -BORDER)
-        else:
-            for y in range(-BORDER, 1):
-                roads[(gx, y)] = ('ns', y == -BORDER)
-    decor = [("tile", 62), ("tile-tree", 12), ("tile-tree-double", 8), ("tile-tree-quad", 5), ("tile-rock", 6), ("tile-hill", 4), ("tile-bump", 3)]
+    # Clean island ground without baked gate entrances (entrances are drawn procedurally per map & biome).
+    decor = [("tile", 64), ("tile-tree", 11), ("tile-tree-double", 8), ("tile-tree-quad", 4), ("tile-rock", 6), ("tile-hill", 4), ("tile-bump", 3)]
     total = sum(w for _, w in decor)
 
     def pick():
@@ -144,30 +137,23 @@ def ground():
         for gy in range(-BORDER, GRID_H + BORDER):
             inside = 0 <= gx < GRID_W and 0 <= gy < GRID_H
             ring = min(gx + BORDER, gy + BORDER, GRID_W + BORDER - 1 - gx, GRID_H + BORDER - 1 - gy)
-            road = roads.get((gx, gy))
-            if road is None and not inside:
+            if not inside:
                 # Organic island outline: thin out the outer rings.
                 if ring == 0 and rnd.random() < 0.45:
                     continue
                 if ring == 1 and rnd.random() < 0.08:
                     continue
             cx, cz = gx + 0.5, gy + 0.5
-            if road:
-                axis, is_end = road
-                rot = 0.0 if axis == 'ns' else 90.0
-                if is_end:
-                    instance("td", "tile-end-round", cx, -0.2, cz, rot=(180.0 if axis == 'ns' else 90.0))
-                else:
-                    instance("td", "tile-straight", cx, -0.2, cz, rot=rot)
-            elif inside:
+            if inside or ring >= BORDER - 1:
+                # Keep playable grid and immediate 1-tile perimeter flat grass so procedural gate paths sit cleanly.
                 instance("td", "tile", cx, -0.2, cz)
             else:
                 instance("td", pick(), cx, -0.2, cz, rot=rnd.choice([0, 90, 180, 270]))
-    # A few extra trees and rocks on the border for richness.
-    for _ in range(40):
+    # Extra trees and rocks along the outer island border for richness.
+    for _ in range(44):
         side = rnd.randrange(4)
         t = rnd.random()
-        d = rnd.uniform(1.2, BORDER - 0.3)
+        d = rnd.uniform(1.4, BORDER - 0.3)
         if side == 0:
             x, z = -d, t * GRID_H
         elif side == 1:
@@ -176,8 +162,6 @@ def ground():
             x, z = t * GRID_W, -d
         else:
             x, z = t * GRID_W, GRID_H + d
-        if any((gx == 0 and abs(z - gy - 0.5) < 1.2 and x < 0) or (gy == 0 and abs(x - gx - 0.5) < 1.2 and z < 0) for gx, gy in GATES):
-            continue
         name = rnd.choice(["detail-tree", "detail-tree-large", "detail-tree", "detail-rocks"])
         instance("td", name, x, 0.0, z, rot=rnd.uniform(0, 360), scale=rnd.uniform(0.9, 1.3))
     join_instances("ground")

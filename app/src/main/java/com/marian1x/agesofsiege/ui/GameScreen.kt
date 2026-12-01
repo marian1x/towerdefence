@@ -3,6 +3,7 @@ package com.marian1x.agesofsiege.ui
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,8 +15,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -86,6 +92,7 @@ import com.marian1x.agesofsiege.game.Screen
 import com.marian1x.agesofsiege.game.SelectedInfo
 import com.marian1x.agesofsiege.game.TutorialStep
 import com.marian1x.agesofsiege.game.UiSound
+import com.marian1x.agesofsiege.game.WaveBannerNotice
 import kotlinx.coroutines.delay
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -113,28 +120,36 @@ fun GameScreen(c: GameController) {
     }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { c.r3d.surfaceView }, modifier = Modifier.fillMaxSize())
-        when (hud.screen) {
-            Screen.GAME -> {
-                // Camera gestures + taps on the 3D world.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            // panZoomLock: a pinch never turns into an accidental rotation.
-                            detectTransformGestures(panZoomLock = true) { centroid, pan, zoom, rotation ->
-                                if (pan != Offset.Zero) c.onPan(centroid.x, centroid.y, pan.x, pan.y)
-                                if (zoom != 1f) c.onZoom(zoom)
-                                if (rotation != 0f) c.onRotate(rotation)
-                            }
-                        }
-                        .pointerInput(Unit) { detectTapGestures(onTap = { c.onTap(it.x, it.y) }) }
-                )
-                WorldOverlay(c)
-                Hud(c)
+        AnimatedContent(
+            targetState = hud.screen,
+            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+            label = "screenTransition",
+        ) { screen ->
+            when (screen) {
+                Screen.GAME -> {
+                    Box(Modifier.fillMaxSize()) {
+                        // Camera gestures + taps on the 3D world.
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    // panZoomLock: a pinch never turns into an accidental rotation.
+                                    detectTransformGestures(panZoomLock = true) { centroid, pan, zoom, rotation ->
+                                        if (pan != Offset.Zero) c.onPan(centroid.x, centroid.y, pan.x, pan.y)
+                                        if (zoom != 1f) c.onZoom(zoom)
+                                        if (rotation != 0f) c.onRotate(rotation)
+                                    }
+                                }
+                                .pointerInput(Unit) { detectTapGestures(onTap = { c.onTap(it.x, it.y) }) }
+                        )
+                        WorldOverlay(c)
+                        Hud(c)
+                    }
+                }
+                Screen.WORLD -> WorldMapScreen(c)
+                Screen.MENU -> MainMenu(c)
+                Screen.CAMPAIGN -> CampaignMapScreen(c)
             }
-            Screen.WORLD -> WorldMapScreen(c)
-            Screen.MENU -> MainMenu(c)
-            Screen.CAMPAIGN -> CampaignMapScreen(c)
         }
         when (hud.overlay) {
             Overlay.PAUSE -> PauseMenu(c)
@@ -267,6 +282,15 @@ private fun WorldOverlay(c: GameController) {
             }
         }
 
+        // Ground shadow ellipses beneath flying enemies so airborne height reads clearly.
+        for (e in g.enemies) {
+            if (!e.alive || !e.def.flying) continue
+            if (!r.worldToScreen(e.x, 0.04f, e.y, pos)) continue
+            val rw = 14.dp.toPx() * e.def.scale
+            val rh = 7.dp.toPx() * e.def.scale
+            drawOval(Color(0x66060508), Offset(pos[0] - rw, pos[1] - rh), Size(rw * 2f, rh * 2f))
+        }
+
         // Enemy health bars + trait / status pips.
         for (e in g.enemies) {
             if (!e.alive || e.hp >= e.maxHp) continue
@@ -311,15 +335,59 @@ private fun WorldOverlay(c: GameController) {
                 drawCircle(Color(0xFFFFB76B), barH * 0.44f, c0)
             }
         }
-        // Veterancy pips above towers.
+        // Veterancy pips + ready-to-specialize crown + affordable-upgrade indicator above towers.
+        val mySlot = c.hud.coop?.slot ?: 0
+        val purse = g.purse(mySlot)
+        val badgePulse = 0.85f + 0.15f * sin(tick * 0.12f)
         for (s in g.structures.values) {
-            if (s.kind != StructureKind.TOWER || s.rank < 2) continue
+            if (s.kind != StructureKind.TOWER) continue
             if (!r.worldToScreen(s.cx, c.markerHeight(s), s.cy, pos)) continue
-            val n = s.rank - 1
-            val gap = 7.dp.toPx()
-            for (i in 0 until n) {
-                val x = pos[0] + (i - (n - 1) / 2f) * gap
-                drawChevron(Offset(x, pos[1]), 3.3.dp.toPx())
+            if (s.rank >= 2) {
+                val n = s.rank - 1
+                val gap = 7.dp.toPx()
+                for (i in 0 until n) {
+                    val x = pos[0] + (i - (n - 1) / 2f) * gap
+                    drawChevron(Offset(x, pos[1]), 3.3.dp.toPx())
+                }
+            }
+            val mine = c.hud.coop == null || s.owner == mySlot
+            if (!mine || c.hud.intro) continue
+            val canSpec = !s.towerDef.isSupport && s.level >= Content.SPECIALIZATION_LEVEL && s.specialization == null
+            if (canSpec) {
+                // Pulsing golden crown badge when a Level 3 tower can pick a specialization.
+                val cy = pos[1] - 13.dp.toPx() - (badgePulse - 0.85f) * 8.dp.toPx()
+                val cr = 8.dp.toPx() * badgePulse
+                drawCircle(Color(0xDD241B0A), cr, Offset(pos[0], cy))
+                drawCircle(GoldLight, cr, Offset(pos[0], cy), style = Stroke(1.6.dp.toPx()))
+                val cw = cr * 0.62f
+                val ch = cr * 0.48f
+                val crown = Path().apply {
+                    moveTo(pos[0] - cw, cy + ch * 0.65f)
+                    lineTo(pos[0] - cw, cy - ch * 0.35f)
+                    lineTo(pos[0] - cw * 0.38f, cy + ch * 0.1f)
+                    lineTo(pos[0], cy - ch * 0.72f)
+                    lineTo(pos[0] + cw * 0.38f, cy + ch * 0.1f)
+                    lineTo(pos[0] + cw, cy - ch * 0.35f)
+                    lineTo(pos[0] + cw, cy + ch * 0.65f)
+                    close()
+                }
+                drawPath(crown, GoldLight)
+            } else if (c.hud.selected?.id != s.id) {
+                val up = g.upgradeCost(s)
+                if (up != null && purse.canAfford(up)) {
+                    // Subtle green upward pip when an upgrade is affordable.
+                    val ux = pos[0] + 13.dp.toPx()
+                    val uy = pos[1] - 4.dp.toPx()
+                    val ur = 5.5.dp.toPx()
+                    drawCircle(Color(0xDD11281B), ur, Offset(ux, uy))
+                    drawCircle(Success, ur, Offset(ux, uy), style = Stroke(1.2.dp.toPx()))
+                    val arrow = Path().apply {
+                        moveTo(ux - ur * 0.42f, uy + ur * 0.18f)
+                        lineTo(ux, uy - ur * 0.36f)
+                        lineTo(ux + ur * 0.42f, uy + ur * 0.18f)
+                    }
+                    drawPath(arrow, Success, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+                }
             }
         }
         for (t in c.floatingTexts) {
@@ -391,12 +459,21 @@ private fun Hud(c: GameController) {
             RacePanel(c, Modifier.padding(top = 6.dp))
             TeamPanel(c, Modifier.padding(top = 6.dp))
         }
-        // Top-center wave banner + boss bar + FTUE tutorial prompt.
+        // Top-center wave banner + boss bar + FTUE tutorial prompt + cinematic wave start banner.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             WaveBanner(c, Modifier)
             BossBar(c, Modifier.padding(top = 6.dp))
             hud.tutorialStep?.let { step ->
                 TutorialBanner(step, onSkip = c::skipTutorial, modifier = Modifier.padding(top = 6.dp))
+            }
+            AnimatedVisibility(
+                visible = hud.waveNotice != null,
+                enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.88f, animationSpec = tween(220)) + slideInVertically { -it / 3 },
+                exit = fadeOut(tween(260)) + scaleOut(targetScale = 0.94f, animationSpec = tween(260)) + slideOutVertically { -it / 4 },
+            ) {
+                hud.waveNotice?.let { notice ->
+                    WaveNoticeBanner(notice, onDismiss = { c.dismissWaveNotice(notice.id) }, modifier = Modifier.padding(top = 10.dp))
+                }
             }
         }
         // Top-right controls.
@@ -432,6 +509,7 @@ private fun Hud(c: GameController) {
             val mode = hud.mode
             val preview = hud.buildPreview
             if (preview != null && mode is InputMode.Build) {
+                val statLine = buildStatSummary(preview.defId)
                 Panel(
                     Modifier.padding(bottom = 6.dp),
                     accent = if (preview.valid) Success else Danger,
@@ -449,6 +527,9 @@ private fun Hud(c: GameController) {
                                 fontFamily = GameFont,
                                 fontSize = 14.sp,
                             )
+                            if (statLine != null) {
+                                Text(statLine, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
                             Text(
                                 if (preview.valid) "Tap tile again or press BUILD" else "Tap another green tile",
                                 color = TextDim,
@@ -473,9 +554,15 @@ private fun Hud(c: GameController) {
                     is InputMode.Cast -> "Tap the battlefield: ${mode.ability.description}"
                     InputMode.Normal -> ""
                 }
+                val statLine = (mode as? InputMode.Build)?.let { buildStatSummary(it.defId) }
                 Panel(Modifier.padding(bottom = 6.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 10.dp) {
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(text, color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Column {
+                            Text(text, color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            if (statLine != null) {
+                                Text(statLine, color = TextDim, fontSize = 10.sp)
+                            }
+                        }
                         Spacer(Modifier.width(10.dp))
                         Text(
                             "CANCEL",
@@ -503,6 +590,65 @@ private fun Hud(c: GameController) {
 
 private fun nameOf(defId: String) =
     if (Content.isTower(defId)) Content.tower(defId).name else Content.building(defId).name
+
+private fun buildStatSummary(defId: String): String? {
+    if (!Content.isTower(defId)) return null
+    val d = Content.tower(defId)
+    if (d.id == "wall") return "Blocks & redirects ground paths"
+    if (d.isSupport) return "+${(d.auraDamage * 100).toInt()}% DMG · +${(d.auraRate * 100).toInt()}% SPD · RNG ${"%.1f".format(d.range)}"
+    val trait = when {
+        !d.hitsAir -> " · Ground"
+        d.chillSeconds > 0f -> " · Slow"
+        d.splash > 0f -> " · Splash"
+        d.damageType == com.marian1x.agesofsiege.core.DamageType.ANTI_ARMOR -> " · Anti-armor"
+        else -> ""
+    }
+    return "DMG ${d.damage.toInt()} · RNG ${"%.1f".format(d.range)} · ${"%.1f".format(d.fireRate)}/s$trait"
+}
+
+@Composable
+private fun WaveNoticeBanner(notice: WaveBannerNotice, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    LaunchedEffect(notice.id) {
+        delay(if (notice.isBoss) 2800L else 2100L)
+        onDismiss()
+    }
+    val accent = if (notice.isBoss) Danger else GoldLight
+    Panel(modifier.widthIn(min = 250.dp, max = 380.dp), accent = accent, cornerRadius = 14.dp) {
+        Column(
+            Modifier
+                .background(
+                    Brush.horizontalGradient(
+                        if (notice.isBoss) listOf(Color(0x667A1A14), Color(0xAA4D100C), Color(0x667A1A14))
+                        else listOf(Color(0x44423214), Color(0x66543D16), Color(0x44423214))
+                    )
+                )
+                .padding(horizontal = 20.dp, vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    notice.title,
+                    color = accent,
+                    fontFamily = GameFont,
+                    fontSize = 21.sp,
+                    style = TextStyle(shadow = TitleShadow),
+                )
+                Spacer(Modifier.width(8.dp))
+                VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 18.dp)
+            }
+            Text(
+                notice.subtitle,
+                color = if (notice.isBoss) Color(0xFFFFD0C8) else TextDim,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
+    }
+}
 
 enum class ResourceKind { GOLD, WOOD, STONE }
 

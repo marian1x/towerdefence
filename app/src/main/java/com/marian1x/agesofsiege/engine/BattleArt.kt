@@ -83,6 +83,40 @@ internal object BattleArt {
         }
     }
 
+    /** Procedural biome-matched approach roads outside each map's actual entry gates. */
+    fun gateEntrances(
+        b: MeshBuilder,
+        gates: List<Pair<Int, Int>>,
+        w: Int,
+        h: Int,
+        roadColor: Int = Palette.DIRT,
+        roadDark: Int = Palette.DIRT_DARK,
+        curbColor: Int = Palette.STONE_LIGHT,
+    ) = with(b) {
+        for ((gx, gy) in gates) {
+            val steps = when {
+                gx == 0 -> (-3..0).map { it to gy }
+                gx == w - 1 -> (w - 1..w + 2).map { it to gy }
+                gy == 0 -> (-3..0).map { gx to it }
+                gy == h - 1 -> (h - 1..h + 2).map { gx to it }
+                else -> listOf(gx to gy)
+            }
+            val horizontal = gx == 0 || gx == w - 1
+            for ((idx, cell) in steps.withIndex()) {
+                val (tx, ty) = cell
+                val c = MeshBuilder.mix(roadColor, roadDark, if (idx % 2 == 0) 0.15f else 0.35f)
+                box(tx + 0.02f, 0.004f, ty + 0.02f, tx + 0.98f, 0.026f, ty + 0.98f, c)
+                if (horizontal) {
+                    box(tx + 0.05f, 0.004f, ty + 0f, tx + 0.95f, 0.055f, ty + 0.07f, curbColor)
+                    box(tx + 0.05f, 0.004f, ty + 0.93f, tx + 0.95f, 0.055f, ty + 1f, curbColor)
+                } else {
+                    box(tx + 0f, 0.004f, ty + 0.05f, tx + 0.07f, 0.055f, ty + 0.95f, curbColor)
+                    box(tx + 0.93f, 0.004f, ty + 0.05f, tx + 1f, 0.055f, ty + 0.95f, curbColor)
+                }
+            }
+        }
+    }
+
     /** Flat quads for pond tiles (drawn with the water material). */
     fun water(b: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int) = with(b) {
         for (y in 0 until h) for (x in 0 until w) {

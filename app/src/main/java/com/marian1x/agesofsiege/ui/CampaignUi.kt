@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,11 +55,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.marian1x.agesofsiege.R
 import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.Achievements
 import com.marian1x.agesofsiege.core.Armor
@@ -77,7 +80,21 @@ import com.marian1x.agesofsiege.game.Screen
 import com.marian1x.agesofsiege.game.UiSound
 import com.marian1x.agesofsiege.net.Leaderboards
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+
+private fun enemyPortraitRes(id: String): Int = when (id) {
+    "outrider" -> R.drawable.ic_enemy_outrider
+    "brute" -> R.drawable.ic_enemy_brute
+    "warlord" -> R.drawable.ic_enemy_warlord
+    "shieldbearer" -> R.drawable.ic_enemy_shieldbearer
+    "shaman" -> R.drawable.ic_enemy_shaman
+    "harpy" -> R.drawable.ic_enemy_harpy
+    "ram" -> R.drawable.ic_enemy_ram
+    else -> R.drawable.ic_enemy_raider
+}
 
 private val StarOn = Color(0xFFFFD859)
 private val StarOff = Color(0x45FFFFFF)
@@ -361,23 +378,30 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(PanelCardBg)
-                    .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(8.dp))
+                    .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.55f) else PanelBorderSoft, RoundedCornerShape(9.dp))
                     .clickable { UiSound.click(); inspectedEnemy = id }
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (e.boss) {
-                    VectorIcon(GameIcon.SKULL, color = Danger, size = 13.dp)
-                    Spacer(Modifier.width(5.dp))
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (e.boss) Color(0x665A1A14) else Color(0x66120F18))
+                        .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(painterResource(enemyPortraitRes(id)), contentDescription = e.name, modifier = Modifier.size(28.dp))
                 }
+                Spacer(Modifier.width(8.dp))
                 Text(
                     e.name,
                     color = if (e.boss) Color(0xFFFF8A7A) else Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(if (e.boss) 118.dp else 136.dp),
+                    modifier = Modifier.width(122.dp),
                 )
                 Text(e.description, color = TextDim, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
                 Spacer(Modifier.width(6.dp))
@@ -465,20 +489,41 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
     GameDialog(title, width = 490) {
         Text("${s.levelId} · ${s.levelName} · ${s.mode.label}", color = TextDim, fontSize = 13.sp)
         if (s.mode != LevelMode.ENDLESS && s.won) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-                for (i in 0 until 3) {
-                    Box(Modifier.size(62.dp), contentAlignment = Alignment.Center) {
-                        if (scales[i].value > 0.1f) {
-                            Box(
-                                Modifier
-                                    .size(58.dp)
-                                    .scale(scales[i].value)
-                                    .clip(CircleShape)
-                                    .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.45f), Color.Transparent))),
-                            )
+            val sparklePhase by rememberInfiniteTransition(label = "victorySpark").animateFloat(
+                0f, 1f,
+                infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Restart),
+                label = "spark",
+            )
+            Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                if (s.stars == 3 && shown.intValue >= 3) {
+                    Canvas(Modifier.fillMaxWidth().height(72.dp)) {
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        for (k in 0 until 12) {
+                            val a = (k / 12.0) * 2.0 * PI + sparklePhase * 2.0 * PI * 0.25
+                            val r = 46f + 42f * ((k % 3) * 0.45f)
+                            val pulse = 0.35f + 0.65f * kotlin.math.abs(sin(sparklePhase * PI * 2.0 + k * 0.8)).toFloat()
+                            val px = cx + cos(a).toFloat() * r * 1.45f
+                            val py = cy + sin(a).toFloat() * r * 0.52f
+                            drawCircle(GoldLight.copy(alpha = 0.65f * pulse), 2.5f + 2.5f * pulse, Offset(px, py))
                         }
-                        VectorIcon(GameIcon.STAR_OUTLINE, color = StarOff, size = 48.dp)
-                        VectorIcon(GameIcon.STAR, color = StarOn, size = 48.dp, modifier = Modifier.scale(scales[i].value))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                    for (i in 0 until 3) {
+                        Box(Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                            if (scales[i].value > 0.1f) {
+                                Box(
+                                    Modifier
+                                        .size(58.dp)
+                                        .scale(scales[i].value)
+                                        .clip(CircleShape)
+                                        .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.45f), Color.Transparent))),
+                                )
+                            }
+                            VectorIcon(GameIcon.STAR_OUTLINE, color = StarOff, size = 48.dp)
+                            VectorIcon(GameIcon.STAR, color = StarOn, size = 48.dp, modifier = Modifier.scale(scales[i].value))
+                        }
                     }
                 }
             }
@@ -491,6 +536,25 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
             else -> "${s.leaks} raiders got through. Allow at most ${s.twoStarLeaks} for 2 stars."
         }
         Text(leakText, color = Color.White, fontSize = 14.sp)
+        if (s.mvpTowerName != null && s.mvpTowerKills > 0) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x38FFCA4F))
+                    .border(1.dp, Gold.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VectorIcon(GameIcon.CROWN, color = GoldLight, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("MVP TOWER", color = Gold, fontFamily = GameFont, fontSize = 12.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(s.mvpTowerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text("${s.mvpTowerKills} kills", color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Score ", color = TextDim, fontSize = 14.sp)
@@ -808,7 +872,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
     val counters = remember(selectedId) { bestiaryCounters(enemy) }
 
     GameDialog("Bestiary · Foe Intel", width = 540, onClose = onClose) {
-        // Horizontal enemy selector tabs.
+        // Horizontal enemy selector tabs with 3D thumbnails.
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -822,13 +886,15 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
                         .background(if (active) Gold else SteelBottom)
                         .border(1.dp, if (active) GoldLight else PanelBorderSoft, chipShape)
                         .clickable { UiSound.click(); selectedId = e.id }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (e.boss) {
-                        VectorIcon(GameIcon.SKULL, color = if (active) InkDark else Danger, size = 12.dp)
-                        Spacer(Modifier.width(4.dp))
-                    }
+                    Image(
+                        painterResource(enemyPortraitRes(e.id)),
+                        contentDescription = e.name,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         e.name,
                         color = if (active) InkDark else Color.White,
@@ -839,7 +905,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        // Selected enemy header + badges.
+        // Selected enemy header + 3D portrait + badges.
         Column(
             Modifier
                 .fillMaxWidth()
@@ -849,35 +915,53 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
                 .padding(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (enemy.boss) {
-                    VectorIcon(GameIcon.SKULL, color = Danger, size = 18.dp)
-                    Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.radialGradient(
+                                if (enemy.boss) listOf(Color(0x997A2218), Color(0xEE181216))
+                                else listOf(Color(0x883A3348), Color(0xEE141219))
+                            )
+                        )
+                        .border(1.2.dp, if (enemy.boss) Danger.copy(alpha = 0.75f) else Gold.copy(alpha = 0.65f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painterResource(enemyPortraitRes(enemy.id)),
+                        contentDescription = enemy.name,
+                        modifier = Modifier.size(64.dp),
+                    )
                 }
-                Text(
-                    enemy.name,
-                    color = if (enemy.boss) Color(0xFFFF9A8A) else GoldLight,
-                    fontFamily = GameFont,
-                    fontSize = 21.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                BestiaryBadge(
-                    if (enemy.armor == Armor.HEAVY) "HEAVY ARMOR" else "LIGHT ARMOR",
-                    if (enemy.armor == Armor.HEAVY) Color(0xFF424A5E) else Color(0xFF3E3524),
-                    if (enemy.armor == Armor.HEAVY) Color(0xFFD2DCEB) else GoldLight,
-                )
-            }
-            // Trait badges row.
-            val traits = buildList {
-                if (enemy.boss) add(Triple("BOSS · ENRAGES", Color(0xFF5A1D1D), Color(0xFFFF9688)))
-                if (enemy.flying) add(Triple("FLYING", Color(0xFF3E294D), Color(0xFFFFC57A)))
-                if (enemy.healPerSec > 0f) add(Triple("HEALS ${enemy.healPerSec.toInt()} HP/S", Color(0xFF1D472D), Success))
-                if (enemy.splashResist > 0f) add(Triple("SPLASH -${(enemy.splashResist * 100).toInt()}%", Color(0xFF2B3A4D), Color(0xFF9AD4FF)))
-                if (enemy.splitCount > 0) add(Triple("SPLITS ×${enemy.splitCount}", Color(0xFF4C331A), GoldLight))
-            }
-            if (traits.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for ((label, bg, fg) in traits) BestiaryBadge(label, bg, fg)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (enemy.boss) {
+                            VectorIcon(GameIcon.SKULL, color = Danger, size = 16.dp)
+                            Spacer(Modifier.width(5.dp))
+                        }
+                        Text(
+                            enemy.name,
+                            color = if (enemy.boss) Color(0xFFFF9A8A) else GoldLight,
+                            fontFamily = GameFont,
+                            fontSize = 21.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        BestiaryBadge(
+                            if (enemy.armor == Armor.HEAVY) "HEAVY ARMOR" else "LIGHT ARMOR",
+                            if (enemy.armor == Armor.HEAVY) Color(0xFF424A5E) else Color(0xFF3E3524),
+                            if (enemy.armor == Armor.HEAVY) Color(0xFFD2DCEB) else GoldLight,
+                        )
+                        if (enemy.boss) BestiaryBadge("BOSS · ENRAGES", Color(0xFF5A1D1D), Color(0xFFFF9688))
+                        if (enemy.flying) BestiaryBadge("FLYING", Color(0xFF3E294D), Color(0xFFFFC57A))
+                        if (enemy.healPerSec > 0f) BestiaryBadge("HEALS ${enemy.healPerSec.toInt()} HP/S", Color(0xFF1D472D), Success)
+                        if (enemy.splashResist > 0f) BestiaryBadge("SPLASH -${(enemy.splashResist * 100).toInt()}%", Color(0xFF2B3A4D), Color(0xFF9AD4FF))
+                        if (enemy.splitCount > 0) BestiaryBadge("SPLITS ×${enemy.splitCount}", Color(0xFF4C331A), GoldLight)
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))

@@ -1,5 +1,12 @@
 package com.marian1x.agesofsiege.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,13 +36,18 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -45,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.BuildConfig
 import com.marian1x.agesofsiege.core.CampaignSettings
 import com.marian1x.agesofsiege.core.Difficulty
+import com.marian1x.agesofsiege.core.LevelDef
 import com.marian1x.agesofsiege.core.Levels
 import com.marian1x.agesofsiege.core.Pace
 import com.marian1x.agesofsiege.game.GameController
@@ -125,7 +138,34 @@ internal fun SectionLabel(text: String) {
     )
 }
 
-/** Dimmed scrim + centered beveled medieval panel with golden header divider. */
+@Composable
+private fun SettingsCard(title: String, icon: GameIcon, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(PanelCardBg)
+            .border(1.dp, PanelBorderSoft, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VectorIcon(icon, color = GoldLight, size = 15.dp)
+            Spacer(Modifier.width(7.dp))
+            Text(
+                title.uppercase(),
+                color = GoldLight,
+                fontFamily = GameFont,
+                fontSize = 13.sp,
+                letterSpacing = 0.8.sp,
+            )
+        }
+        Spacer(Modifier.height(7.dp))
+        content()
+    }
+}
+
+/** Dimmed scrim + centered beveled medieval panel with smooth pop-in animation and golden header divider. */
 @Composable
 internal fun GameDialog(
     title: String,
@@ -133,13 +173,20 @@ internal fun GameDialog(
     onClose: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(170, easing = FastOutSlowInEasing)) }
+    val p = enter.value
     Box(
-        Modifier.fillMaxSize().background(Color(0xAA0A090E))
+        Modifier.fillMaxSize().background(Color(0xAA0A090E).copy(alpha = 0.67f * p))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose?.invoke() },
         contentAlignment = Alignment.Center,
     ) {
         Panel(
-            modifier = Modifier.widthIn(max = width.dp).fillMaxWidth(0.9f)
+            modifier = Modifier
+                .scale(0.93f + 0.07f * p)
+                .alpha(p)
+                .widthIn(max = width.dp)
+                .fillMaxWidth(0.9f)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             accent = Gold.copy(alpha = 0.7f),
             cornerRadius = 16.dp,
@@ -184,6 +231,7 @@ fun MainMenu(c: GameController) {
     c.hud.profileVersion // refresh stars & quest badges after battles
     val stars = c.profile.totalStars
     val maxStars = Levels.all.size * 3
+    val currentLevel = c.profile.currentLevel()
     val today = c.today()
     val playedToday = c.profile.daily.containsKey(today)
     val questsReady = c.profile.quests.count { it.done && !it.claimed }
@@ -198,27 +246,45 @@ fun MainMenu(c: GameController) {
             )
         )
     ) {
-        // Top-right quick utility bar (Settings + Version badge).
+        // Top-right Commander bar: profile pill, Glory, Bestiary, Settings.
         Row(
             Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (c.profile.glory > 0) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(GloryBg)
-                        .border(1.dp, GloryColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .clickable { UiSound.click(); c.hud.overlay = Overlay.PERKS }
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VectorIcon(GameIcon.GLORY, color = GloryColor, size = 14.dp)
-                    Spacer(Modifier.width(5.dp))
-                    Text("${c.profile.glory}", fontFamily = GameFont, fontSize = 15.sp, color = GloryColor)
-                }
+            // Commander identity pill (opens Quests & Battle Record).
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PanelBg)
+                    .border(1.dp, PanelBorder, RoundedCornerShape(12.dp))
+                    .clickable { UiSound.click(); c.hud.overlay = Overlay.QUESTS }
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VectorIcon(GameIcon.CROWN, color = GoldLight, size = 14.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(c.playerName(), fontFamily = GameFont, fontSize = 14.sp, color = Color.White, maxLines = 1)
+                Spacer(Modifier.width(8.dp))
+                VectorIcon(GameIcon.STAR, color = Gold, size = 13.dp)
+                Spacer(Modifier.width(3.dp))
+                Text("$stars", fontFamily = GameFont, fontSize = 13.sp, color = GoldLight)
             }
+            // War Council Glory badge (always accessible so players can inspect perks anytime).
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GloryBg)
+                    .border(1.dp, GloryColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .clickable { UiSound.click(); c.hud.overlay = Overlay.PERKS }
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VectorIcon(GameIcon.GLORY, color = GloryColor, size = 14.dp)
+                Spacer(Modifier.width(5.dp))
+                Text("${c.profile.glory}", fontFamily = GameFont, fontSize = 15.sp, color = GloryColor)
+            }
+            RoundButton(icon = GameIcon.SKULL, onClick = { c.openBestiary("raider") }, actionLabel = "Bestiary")
             RoundButton(icon = GameIcon.GEAR, onClick = { c.hud.overlay = Overlay.SETTINGS }, actionLabel = "Settings")
         }
 
@@ -243,8 +309,8 @@ fun MainMenu(c: GameController) {
             GameTitleEmblem()
             Spacer(Modifier.height(18.dp))
 
-            // Primary Hero CTA — Campaign with live star progress.
-            CampaignHeroButton(stars = stars, maxStars = maxStars) { c.openCampaign() }
+            // Primary Hero CTA — Campaign with live star progress & next battle preview.
+            CampaignHeroButton(stars = stars, maxStars = maxStars, nextLevel = currentLevel) { c.openCampaign() }
 
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -288,9 +354,14 @@ fun MainMenu(c: GameController) {
 }
 
 @Composable
-private fun CampaignHeroButton(stars: Int, maxStars: Int, onClick: () -> Unit) {
+private fun CampaignHeroButton(stars: Int, maxStars: Int, nextLevel: LevelDef, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     val frac = if (maxStars > 0) (stars.toFloat() / maxStars).coerceIn(0f, 1f) else 0f
+    val sheen by rememberInfiniteTransition(label = "heroSheen").animateFloat(
+        -0.4f, 1.4f,
+        infiniteRepeatable(tween(3400, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "sheenX",
+    )
     Box(
         Modifier
             .fillMaxWidth()
@@ -299,6 +370,18 @@ private fun CampaignHeroButton(stars: Int, maxStars: Int, onClick: () -> Unit) {
             .padding(bottom = 4.dp)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(GoldLight, Gold, Color(0xFFDC961E))))
+            .drawWithContent {
+                drawContent()
+                val x = size.width * sheen
+                val w = size.width * 0.28f
+                drawRect(
+                    Brush.linearGradient(
+                        colors = listOf(Color.Transparent, Color(0x45FFFFFF), Color.Transparent),
+                        start = Offset(x - w, 0f),
+                        end = Offset(x + w, size.height),
+                    )
+                )
+            }
             .border(1.5.dp, Color(0xFFFFF5CE), shape)
             .clickable { UiSound.click(); onClick() }
             .padding(horizontal = 18.dp, vertical = 12.dp),
@@ -307,7 +390,16 @@ private fun CampaignHeroButton(stars: Int, maxStars: Int, onClick: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.SWORDS, color = InkDark, size = 24.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("CAMPAIGN", fontFamily = GameFont, fontSize = 24.sp, color = InkDark, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("CAMPAIGN", fontFamily = GameFont, fontSize = 24.sp, color = InkDark)
+                    Text(
+                        "Next: ${nextLevel.id} · ${nextLevel.name}",
+                        color = InkDark.copy(alpha = 0.78f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -320,7 +412,7 @@ private fun CampaignHeroButton(stars: Int, maxStars: Int, onClick: () -> Unit) {
                     Text("$stars/$maxStars", fontFamily = GameFont, fontSize = 15.sp, color = InkDark)
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(7.dp))
             Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(InkDark.copy(alpha = 0.2f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(frac).clip(RoundedCornerShape(3.dp)).background(InkDark.copy(alpha = 0.72f)))
             }
@@ -367,15 +459,66 @@ fun NewGamePanel(c: GameController) {
 }
 
 @Composable
+private fun QuickAudioStrip(c: GameController) {
+    val prefs = c.prefs
+    val sfxOn = prefs.sfxVolume > 0.01f
+    val musicOn = prefs.musicVolume > 0.01f
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val pillShape = RoundedCornerShape(10.dp)
+        Row(
+            Modifier
+                .weight(1f)
+                .clip(pillShape)
+                .background(if (sfxOn) PanelCardBg else Color(0x662A1618))
+                .border(1.dp, if (sfxOn) PanelBorder else Danger.copy(alpha = 0.5f), pillShape)
+                .clickable {
+                    prefs.sfxVolume = if (sfxOn) 0f else 0.8f
+                    c.applyPrefs()
+                    if (!sfxOn) UiSound.click()
+                }
+                .padding(vertical = 7.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (sfxOn) "SFX: ON" else "SFX: OFF", fontFamily = GameFont, fontSize = 12.sp, color = if (sfxOn) GoldLight else TextDim)
+        }
+        Row(
+            Modifier
+                .weight(1f)
+                .clip(pillShape)
+                .background(if (musicOn) PanelCardBg else Color(0x662A1618))
+                .border(1.dp, if (musicOn) PanelBorder else Danger.copy(alpha = 0.5f), pillShape)
+                .clickable {
+                    UiSound.click()
+                    prefs.musicVolume = if (musicOn) 0f else 0.45f
+                    c.applyPrefs()
+                }
+                .padding(vertical = 7.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (musicOn) "MUSIC: ON" else "MUSIC: OFF", fontFamily = GameFont, fontSize = 12.sp, color = if (musicOn) GoldLight else TextDim)
+        }
+    }
+}
+
+@Composable
 fun PauseMenu(c: GameController) {
-    GameDialog(if (c.inMatch) "Match Menu" else "Paused", width = 340, onClose = { c.hud.overlay = Overlay.NONE }) {
+    GameDialog(if (c.inMatch) "Match Menu" else "Paused", width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
         val battle = c.battle
         if (battle != null) {
             Text("${battle.level.name} · ${battle.mode.label}", color = TextDim, fontSize = 13.sp)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
+            QuickAudioStrip(c)
+            Spacer(Modifier.height(10.dp))
             MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }
             Spacer(Modifier.height(8.dp))
-            MenuButton("SETTINGS", Modifier.fillMaxWidth(), icon = GameIcon.GEAR) { c.hud.overlay = Overlay.SETTINGS }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MenuButton("FOES", Modifier.weight(1f), icon = GameIcon.SKULL) {
+                    c.openBestiary(battle.level.enemyIds.firstOrNull() ?: "raider")
+                }
+                MenuButton("SETTINGS", Modifier.weight(1f), icon = GameIcon.GEAR) { c.hud.overlay = Overlay.SETTINGS }
+            }
             Spacer(Modifier.height(8.dp))
             if (battle.race == null && battle.coop == null) {
                 MenuButton("RESTART BATTLE", Modifier.fillMaxWidth(), danger = true) { c.retryBattle() }
@@ -393,10 +536,15 @@ fun PauseMenu(c: GameController) {
             return@GameDialog
         }
         Text("${c.hud.settings.lordName} · ${c.hud.settings.difficulty.label} · ${c.hud.settings.pace.label} pace", color = TextDim, fontSize = 13.sp)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+        QuickAudioStrip(c)
+        Spacer(Modifier.height(10.dp))
         MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }
         Spacer(Modifier.height(8.dp))
-        MenuButton("SETTINGS", Modifier.fillMaxWidth(), icon = GameIcon.GEAR) { c.hud.overlay = Overlay.SETTINGS }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuButton("FOES", Modifier.weight(1f), icon = GameIcon.SKULL) { c.openBestiary("raider") }
+            MenuButton("SETTINGS", Modifier.weight(1f), icon = GameIcon.GEAR) { c.hud.overlay = Overlay.SETTINGS }
+        }
         Spacer(Modifier.height(8.dp))
         if (c.inMatch) {
             Text("The match keeps running while this menu is open.", color = TextDim, fontSize = 12.sp)
@@ -427,44 +575,56 @@ fun SettingsPanel(c: GameController) {
     val prefs = c.prefs
     val s = c.hud.settings
     val back = { c.hud.overlay = if (c.hud.screen == Screen.MENU) Overlay.NONE else Overlay.PAUSE }
-    GameDialog("Settings", onClose = back) {
-        SectionLabel("Graphics")
-        ChipRow(listOf("High quality", "Battery saver"), if (prefs.highQuality) 0 else 1) {
-            prefs.highQuality = it == 0
-            c.applyPrefs()
+    GameDialog("Settings", width = 480, onClose = back) {
+        SettingsCard("Graphics", GameIcon.BOLT) {
+            ChipRow(listOf("High quality", "Battery saver"), if (prefs.highQuality) 0 else 1) {
+                prefs.highQuality = it == 0
+                c.applyPrefs()
+            }
+            Text("Battery saver turns off dynamic lights, ambient occlusion, bloom and anti-aliasing.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp))
         }
-        Text("Battery saver turns off ambient occlusion, bloom and anti-aliasing.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-        SectionLabel("Sound")
-        VolumeRow("Effects", prefs.sfxVolume) { prefs.sfxVolume = it; c.applyPrefs() }
-        VolumeRow("Music", prefs.musicVolume) { prefs.musicVolume = it; c.applyPrefs() }
-        ToggleRow("Vibration", prefs.haptics) { prefs.haptics = it; c.applyPrefs() }
-        SectionLabel("Gameplay")
-        ToggleRow("Show damage numbers and coins", prefs.damageNumbers) { prefs.damageNumbers = it; c.applyPrefs() }
-        ToggleRow("Camera shake", prefs.cameraShake) { prefs.cameraShake = it; c.applyPrefs() }
-        SectionLabel("Leaderboard name")
-        var name by remember { mutableStateOf(c.playerName()) }
-        OutlinedTextField(
-            value = name, onValueChange = { name = it.take(18); c.setPlayerName(name) }, singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                focusedBorderColor = Gold, unfocusedBorderColor = PanelBorderSoft, cursorColor = Gold,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (c.hud.screen != Screen.MENU && !c.inMatch && !c.hud.inBattle) {
-            SectionLabel("This realm")
-            Text("Game pace", color = Color.White, fontSize = 14.sp)
-            Spacer(Modifier.height(4.dp))
-            ChipRow(Pace.entries.map { it.label }, s.pace.ordinal) { c.updateCampaignSettings(s.copy(pace = Pace.entries[it])) }
-            Spacer(Modifier.height(8.dp))
-            Text("Difficulty", color = Color.White, fontSize = 14.sp)
-            Spacer(Modifier.height(4.dp))
-            ChipRow(Difficulty.entries.map { it.label }, s.difficulty.ordinal) { c.updateCampaignSettings(s.copy(difficulty = Difficulty.entries[it])) }
+        SettingsCard("Audio & Haptics", GameIcon.FLAME) {
+            VolumeRow("Effects", prefs.sfxVolume) { prefs.sfxVolume = it; c.applyPrefs() }
+            VolumeRow("Music", prefs.musicVolume) { prefs.musicVolume = it; c.applyPrefs() }
+            ToggleRow("Vibration", prefs.haptics) { prefs.haptics = it; c.applyPrefs() }
         }
-        UpdateSettingsSection()
-        SectionLabel("Credits")
+        SettingsCard("Gameplay", GameIcon.SWORDS) {
+            ToggleRow("Show damage numbers and coins", prefs.damageNumbers) { prefs.damageNumbers = it; c.applyPrefs() }
+            ToggleRow("Camera shake", prefs.cameraShake) { prefs.cameraShake = it; c.applyPrefs() }
+            if (c.profile.tutorialDone && !c.inMatch) {
+                Spacer(Modifier.height(6.dp))
+                MenuButton("REPLAY TUTORIAL (1-1)", Modifier.fillMaxWidth(), icon = GameIcon.PLAY) {
+                    c.replayTutorial()
+                }
+            }
+        }
+        SettingsCard("Profile & Realm", GameIcon.CROWN) {
+            Text("Commander / Leaderboard name", color = TextDim, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            var name by remember { mutableStateOf(c.playerName()) }
+            OutlinedTextField(
+                value = name, onValueChange = { name = it.take(18); c.setPlayerName(name) }, singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    focusedBorderColor = Gold, unfocusedBorderColor = PanelBorderSoft, cursorColor = Gold,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (c.hud.screen != Screen.MENU && !c.inMatch && !c.hud.inBattle) {
+                Spacer(Modifier.height(10.dp))
+                Text("Game pace", color = Color.White, fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                ChipRow(Pace.entries.map { it.label }, s.pace.ordinal) { c.updateCampaignSettings(s.copy(pace = Pace.entries[it])) }
+                Spacer(Modifier.height(8.dp))
+                Text("Difficulty", color = Color.White, fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                ChipRow(Difficulty.entries.map { it.label }, s.difficulty.ordinal) { c.updateCampaignSettings(s.copy(difficulty = Difficulty.entries[it])) }
+            }
+            UpdateSettingsSection()
+        }
+        Spacer(Modifier.height(6.dp))
         Text("Art: Kenney (CC0) · Sky: Poly Haven (CC0) · Font: Lilita One (OFL)", color = TextDim, fontSize = 11.sp)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         MenuButton("DONE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK) { back() }
     }
 }

@@ -406,7 +406,7 @@ internal fun starPath(cx: Float, cy: Float, outerR: Float, innerR: Float): Path 
 
 // ------------------------------------------------------------------ Styled Surfaces & Buttons
 
-/** Medieval beveled dark-slate panel with bronze/gold border and subtle top sheen. */
+/** Medieval beveled dark-slate panel with bronze/gold border, top sheen, and ornate corner brackets. */
 @Composable
 internal fun Panel(
     modifier: Modifier = Modifier,
@@ -428,6 +428,24 @@ internal fun Panel(
                     Offset(size.width * 0.92f, 2f),
                     strokeWidth = 1.5f,
                 )
+                // Ornate medieval corner rivets & tiny filigree brackets when panel is large enough.
+                if (size.width >= 90f && size.height >= 44f) {
+                    val m = 5.5f
+                    val arm = minOf(10f, size.minDimension * 0.16f)
+                    val bracketCol = accent.copy(alpha = 0.65f)
+                    val rivetCol = GoldLight.copy(alpha = 0.55f)
+                    val corners = listOf(
+                        Triple(Offset(m, m), 1f, 1f),
+                        Triple(Offset(size.width - m, m), -1f, 1f),
+                        Triple(Offset(m, size.height - m), 1f, -1f),
+                        Triple(Offset(size.width - m, size.height - m), -1f, -1f),
+                    )
+                    for ((c, dx, dy) in corners) {
+                        drawLine(bracketCol, c, Offset(c.x + dx * arm, c.y), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                        drawLine(bracketCol, c, Offset(c.x, c.y + dy * arm), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                        drawCircle(rivetCol, 1.7f, Offset(c.x + dx * 2.2f, c.y + dy * 2.2f))
+                    }
+                }
             },
     ) {
         content()
