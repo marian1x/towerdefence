@@ -85,6 +85,14 @@ class RaceInfo(val opponent: String) {
     var received = 0
 }
 
+data class BiomeVisual(
+    val groundTint: FloatArray,
+    val foliageTint: FloatArray,
+    val roadColor: Int,
+    val roadDark: Int,
+    val curbColor: Int,
+)
+
 object Looks {
     private fun f(vararg v: Float) = v
 
@@ -106,5 +114,14 @@ object Looks {
         LevelTheme.NIGHT -> NIGHT
         LevelTheme.MARSH -> MARSH
         LevelTheme.EMBER -> EMBER
+    }
+
+    fun biome(theme: LevelTheme): BiomeVisual = when (theme) {
+        LevelTheme.MEADOW -> BiomeVisual(f(1.0f, 1.0f, 1.0f), f(1.0f, 1.0f, 1.0f), 0xB89058, 0x94703F, 0xCCC8BE)
+        LevelTheme.AUTUMN -> BiomeVisual(f(1.12f, 0.90f, 0.66f), f(1.28f, 0.72f, 0.44f), 0xA87C4B, 0x825A34, 0xC6B79E)
+        LevelTheme.FROST -> BiomeVisual(f(1.38f, 1.46f, 1.56f), f(0.92f, 1.12f, 1.28f), 0x9CA9B8, 0x7A8796, 0xDCE7F2)
+        LevelTheme.NIGHT -> BiomeVisual(f(0.76f, 0.84f, 1.05f), f(0.70f, 0.82f, 1.02f), 0x7E7886, 0x5E5868, 0x9DA4B8)
+        LevelTheme.MARSH -> BiomeVisual(f(0.76f, 0.86f, 0.62f), f(0.68f, 0.78f, 0.56f), 0x7D6A4E, 0x5A4A35, 0x8F8C78)
+        LevelTheme.EMBER -> BiomeVisual(f(0.62f, 0.48f, 0.44f), f(0.68f, 0.42f, 0.32f), 0x5E4B44, 0x3D2E2A, 0x7C6A64)
     }
 }

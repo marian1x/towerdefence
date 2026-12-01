@@ -94,7 +94,10 @@ class PlayerProfile(
     var lastDailyDay: Long = -1,
     /** Kills per tower type over all battles (unlocks gilded tower trims). */
     val towerKills: MutableMap<String, Int> = mutableMapOf(),
+    /** True once the player completed or skipped the Level 1-1 interactive tutorial. */
+    var tutorialDone: Boolean = false,
 ) {
+    val needsTutorial: Boolean get() = !tutorialDone && battlesWon == 0
     fun record(id: String) = levels.getOrPut(id) { LevelRecord() }
     fun stars(id: String) = levels[id]?.stars ?: 0
     val totalStars get() = levels.values.sumOf { it.stars }

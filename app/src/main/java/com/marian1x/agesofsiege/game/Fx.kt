@@ -7,8 +7,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Pooled low-poly particle system: sparks, dust, debris and coins. */
-class Fx(private val r: Renderer3D, private val cube: Mesh) {
+/** Pooled low-poly particle & ground shockwave system: sparks, dust, debris, coins and impact rings. */
+class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh: Mesh) {
     private class P(val entity: Int, val mi: MaterialInstance, val glow: Boolean) {
         var x = 0f; var y = 0f; var z = 0f
         var vx = 0f; var vy = 0f; var vz = 0f
@@ -20,13 +20,27 @@ class Fx(private val r: Renderer3D, private val cube: Mesh) {
         var active = false
     }
 
+    private class Wave(val entity: Int, val mi: MaterialInstance) {
+        var x = 0f; var y = 0.04f; var z = 0f
+        var maxRadius = 1.5f
+        var color = 0xFFFFFF
+        var life = 0f; var maxLife = 0.4f
+        var active = false
+    }
+
     private val litPool = ArrayList<P>()
     private val glowPool = ArrayList<P>()
+    private val wavePool = ArrayList<Wave>()
     private val rnd = Random(11)
 
     init {
         repeat(170) { litPool += make(false) }
         repeat(150) { glowPool += make(true) }
+        repeat(24) {
+            val mi = r.litInstance(0xFFFFFF, r.ghostMaterial, 0.75f)
+            val e = r.createRenderable(ringMesh, mi, shadows = false)
+            wavePool += Wave(e, mi)
+        }
     }
 
     private fun make(glow: Boolean): P {
@@ -41,6 +55,19 @@ class Fx(private val r: Renderer3D, private val cube: Mesh) {
         p.active = true
         r.scene.addEntity(p.entity)
         return p
+    }
+
+    /** Expanding ground shockwave ring (explosions, frost splash, heals, upgrades, boss slams). */
+    fun shockwave(x: Float, z: Float, maxRadius: Float, color: Int, life: Float = 0.42f, y: Float = 0.05f) {
+        val w = wavePool.firstOrNull { !it.active } ?: return
+        w.active = true
+        w.x = x; w.y = y; w.z = z
+        w.maxRadius = maxRadius.coerceAtLeast(0.4f)
+        w.color = color
+        w.maxLife = life; w.life = life
+        r.setTint(w.mi, color, 0.85f)
+        r.setTransform(w.entity, x, y, z, scale = 0.15f)
+        r.scene.addEntity(w.entity)
     }
 
     fun burst(
@@ -134,12 +161,31 @@ class Fx(private val r: Renderer3D, private val cube: Mesh) {
             val s = if (p.grow) p.size * (0.5f + 1.3f * (1f - t)) * minOf(1f, t * 4f) else p.size * (0.3f + 0.7f * t)
             r.setTransform(p.entity, p.x, p.y, p.z, yaw = p.spin, scale = s, pitch = p.spin * 0.7f)
         }
+        for (w in wavePool) {
+            if (!w.active) continue
+            w.life -= dt
+            if (w.life <= 0f) {
+                w.active = false
+                r.scene.remove(w.entity)
+                continue
+            }
+            val p = 1f - (w.life / w.maxLife).coerceIn(0f, 1f)
+            val ease = 1f - (1f - p) * (1f - p)
+            val rad = 0.15f + (w.maxRadius - 0.15f) * ease
+            val alpha = (1f - p) * 0.82f
+            r.setTint(w.mi, w.color, alpha)
+            r.setTransform(w.entity, w.x, w.y, w.z, scale = rad)
+        }
     }
 
     fun clear() {
         for (pool in arrayOf(litPool, glowPool)) for (p in pool) if (p.active) {
             p.active = false
             r.scene.remove(p.entity)
+        }
+        for (w in wavePool) if (w.active) {
+            w.active = false
+            r.scene.remove(w.entity)
         }
     }
 }

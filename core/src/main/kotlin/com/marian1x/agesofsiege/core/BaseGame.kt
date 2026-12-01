@@ -46,12 +46,14 @@ class Structure(
     val cx get() = x + w / 2f
     val cy get() = y + h / 2f
     val towerDef get() = Content.tower(defId)
+    val specProfile get() = specialization?.let { Content.specProfile(defId, it) }
     val towerDamage get() = towerDef.damage * Content.levelDamageMult(level) * Content.rankDamageMult(rank) *
-        (specialization?.damageMultiplier ?: 1f) * (1f + auraDamage) * perkDamage
+        (specProfile?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage
     val towerRange get() = towerDef.range + Content.levelRangeBonus(level) + Content.rankRangeBonus(rank) +
-        (specialization?.rangeBonus ?: 0f)
+        (specProfile?.rangeBonus ?: 0f)
     val towerFireRate get() = towerDef.fireRate * Content.levelRateMult(level) *
-        (specialization?.fireRateMultiplier ?: 1f) * (1f + auraRate)
+        (specProfile?.fireRateMult ?: 1f) * (1f + auraRate)
+    val towerSplash get() = if (towerDef.splash > 0f) towerDef.splash + (specProfile?.splashBonus ?: 0f) else 0f
 }
 
 class Enemy(
@@ -70,6 +72,17 @@ class Enemy(
     var alive = true
     var lastTile = -1
     var slowTimer = 0f
+    /** Permafrost deeper chill duration. */
+    var deepSlowTimer = 0f
+    /** Brittle Ice: takes +25% damage from all sources while active. */
+    var brittleTimer = 0f
+    /** Greek Fire / Greek Pot: burning DoT state. */
+    var burnTimer = 0f
+    var burnDps = 0f
+    internal var burnOwnerId = 0
+    internal var burnPayer = 0
+    /** Armor Shredder: stacks extra vulnerability (0..MAX_ARMOR_SHRED). */
+    var armorShred = 0f
     var attackCd = 0f
     /** True while fighting a troop (stands still). */
     var engaged = false
@@ -132,6 +145,13 @@ class Projectile(
     val chillSeconds: Float = 0f,
     /** Lobbed shots can't hit flyers. */
     val groundOnly: Boolean = false,
+    val armorPierce: Float = 0f,
+    val bossDamageBonus: Float = 0f,
+    val deepSlow: Boolean = false,
+    val brittleSeconds: Float = 0f,
+    val burnDps: Float = 0f,
+    val burnSeconds: Float = 0f,
+    val shredPerHit: Float = 0f,
 ) {
     var prevX = x
     var prevY = y
@@ -537,6 +557,45 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         return null
     }
 
+    /** Traces the current flow-field path from a gate tile to the Keep (tile centers) for UI preview. */
+    fun tracePathFrom(startX: Int, startY: Int): List<Pair<Float, Float>> {
+        if (!inBounds(startX, startY)) return emptyList()
+        val path = ArrayList<Pair<Float, Float>>(32)
+        var x = startX
+        var y = startY
+        var steps = 0
+        while (steps < 120) {
+            path += (x + 0.5f) to (y + 0.5f)
+            val d = flow.dist[idx(x, y)]
+            if (d == 0 || d == FlowField.INF) break
+            var bestX = x
+            var bestY = y
+            var bestD = d
+            for (k in 0 until 8) {
+                val nx = x + FlowField.DX[k]
+                val ny = y + FlowField.DY[k]
+                if (!inBounds(nx, ny)) continue
+                val nd = flow.dist[idx(nx, ny)]
+                if (nd < bestD) {
+                    // Respect no-corner-cutting on diagonals.
+                    if (k >= 4) {
+                        val b1 = blocked[idx(x + FlowField.DX[k], y)] && !goal[idx(x + FlowField.DX[k], y)]
+                        val b2 = blocked[idx(x, y + FlowField.DY[k])] && !goal[idx(x, y + FlowField.DY[k])]
+                        if (b1 || b2) continue
+                    }
+                    bestD = nd
+                    bestX = nx
+                    bestY = ny
+                }
+            }
+            if (bestX == x && bestY == y) break
+            x = bestX
+            y = bestY
+            steps++
+        }
+        return path
+    }
+
     private fun price(c: Cost) = if (goldOnly) c.toGold() else c
 
     fun costOf(defId: String): Cost = when {
@@ -927,10 +986,17 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         enemies += enemy
     }
 
-    /** Healers, bosses. */
+    /** Healers, bosses, and status effects (burn, brittle, deep chill). */
     private fun stepSpecials() {
         for (e in enemies) {
             if (!e.alive) continue
+            if (e.brittleTimer > 0f) e.brittleTimer = (e.brittleTimer - DT).coerceAtLeast(0f)
+            if (e.deepSlowTimer > 0f) e.deepSlowTimer = (e.deepSlowTimer - DT).coerceAtLeast(0f)
+            if (e.burnTimer > 0f) {
+                e.burnTimer = (e.burnTimer - DT).coerceAtLeast(0f)
+                damage(e, e.burnDps * DT, DamageType.EXPLOSIVE, structures[e.burnOwnerId], visual = "burn", payer = e.burnPayer)
+                if (!e.alive) continue
+            }
             val d = e.def
             if (d.healPerSec > 0f) {
                 var healed = false
@@ -990,7 +1056,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (!e.alive) continue
             e.prevX = e.x
             e.prevY = e.y
-            var speedMultiplier = if (e.slowTimer > 0f) Content.CHILLED_SPEED_MULTIPLIER else 1f
+            var speedMultiplier = when {
+                e.deepSlowTimer > 0f -> Content.DEEP_SLOW_MULTIPLIER
+                e.slowTimer > 0f -> Content.CHILLED_SPEED_MULTIPLIER
+                else -> 1f
+            }
             e.slowTimer = (e.slowTimer - DT).coerceAtLeast(0f)
             e.inTar = !e.def.flying && tarPits.any { dist(it.x, it.y, e.x, e.y) <= Ability.TAR.radius }
             if (e.inTar) speedMultiplier = min(speedMultiplier, Content.TAR_SPEED_MULTIPLIER)
@@ -1223,9 +1293,13 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (def.isSupport) continue
             s.sinceShot += DT
             if (s.cooldown > 0f) s.cooldown -= DT
+            val spec = s.specProfile
             val range = s.towerRange
             var target: Enemy? = null
             var targetScore = Float.MAX_VALUE
+            var secondTarget: Enemy? = null
+            var secondScore = Float.MAX_VALUE
+            val wantExtra = (spec?.extraTargets ?: 0) > 0
             for (e in enemies) {
                 if (!e.alive) continue
                 if (e.def.flying && !def.hitsAir) continue
@@ -1239,8 +1313,15 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     TargetPriority.CLOSE -> dd
                 }
                 if (score < targetScore) {
+                    if (wantExtra) {
+                        secondTarget = target
+                        secondScore = targetScore
+                    }
                     targetScore = score
                     target = e
+                } else if (wantExtra && score < secondScore) {
+                    secondScore = score
+                    secondTarget = e
                 }
             }
             if (target == null) continue
@@ -1248,15 +1329,31 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (s.cooldown > 0f) continue
             s.cooldown = 1f / s.towerFireRate
             s.sinceShot = 0f
-            // Artillery leads its target a little.
-            val lead = if (def.homing) 0f else dist(s.cx, s.cy, target.x, target.y) / def.projectileSpeed
-            val tx = target.x + (target.x - target.prevX) / DT * lead * 0.8f
-            val ty = target.y + (target.y - target.prevY) / DT * lead * 0.8f
-            val chill = if (def.chillSeconds > 0f) def.chillSeconds + 0.35f * (setup?.perk("frostcraft") ?: 0) else 0f
-            projectiles += Projectile(
-                nextId++, s.id, def.id, def.damageType, s.towerDamage, def.splash, def.homing, target.id,
-                s.cx, s.cy, tx, ty, def.projectileSpeed, chill, groundOnly = !def.hitsAir,
-            )
+            val baseChill = if (def.chillSeconds > 0f) def.chillSeconds + 0.35f * (setup?.perk("frostcraft") ?: 0) + (spec?.chillBonusSec ?: 0f) else 0f
+            val splash = s.towerSplash
+            fun launchAt(t: Enemy, dmg: Float) {
+                // Artillery leads its target a little.
+                val lead = if (def.homing) 0f else dist(s.cx, s.cy, t.x, t.y) / def.projectileSpeed
+                val tx = t.x + (t.x - t.prevX) / DT * lead * 0.8f
+                val ty = t.y + (t.y - t.prevY) / DT * lead * 0.8f
+                projectiles += Projectile(
+                    nextId++, s.id, def.id, def.damageType, dmg, splash, def.homing, t.id,
+                    s.cx, s.cy, tx, ty, def.projectileSpeed, baseChill, groundOnly = !def.hitsAir,
+                    armorPierce = spec?.armorPierce ?: 0f,
+                    bossDamageBonus = spec?.bossDamageBonus ?: 0f,
+                    deepSlow = spec?.deepSlow == true,
+                    brittleSeconds = spec?.brittleSeconds ?: 0f,
+                    burnDps = spec?.burnDps ?: 0f,
+                    burnSeconds = spec?.burnSeconds ?: 0f,
+                    shredPerHit = spec?.shredPerHit ?: 0f,
+                )
+            }
+            launchAt(target, s.towerDamage)
+            if (wantExtra) {
+                val extra = secondTarget
+                if (extra != null) launchAt(extra, s.towerDamage)
+                else launchAt(target, s.towerDamage * 0.7f)
+            }
             events += GameEvent.Shot(s.id, def.id)
         }
     }
@@ -1291,6 +1388,24 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
     }
 
+    private fun applyProjectileStatuses(e: Enemy, p: Projectile, payer: Int) {
+        if (!e.alive) return
+        if (p.chillSeconds > 0f) {
+            e.slowTimer = max(e.slowTimer, p.chillSeconds)
+            if (p.deepSlow) e.deepSlowTimer = max(e.deepSlowTimer, p.chillSeconds)
+        }
+        if (p.brittleSeconds > 0f) e.brittleTimer = max(e.brittleTimer, p.brittleSeconds)
+        if (p.burnSeconds > 0f && p.burnDps > 0f) {
+            e.burnTimer = max(e.burnTimer, p.burnSeconds)
+            e.burnDps = max(e.burnDps, p.burnDps)
+            e.burnOwnerId = p.ownerId
+            e.burnPayer = payer
+        }
+        if (p.shredPerHit > 0f) {
+            e.armorShred = min(Content.MAX_ARMOR_SHRED, e.armorShred + p.shredPerHit)
+        }
+    }
+
     private fun impact(p: Projectile) {
         val owner = structures[p.ownerId]
         val troopOwner = if (owner == null) troops.firstOrNull { it.id == p.ownerId } else null
@@ -1299,14 +1414,14 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             for (e in enemies) if (e.alive && dist(e.x, e.y, p.x, p.y) <= p.splash) {
                 if (p.groundOnly && e.def.flying) continue
                 val dmg = p.damage * (1f - e.def.splashResist)
-                damage(e, dmg, p.type, owner, visual = p.visual, payer = payer)
-                e.slowTimer = max(e.slowTimer, p.chillSeconds)
+                damage(e, dmg, p.type, owner, visual = p.visual, payer = payer, armorPierce = p.armorPierce, bossDamageBonus = p.bossDamageBonus)
+                applyProjectileStatuses(e, p, payer)
             }
             events += GameEvent.Hit(p.x, p.y, p.damage.toInt(), p.type, p.splash, p.visual)
         } else {
             val t = enemies.firstOrNull { it.id == p.targetId && it.alive } ?: return
-            val dealt = damage(t, p.damage, p.type, owner, troopOwner, p.visual, payer)
-            t.slowTimer = max(t.slowTimer, p.chillSeconds)
+            val dealt = damage(t, p.damage, p.type, owner, troopOwner, p.visual, payer, armorPierce = p.armorPierce, bossDamageBonus = p.bossDamageBonus)
+            applyProjectileStatuses(t, p, payer)
             events += GameEvent.Hit(t.x, t.y, dealt, p.type, 0f, p.visual)
         }
     }
@@ -1332,12 +1447,28 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
     }
 
-    private fun damage(e: Enemy, raw: Float, type: DamageType, owner: Structure?, troop: Troop? = null, visual: String = "", payer: Int = 0): Int {
-        var dealt = raw * Content.damageMultiplier(type, e.def.armor)
+    private fun damage(
+        e: Enemy,
+        raw: Float,
+        type: DamageType,
+        owner: Structure?,
+        troop: Troop? = null,
+        visual: String = "",
+        payer: Int = 0,
+        armorPierce: Float = 0f,
+        bossDamageBonus: Float = 0f,
+    ): Int {
+        var mult = Content.damageMultiplier(type, e.def.armor)
+        if (armorPierce > 0f && e.def.armor == Armor.HEAVY) mult = min(1f, mult + armorPierce)
+        var dealt = raw * mult
+        if (bossDamageBonus > 0f && (e.def.boss || e.def.splitInto != null)) dealt *= (1f + bossDamageBonus)
+        if (e.brittleTimer > 0f) dealt *= Content.BRITTLE_MULTIPLIER
+        if (e.armorShred > 0f) dealt *= (1f + e.armorShred)
         // Combo: fire on a chilled raider shatters the ice.
         if (visual == "brazier" && e.slowTimer > 0f) {
             dealt *= Content.SHATTER_MULTIPLIER
             e.slowTimer = 0f
+            e.deepSlowTimer = 0f
             stats.shatters++
             events += GameEvent.Shatter(e.x, e.y, dealt.toInt())
         }

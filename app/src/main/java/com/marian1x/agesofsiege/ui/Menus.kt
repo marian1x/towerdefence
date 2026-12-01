@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
@@ -36,14 +38,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.BuildConfig
 import com.marian1x.agesofsiege.core.CampaignSettings
 import com.marian1x.agesofsiege.core.Difficulty
+import com.marian1x.agesofsiege.core.Levels
 import com.marian1x.agesofsiege.core.Pace
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.Overlay
@@ -54,52 +56,32 @@ import com.marian1x.agesofsiege.update.AppUpdater
 // ------------------------------------------------------------------ shared building blocks
 
 @Composable
-internal fun MenuButton(
-    text: String,
-    modifier: Modifier = Modifier,
-    primary: Boolean = false,
-    danger: Boolean = false,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val bg = when {
-        !enabled -> Color(0x40FFFFFF)
-        primary -> Gold
-        danger -> Color(0xFF8E3030)
-        else -> Color(0xFF2B3243)
-    }
-    Box(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(1.dp, if (primary) Color(0xFFFFE6A0) else PanelBorder, RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled) {
-                UiSound.click()
-                onClick()
-            }
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, fontFamily = GameFont, fontSize = 18.sp, color = if (primary) Color(0xFF1A1F2B) else Color.White)
-    }
-}
-
-@Composable
 internal fun ChipRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
-            Text(
-                label, fontFamily = GameFont, fontSize = 15.sp,
-                color = if (on) Color(0xFF1A1F2B) else Color.White,
-                modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                    .background(if (on) Gold else Color(0xFF2B3243))
+            val shape = RoundedCornerShape(10.dp)
+            Box(
+                Modifier
+                    .clip(shape)
+                    .background(
+                        if (on) Brush.verticalGradient(listOf(GoldLight, Gold))
+                        else Brush.verticalGradient(listOf(SteelTop, SteelBottom))
+                    )
+                    .border(1.dp, if (on) Color(0xFFFFF2C2) else PanelBorderSoft, shape)
                     .clickable {
                         UiSound.click()
                         onSelect(i)
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            ) {
+                Text(
+                    label,
+                    fontFamily = GameFont,
+                    fontSize = 14.sp,
+                    color = if (on) InkDark else Color.White,
+                )
+            }
         }
     }
 }
@@ -110,7 +92,12 @@ internal fun ToggleRow(label: String, value: Boolean, onChange: (Boolean) -> Uni
         Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Switch(
             checked = value, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color(0xFF1A1F2B)),
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Gold,
+                checkedThumbColor = InkDark,
+                uncheckedTrackColor = SteelBottom,
+                uncheckedBorderColor = PanelBorderSoft,
+            ),
         )
     }
 }
@@ -128,29 +115,62 @@ internal fun VolumeRow(label: String, value: Float, onChange: (Float) -> Unit) {
 
 @Composable
 internal fun SectionLabel(text: String) {
-    Text(text.uppercase(), color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+    Text(
+        text.uppercase(),
+        color = Gold.copy(alpha = 0.85f),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        modifier = Modifier.padding(top = 12.dp, bottom = 5.dp),
+    )
 }
 
-/** Dimmed scrim + centered panel. */
+/** Dimmed scrim + centered beveled medieval panel with golden header divider. */
 @Composable
-internal fun GameDialog(title: String, width: Int = 430, onClose: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun GameDialog(
+    title: String,
+    width: Int = 440,
+    onClose: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Box(
-        Modifier.fillMaxSize().background(Color(0x99000000))
+        Modifier.fillMaxSize().background(Color(0xAA0A090E))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose?.invoke() },
         contentAlignment = Alignment.Center,
     ) {
         Panel(
-            Modifier.widthIn(max = width.dp).fillMaxWidth(0.9f)
+            modifier = Modifier.widthIn(max = width.dp).fillMaxWidth(0.9f)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+            accent = Gold.copy(alpha = 0.7f),
+            cornerRadius = 16.dp,
         ) {
             Column(Modifier.padding(18.dp).verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, fontFamily = GameFont, fontSize = 24.sp, color = Gold, modifier = Modifier.weight(1f))
+                    Text(
+                        title,
+                        fontFamily = GameFont,
+                        fontSize = 24.sp,
+                        color = GoldLight,
+                        style = TextStyle(shadow = TitleShadow),
+                        modifier = Modifier.weight(1f),
+                    )
                     if (onClose != null) {
-                        Text("✕", color = TextDim, fontSize = 20.sp, modifier = Modifier.clickable { onClose() }.padding(6.dp))
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(SteelBottom)
+                                .border(1.dp, PanelBorderSoft, CircleShape)
+                                .clickable { UiSound.click(); onClose() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            VectorIcon(GameIcon.CLOSE, color = TextDim, size = 14.dp)
+                        }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
+                OrnamentalDivider()
+                Spacer(Modifier.height(10.dp))
                 content()
             }
         }
@@ -161,52 +181,149 @@ internal fun GameDialog(title: String, width: Int = 430, onClose: (() -> Unit)? 
 
 @Composable
 fun MainMenu(c: GameController) {
+    c.hud.profileVersion // refresh stars & quest badges after battles
+    val stars = c.profile.totalStars
+    val maxStars = Levels.all.size * 3
+    val today = c.today()
+    val playedToday = c.profile.daily.containsKey(today)
+    val questsReady = c.profile.quests.count { it.done && !it.claimed }
+
     Box(
         Modifier.fillMaxSize().background(
-            Brush.horizontalGradient(listOf(Color(0xE60E121B), Color(0xB30E121B), Color(0x000E121B)))
+            Brush.horizontalGradient(
+                0f to Color(0xF00D0B12),
+                0.42f to Color(0xCC0F0D15),
+                0.72f to Color(0x380F0D15),
+                1f to Color.Transparent,
+            )
         )
     ) {
+        // Top-right quick utility bar (Settings + Version badge).
+        Row(
+            Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (c.profile.glory > 0) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GloryBg)
+                        .border(1.dp, GloryColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .clickable { UiSound.click(); c.hud.overlay = Overlay.PERKS }
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    VectorIcon(GameIcon.GLORY, color = GloryColor, size = 14.dp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("${c.profile.glory}", fontFamily = GameFont, fontSize = 15.sp, color = GloryColor)
+                }
+            }
+            RoundButton(icon = GameIcon.GEAR, onClick = { c.hud.overlay = Overlay.SETTINGS }, actionLabel = "Settings")
+        }
+
+        // Bottom-right unobtrusive version tag.
+        Text(
+            "v${BuildConfig.VERSION_NAME}",
+            color = Color(0x70FFFFFF),
+            fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(14.dp),
+        )
+
+        // Left-side hero menu column framing the live 3D Keep on the right.
         Column(
-            Modifier.fillMaxHeight().safeDrawingPadding().padding(start = 48.dp, top = 16.dp, bottom = 16.dp).width(400.dp)
+            Modifier
+                .fillMaxHeight()
+                .safeDrawingPadding()
+                .padding(start = 36.dp, top = 16.dp, bottom = 16.dp)
+                .width(370.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                "AGES OF SIEGE", fontFamily = GameFont, fontSize = 42.sp, color = Gold,
-                style = TextStyle(shadow = Shadow(Color(0xAA000000), Offset(0f, 6f), 12f)),
-            )
-            Text("Defend · Explore · Conquer", color = TextDim, fontSize = 14.sp)
-            Spacer(Modifier.height(16.dp))
-            c.hud.profileVersion // refresh stars after battles
-            val stars = c.profile.totalStars
-            MenuButton("CAMPAIGN  ★ $stars/${com.marian1x.agesofsiege.core.Levels.all.size * 3}", Modifier.fillMaxWidth(), primary = true) { c.openCampaign() }
-            Spacer(Modifier.height(8.dp))
-            val today = c.today()
-            val playedToday = c.profile.daily.containsKey(today)
-            val questsReady = c.profile.quests.count { it.done && !it.claimed }
+            GameTitleEmblem()
+            Spacer(Modifier.height(18.dp))
+
+            // Primary Hero CTA — Campaign with live star progress.
+            CampaignHeroButton(stars = stars, maxStars = maxStars) { c.openCampaign() }
+
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MenuButton(if (playedToday) "DAILY ✔" else "DAILY • NEW", Modifier.weight(1f)) { c.hud.overlay = Overlay.DAILY }
-                MenuButton(if (questsReady > 0) "QUESTS •$questsReady" else "QUESTS", Modifier.weight(1f)) { c.hud.overlay = Overlay.QUESTS }
+                MenuButton(
+                    text = "DAILY",
+                    modifier = Modifier.weight(1f),
+                    icon = GameIcon.CALENDAR,
+                    badge = if (playedToday) "DONE" else "NEW",
+                ) { c.hud.overlay = Overlay.DAILY }
+                MenuButton(
+                    text = "QUESTS",
+                    modifier = Modifier.weight(1f),
+                    icon = GameIcon.SCROLL,
+                    badge = if (questsReady > 0) "$questsReady" else null,
+                ) { c.hud.overlay = Overlay.QUESTS }
             }
+
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (c.hasSave) {
-                    MenuButton("REALM", Modifier.weight(1f)) { c.continueGame() }
+                    MenuButton("REALM", Modifier.weight(1f), icon = GameIcon.COMPASS) { c.continueGame() }
+                    MenuButton("NEW REALM", Modifier.weight(1f)) { c.hud.overlay = Overlay.NEW_GAME }
+                } else {
+                    MenuButton("REALM SANDBOX", Modifier.weight(1f), icon = GameIcon.COMPASS) { c.hud.overlay = Overlay.NEW_GAME }
                 }
-                MenuButton(if (c.hasSave) "NEW REALM" else "REALM", Modifier.weight(1f)) { c.hud.overlay = Overlay.NEW_GAME }
             }
+
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MenuButton("WITH A FRIEND", Modifier.weight(1f)) { c.hud.overlay = Overlay.MULTIPLAYER }
-                MenuButton("SETTINGS", Modifier.weight(1f)) { c.hud.overlay = Overlay.SETTINGS }
-            }
+            MenuButton(
+                text = "PLAY WITH FRIENDS",
+                modifier = Modifier.fillMaxWidth(),
+                icon = GameIcon.USERS,
+            ) { c.hud.overlay = Overlay.MULTIPLAYER }
+
             if (updateWaiting || AppUpdater.availableRelease != null) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 UpdateCard()
             }
-            Spacer(Modifier.height(14.dp))
-            Text("Prototype · Medieval Age · v${BuildConfig.VERSION_NAME}", color = Color(0x80FFFFFF), fontSize = 12.sp)
-            Text("Art: Kenney (CC0) · Sky: Poly Haven (CC0)", color = Color(0x80FFFFFF), fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun CampaignHeroButton(stars: Int, maxStars: Int, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    val frac = if (maxStars > 0) (stars.toFloat() / maxStars).coerceIn(0f, 1f) else 0f
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(GoldDark)
+            .padding(bottom = 4.dp)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(GoldLight, Gold, Color(0xFFDC961E))))
+            .border(1.5.dp, Color(0xFFFFF5CE), shape)
+            .clickable { UiSound.click(); onClick() }
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                VectorIcon(GameIcon.SWORDS, color = InkDark, size = 24.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("CAMPAIGN", fontFamily = GameFont, fontSize = 24.sp, color = InkDark, modifier = Modifier.weight(1f))
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(InkDark.copy(alpha = 0.16f))
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    VectorIcon(GameIcon.STAR, color = InkDark, size = 15.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("$stars/$maxStars", fontFamily = GameFont, fontSize = 15.sp, color = InkDark)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(InkDark.copy(alpha = 0.2f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(frac).clip(RoundedCornerShape(3.dp)).background(InkDark.copy(alpha = 0.72f)))
+            }
         }
     }
 }
@@ -218,13 +335,13 @@ fun NewGamePanel(c: GameController) {
     var difficulty by remember { mutableStateOf(current.difficulty) }
     var pace by remember { mutableStateOf(current.pace) }
     val back = { c.hud.overlay = if (c.hud.screen == Screen.MENU) Overlay.NONE else Overlay.PAUSE }
-    GameDialog("New realm", onClose = back) {
-        SectionLabel("Your name")
+    GameDialog("New Realm", onClose = back) {
+        SectionLabel("Your lord name")
         OutlinedTextField(
             value = name, onValueChange = { name = it.take(24) }, singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                focusedBorderColor = Gold, unfocusedBorderColor = PanelBorder, cursorColor = Gold,
+                focusedBorderColor = Gold, unfocusedBorderColor = PanelBorderSoft, cursorColor = Gold,
             ),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -242,7 +359,7 @@ fun NewGamePanel(c: GameController) {
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MenuButton("CANCEL", Modifier.weight(1f)) { back() }
-            MenuButton("START", Modifier.weight(1f), primary = true) {
+            MenuButton("START", Modifier.weight(1f), primary = true, icon = GameIcon.PLAY) {
                 c.newGame(CampaignSettings(name.ifBlank { "Lord of the Keep" }, difficulty, pace))
             }
         }
@@ -251,14 +368,14 @@ fun NewGamePanel(c: GameController) {
 
 @Composable
 fun PauseMenu(c: GameController) {
-    GameDialog(if (c.inMatch) "Match menu" else "Paused", width = 340, onClose = { c.hud.overlay = Overlay.NONE }) {
+    GameDialog(if (c.inMatch) "Match Menu" else "Paused", width = 340, onClose = { c.hud.overlay = Overlay.NONE }) {
         val battle = c.battle
         if (battle != null) {
             Text("${battle.level.name} · ${battle.mode.label}", color = TextDim, fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
-            MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true) { c.hud.overlay = Overlay.NONE }
+            MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }
             Spacer(Modifier.height(8.dp))
-            MenuButton("SETTINGS", Modifier.fillMaxWidth()) { c.hud.overlay = Overlay.SETTINGS }
+            MenuButton("SETTINGS", Modifier.fillMaxWidth(), icon = GameIcon.GEAR) { c.hud.overlay = Overlay.SETTINGS }
             Spacer(Modifier.height(8.dp))
             if (battle.race == null && battle.coop == null) {
                 MenuButton("RESTART BATTLE", Modifier.fillMaxWidth(), danger = true) { c.retryBattle() }
@@ -272,14 +389,14 @@ fun PauseMenu(c: GameController) {
                 battle.coop != null -> "LEAVE BATTLE"
                 else -> "RETREAT"
             }
-            MenuButton(leave, Modifier.fillMaxWidth()) { c.leaveBattle() }
+            MenuButton(leave, Modifier.fillMaxWidth(), icon = GameIcon.BACK) { c.leaveBattle() }
             return@GameDialog
         }
         Text("${c.hud.settings.lordName} · ${c.hud.settings.difficulty.label} · ${c.hud.settings.pace.label} pace", color = TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(12.dp))
-        MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true) { c.hud.overlay = Overlay.NONE }
+        MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }
         Spacer(Modifier.height(8.dp))
-        MenuButton("SETTINGS", Modifier.fillMaxWidth()) { c.hud.overlay = Overlay.SETTINGS }
+        MenuButton("SETTINGS", Modifier.fillMaxWidth(), icon = GameIcon.GEAR) { c.hud.overlay = Overlay.SETTINGS }
         Spacer(Modifier.height(8.dp))
         if (c.inMatch) {
             Text("The match keeps running while this menu is open.", color = TextDim, fontSize = 12.sp)
@@ -288,14 +405,14 @@ fun PauseMenu(c: GameController) {
         } else {
             MenuButton("RESTART", Modifier.fillMaxWidth(), danger = true) { c.hud.overlay = Overlay.CONFIRM_RESTART }
             Spacer(Modifier.height(8.dp))
-            MenuButton("MAIN MENU", Modifier.fillMaxWidth()) { c.toMainMenu() }
+            MenuButton("MAIN MENU", Modifier.fillMaxWidth(), icon = GameIcon.BACK) { c.toMainMenu() }
         }
     }
 }
 
 @Composable
 fun ConfirmRestart(c: GameController) {
-    GameDialog("Restart?", width = 380, onClose = { c.hud.overlay = Overlay.PAUSE }) {
+    GameDialog("Restart Realm?", width = 380, onClose = { c.hud.overlay = Overlay.PAUSE }) {
         Text("Your base, army and world progress will be lost. You can pick new settings next.", color = Color.White, fontSize = 15.sp)
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -330,7 +447,7 @@ fun SettingsPanel(c: GameController) {
             value = name, onValueChange = { name = it.take(18); c.setPlayerName(name) }, singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                focusedBorderColor = Gold, unfocusedBorderColor = PanelBorder, cursorColor = Gold,
+                focusedBorderColor = Gold, unfocusedBorderColor = PanelBorderSoft, cursorColor = Gold,
             ),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -345,7 +462,9 @@ fun SettingsPanel(c: GameController) {
             ChipRow(Difficulty.entries.map { it.label }, s.difficulty.ordinal) { c.updateCampaignSettings(s.copy(difficulty = Difficulty.entries[it])) }
         }
         UpdateSettingsSection()
+        SectionLabel("Credits")
+        Text("Art: Kenney (CC0) · Sky: Poly Haven (CC0) · Font: Lilita One (OFL)", color = TextDim, fontSize = 11.sp)
         Spacer(Modifier.height(16.dp))
-        MenuButton("DONE", Modifier.fillMaxWidth(), primary = true) { back() }
+        MenuButton("DONE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK) { back() }
     }
 }

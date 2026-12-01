@@ -62,6 +62,8 @@ class Renderer3D(context: Context) {
     private var swapChain: SwapChain? = null
 
     lateinit var litMaterial: Material
+    lateinit var metalMaterial: Material
+    lateinit var crystalMaterial: Material
     lateinit var glowMaterial: Material
     lateinit var ghostMaterial: Material
     lateinit var waterMaterial: Material
@@ -205,9 +207,52 @@ class Renderer3D(context: Context) {
                         prepareMaterial(material);
                         vec3 c = getColor().rgb * materialParams.tint.rgb;
                         material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
-                        material.roughness = 0.82;
+                        material.roughness = 0.78;
                         material.metallic = 0.0;
-                        material.reflectance = 0.3;
+                        material.reflectance = 0.35;
+                    }
+                    """.trimIndent()
+                )
+        )
+        metalMaterial = compile(
+            MaterialBuilder()
+                .name("vertexColorMetal")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .shading(MaterialBuilder.Shading.LIT)
+                .doubleSided(true)
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        vec3 c = getColor().rgb * materialParams.tint.rgb;
+                        material.baseColor = vec4(mix(c, vec3(1.0, 0.95, 0.86), materialParams.flash), 1.0);
+                        material.roughness = 0.28;
+                        material.metallic = 0.78;
+                        material.reflectance = 0.65;
+                    }
+                    """.trimIndent()
+                )
+        )
+        crystalMaterial = compile(
+            MaterialBuilder()
+                .name("vertexColorCrystal")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .shading(MaterialBuilder.Shading.LIT)
+                .doubleSided(true)
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        vec3 c = getColor().rgb * materialParams.tint.rgb;
+                        material.baseColor = vec4(mix(c, vec3(0.95, 0.99, 1.0), materialParams.flash), 1.0);
+                        material.roughness = 0.14;
+                        material.metallic = 0.08;
+                        material.reflectance = 0.92;
+                        material.emissive = vec4(c * 0.28, 0.0);
                     }
                     """.trimIndent()
                 )
@@ -269,14 +314,27 @@ class Renderer3D(context: Context) {
                     void material(inout MaterialInputs material) {
                         vec3 p = variable_pos.xyz;
                         float t = getUserTime().x;
-                        float a = sin(p.x * 1.7 + t * 1.3) * 0.5 + sin((p.x + p.z) * 0.9 + t * 0.7) * 0.5;
-                        float b = cos(p.z * 1.5 - t * 1.1) * 0.5 + cos((p.x - p.z) * 1.1 - t * 0.9) * 0.5;
-                        material.normal = normalize(vec3(a * 0.09, b * 0.09, 1.0));
+                        float a = sin(p.x * 1.5 + t * 1.4) * 0.45 + sin((p.x + p.z) * 0.85 + t * 0.8) * 0.35 + sin(p.z * 2.4 - t * 1.7) * 0.2;
+                        float b = cos(p.z * 1.4 - t * 1.2) * 0.45 + cos((p.x - p.z) * 1.05 - t * 0.95) * 0.35 + cos(p.x * 2.1 + t * 1.5) * 0.2;
+                        material.normal = normalize(vec3(a * 0.085, b * 0.085, 1.0));
                         prepareMaterial(material);
-                        material.baseColor = vec4(0.09, 0.33, 0.50, 1.0);
-                        material.roughness = 0.16;
+                        // Distance outside the island box (-2.2..28.2, -2.2..18.2) creates coastal shallows & animated foam.
+                        vec2 center = vec2(13.0, 8.0);
+                        vec2 halfExt = vec2(15.2, 10.2);
+                        vec2 q = abs(p.xz - center) - halfExt;
+                        float edgeDist = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0);
+                        float shallow = exp(-max(edgeDist, 0.0) * 0.22);
+                        float waveFoam = smoothstep(0.55, 0.92, sin(edgeDist * 2.8 - t * 2.4 + a * 1.3));
+                        float foam = clamp(exp(-max(edgeDist, 0.0) * 0.95) * 0.65 + exp(-max(edgeDist, 0.0) * 0.45) * waveFoam * 0.38, 0.0, 1.0);
+                        vec3 deepCol = vec3(0.05, 0.22, 0.40);
+                        vec3 shallowCol = vec3(0.12, 0.48, 0.56);
+                        vec3 foamCol = vec3(0.84, 0.93, 0.97);
+                        vec3 col = mix(deepCol, shallowCol, shallow);
+                        col = mix(col, foamCol, foam * 0.72);
+                        material.baseColor = vec4(col, 1.0);
+                        material.roughness = mix(0.11, 0.45, foam);
                         material.metallic = 0.0;
-                        material.reflectance = 0.7;
+                        material.reflectance = mix(0.85, 0.35, foam);
                     }
                     """.trimIndent()
                 )

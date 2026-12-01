@@ -62,8 +62,28 @@ sealed class InputMode {
     data class Cast(val ability: Ability) : InputMode()
 }
 
+/** Live tile preview before placing a tower or building (shows 3D ghost + range ring). */
+data class BuildPreview(
+    val defId: String,
+    val tx: Int,
+    val ty: Int,
+    val valid: Boolean,
+    val reason: String?,
+    val range: Float,
+)
+
+/** Guided onboarding steps shown on Level 1-1 for new players. */
+enum class TutorialStep(val index: Int, val title: String, val hint: String) {
+    SELECT_ARCHER(1, "Build Your First Tower", "Tap the Archer card at the bottom."),
+    PLACE_TOWER(2, "Place Beside the Road", "Tap a green tile to preview range, then tap again or press BUILD."),
+    CALL_WAVE(3, "Call the First Wave", "Build another tower or tap CALL at the top for bonus gold."),
+    CAST_VOLLEY(4, "Commander Ability", "Tap VOLLEY (bottom-right), then tap raiders to rain arrows!"),
+    UPGRADE_TOWER(5, "Upgrade a Tower", "Tap any tower on the field, then press LEVEL 2 to boost it."),
+}
+
 data class SelectedInfo(
     val id: Int,
+    val defId: String,
     val name: String,
     val kind: StructureKind,
     val level: Int,
@@ -75,6 +95,8 @@ data class SelectedInfo(
     val upgradeCost: Cost?,
     val refund: Cost,
     val stats: String,
+    val nextStats: String? = null,
+    val nextRange: Float? = null,
     val specialization: TowerSpecialization?,
     val priority: TargetPriority = TargetPriority.FIRST,
     val support: Boolean = false,
@@ -90,7 +112,7 @@ data class Toast(val id: Long, val text: String, val color: Long)
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -132,6 +154,7 @@ class HudState {
     var speed by mutableIntStateOf(1)
     var paused by mutableStateOf(false)
     var mode by mutableStateOf<InputMode>(InputMode.Normal)
+    var buildPreview by mutableStateOf<BuildPreview?>(null)
     var selected by mutableStateOf<SelectedInfo?>(null)
     var preview by mutableStateOf<List<Pair<String, Int>>>(emptyList())
     val toasts = mutableStateListOf<Toast>()
@@ -159,6 +182,7 @@ class HudState {
     var towers by mutableStateOf<List<String>>(emptyList())
     var abilities by mutableStateOf<List<Ability>>(listOf(Ability.VOLLEY))
     var abilityReady by mutableStateOf<Map<Ability, Float>>(emptyMap())
+    var abilitySeconds by mutableStateOf<Map<Ability, Int>>(emptyMap())
     var goldOnly by mutableStateOf(false)
     var goldPulse by mutableIntStateOf(0)
     var intro by mutableStateOf(false)
@@ -175,6 +199,10 @@ class HudState {
     var coop by mutableStateOf<CoopInfo?>(null)
     /** True when no turns arrived for a while in a co-op battle (someone away or a bad connection). */
     var coopWaiting by mutableStateOf(false)
+    /** Enemy currently inspected in the quick bestiary dialog. */
+    var bestiaryEnemyId by mutableStateOf<String?>(null)
+    /** Active interactive tutorial step on Level 1-1 (null when inactive/complete). */
+    var tutorialStep by mutableStateOf<TutorialStep?>(null)
 }
 
 /** Where a camera looks from: orbit target, distance, pitch and yaw. One per view (base / realm). */
@@ -205,7 +233,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     val mapCampaign: Campaign by lazy { Campaign(CAMPAIGN_MAP_SEED, CampaignSettings()).also { prepareCampaignMap(it) } }
 
     private val meshCache = HashMap<String, Mesh>()
-    private val fx = Fx(r3d, mesh("cube") { Models.cube(this) })
+    private val ringMeshCached by lazy { mesh("ring") { Models.ringMesh(this) } }
+    private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, ringMeshCached)
     val realm = RealmView(r3d, models)
     private val villagers = Villagers(r3d, models)
     private var smokeTimer = 0f
@@ -225,6 +254,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val base: Piece,
         val head: Piece?,
         val detail: Piece?,
+        val aura: Int = 0,
         val level: Int,
         val specialization: TowerSpecialization?,
         val headY: Float,
@@ -239,6 +269,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** Structures built this frame (their visual rises once created). */
     private val risingIds = HashSet<Int>()
+
+    // Interactive FTUE tutorial state (Level 1-1 for first-time commanders).
+    private var tutorialActive = false
+    private var tutorialUsedVolley = false
+    private var tutorialUpgraded = false
 
     private class EnemyVisual(val model: Model, val def: EnemyDef) {
         var lastHp = Float.MAX_VALUE
@@ -270,22 +305,33 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val diedIds = HashSet<Int>()
     private val projectileVisuals = HashMap<Int, Piece>()
     private val towerMaterial = r3d.litInstance(Palette.WHITE)
+    private val metalTowerMaterial = r3d.litInstance(Palette.WHITE, r3d.metalMaterial)
+    private val crystalTowerMaterial = r3d.litInstance(Palette.WHITE, r3d.crystalMaterial)
+    private val bannerAuraMi = r3d.litInstance(0xFFD66B, r3d.ghostMaterial, 0.28f)
     private var selectionModel: Model? = null
     private var selectionFor = -1
 
-    // Overlays: selection range ring, build ghost, grid, volley marker.
+    // Overlays: selection range ring (+ next-level upgrade preview ring), build ghost + build range ring, grid, volley marker.
     private val ringMi = r3d.litInstance(0xFFFFFF, r3d.ghostMaterial, 0.5f)
-    private val ringEntity = r3d.createRenderable(mesh("ring") { Models.ringMesh(this) }, ringMi, shadows = false)
+    private val ringEntity = r3d.createRenderable(ringMeshCached, ringMi, shadows = false)
+    private val nextRingMi = r3d.litInstance(0xFFD66B, r3d.ghostMaterial, 0.35f)
+    private val nextRingEntity = r3d.createRenderable(ringMeshCached, nextRingMi, shadows = false)
+    private val buildRangeMi = r3d.litInstance(0x6FE08A, r3d.ghostMaterial, 0.55f)
+    private val buildRangeEntity = r3d.createRenderable(ringMeshCached, buildRangeMi, shadows = false)
     private val ghostMi = r3d.litInstance(0x55FF77, r3d.ghostMaterial, 0.45f)
     private val ghostEntity = r3d.createRenderable(mesh("tile") { Models.tileMarker(this) }, ghostMi, shadows = false)
     private val volleyMi = r3d.litInstance(0xFF5533, r3d.ghostMaterial, 0.3f)
     private val volleyEntity = r3d.createRenderable(mesh("disc") { Models.discMesh(this) }, volleyMi, shadows = false)
     private var gridEntity = 0
     private var ringShown = false
+    private var nextRingShown = false
+    private var buildRangeShown = false
     private var ghostShown = false
     private var gridShown = false
     private var volleyMarkers = ArrayList<Pair<FloatArray, Float>>()
     private var ghostTimer = 0f
+    private var cachedPathsKey = ""
+    private var cachedPaths: List<List<Pair<Float, Float>>> = emptyList()
 
     private var running = false
     private var lastNanos = 0L
@@ -440,6 +486,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.summary = null
         hud.overlay = Overlay.NONE
         hud.screen = Screen.GAME
+        tutorialActive = setup.level.id == "1-1" && setup.mode == LevelMode.NORMAL &&
+            coop == null && race == null && profile.needsTutorial
+        tutorialUsedVolley = false
+        tutorialUpgraded = false
         // Opening flight: from the first gate to the Keep.
         val (gx, gy) = game.gates.first()
         introFrom = floatArrayOf(gx + 0.5f, gy + 0.5f)
@@ -452,6 +502,26 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         audio.play("horn", 0.5f)
         toast("${setup.level.name} — ${setup.mode.label}", 0xFFFFD34D)
         refreshHud()
+    }
+
+    fun openBestiary(enemyId: String = "raider") {
+        hud.bestiaryEnemyId = enemyId
+        hud.overlay = Overlay.BESTIARY
+    }
+
+    fun skipTutorial() {
+        if (!tutorialActive && hud.tutorialStep == null) return
+        finishTutorial(completed = false)
+    }
+
+    private fun finishTutorial(completed: Boolean) {
+        tutorialActive = false
+        hud.tutorialStep = null
+        if (!profile.tutorialDone) {
+            profile.tutorialDone = true
+            saveProfile()
+        }
+        if (completed) toast("Training complete — defend the Keep!", 0xFF7CFC9A)
     }
 
     fun skipIntro() {
@@ -497,6 +567,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun endBattle() {
         clearVisuals()
         battle = null
+        tutorialActive = false
+        hud.tutorialStep = null
         hud.race = null
         hud.coop = null
         hud.summary = null
@@ -1065,9 +1137,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         return Piece(model.root, models.bounds(name)?.get(4) ?: 1f, model)
     }
 
-    private fun meshPiece(key: String, build: MeshBuilder.() -> Unit): Piece {
+    private fun meshPiece(
+        key: String,
+        mi: com.google.android.filament.MaterialInstance = towerMaterial,
+        build: MeshBuilder.() -> Unit,
+    ): Piece {
         val geometry = mesh(key, build)
-        val entity = r3d.createRenderable(geometry, towerMaterial)
+        val entity = r3d.createRenderable(geometry, mi)
         r3d.scene.addEntity(entity)
         return Piece(entity, geometry.box.center[1] + geometry.box.halfExtent[1])
     }
@@ -1080,13 +1156,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun createStructureVisual(s: Structure): StructureVisual {
         val baseName = baseModelName(s)
         val tier = s.level.coerceIn(1, 3)
+        val baseMi = if (s.defId == "frost") crystalTowerMaterial else towerMaterial
         val base = if (TowerArt.hasBody(s.defId)) {
-            meshPiece(baseName) { TowerArt.body(this, s.defId, tier) }
+            meshPiece(baseName, baseMi) { TowerArt.body(this, s.defId, tier) }
         } else {
             modelPiece(baseName, if (s.kind == StructureKind.WALL) 24 else 6)
         }
         val head = if (s.defId == "repeater") {
-            meshPiece("repeater-head") { TowerArt.repeaterHead(this) }
+            meshPiece("repeater-head", metalTowerMaterial) { TowerArt.repeaterHead(this) }
         } else {
             headModelName(s)?.let { modelPiece(it, 6) }
         }
@@ -1100,7 +1177,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         // Co-op: a ring in the builder's colour around every tower and wall.
         val ring = if (battle?.coop != null && (s.kind == StructureKind.TOWER || s.kind == StructureKind.WALL)) CoopInfo.COLORS[s.owner.coerceIn(0, 3)] else null
         val detail = if (ring != null || (s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0))) {
-            meshPiece("tower-detail-${s.kind}-${s.level}-${s.specialization}-$trim-$ring") {
+            val detailMi = if (trim > 0 || s.level >= 4) metalTowerMaterial else towerMaterial
+            meshPiece("tower-detail-${s.kind}-${s.level}-${s.specialization}-$trim-$ring", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
                     TowerArt.upgradeDetail(this, s.level, s.specialization)
                     if (trim > 0) BattleArt.gildedTrim(this, trim)
@@ -1108,15 +1186,22 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)
             }
         } else null
+        val aura = if (s.defId == "banner") {
+            r3d.createRenderable(ringMeshCached, bannerAuraMi, shadows = false).also {
+                r3d.setTransform(it, s.cx, 0.03f, s.cy, scale = s.towerRange)
+                r3d.scene.addEntity(it)
+            }
+        } else 0
         r3d.setTransform(base.root, s.cx, 0f, s.cy)
         detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
-        return StructureVisual(base, head, detail, s.level, s.specialization, headY)
+        return StructureVisual(base, head, detail, aura, s.level, s.specialization, headY)
     }
 
     private fun releaseStructureVisual(visual: StructureVisual) {
         release(visual.base)
         visual.head?.let(::release)
         visual.detail?.let(::release)
+        if (visual.aura != 0) r3d.destroyEntity(visual.aura)
     }
 
     private fun enemyModelName(defId: String) = when (defId) {
@@ -1143,8 +1228,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         worldModels.clear()
         val g = game
 
-        // Island of Kenney tiles (built by tools/blender/build_assets.py) – one draw call.
+        val theme = g.level?.theme ?: LevelTheme.MEADOW
+        val biome = Looks.biome(theme)
+
+        // Island of Kenney tiles (built by tools/blender/build_assets.py) – one draw call, biome-tinted per chapter.
         val ground = models.acquire("ground", 1)
+        models.setTint(ground, biome.groundTint[0], biome.groundTint[1], biome.groundTint[2])
         r3d.setTransform(ground.root, 0f, 0f, 0f)
         worldModels += ground
 
@@ -1173,7 +1262,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             r3d.scene.addEntity(waterEntity)
         }
 
-        // Trees and rocks inside the base (seeded per save).
+        // Trees and rocks inside the base (seeded per save, tinted to match chapter biome).
         for (o in g.obstacles) {
             val name = when {
                 o.kind == 1 -> "boulders"
@@ -1181,6 +1270,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 else -> "pines"
             }
             val m = models.acquire(name, 8)
+            if (o.kind != 1) {
+                models.setTint(m, biome.foliageTint[0], biome.foliageTint[1], biome.foliageTint[2])
+            }
             r3d.setTransform(m.root, o.x + 0.5f, 0f, o.y + 0.5f, yaw = (o.variant % 628) / 100f)
             worldModels += m
         }
@@ -1202,12 +1294,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         addPiece(MeshBuilder().apply { TowerArt.gates(this, g.gates, allOpen = g.level != null, width = g.width, height = g.height) }, towerMaterial, true)
         if (g.level != null) {
             addPiece(MeshBuilder().apply { BattleArt.shores(this, g.tiles, g.width, g.height) }, r3d.defaultLit, false)
-            addPiece(MeshBuilder().apply { BattleArt.roads(this, g.tiles, g.width, g.height) }, r3d.defaultLit, false)
+            addPiece(
+                MeshBuilder().apply { BattleArt.roads(this, g.tiles, g.width, g.height, biome.roadColor, biome.roadDark, biome.curbColor) },
+                r3d.defaultLit,
+                false,
+            )
             addPiece(MeshBuilder().apply { BattleArt.water(this, g.tiles, g.width, g.height) }, r3d.waterMaterial.createInstance(), false, y = 0.02f)
         }
-        val theme = g.level?.theme ?: LevelTheme.MEADOW
         r3d.applyLook(Looks.of(theme))
         audio.music.setTheme(theme, isMenu = g.level == null)
+        cachedPathsKey = ""
 
         // Faint build grid (shown in build mode).
         val grid = MeshBuilder().apply {
@@ -1526,6 +1622,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 r3d.setTransform(v.base.root, s.cx, 0f, s.cy, sy = lift)
                 v.detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy, sy = lift) }
             }
+            if (v.aura != 0) {
+                v.animTime += realDt
+                val pulse = 1f + 0.03f * sin(v.animTime * 2.5f)
+                r3d.setTransform(v.aura, s.cx, 0.03f, s.cy, scale = s.towerRange * pulse)
+            }
+            if (simulating && fx.freeCount(true) > 40) {
+                if (s.defId == "brazier" && Random.nextFloat() < realDt * 4.5f) {
+                    fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.35f, 1.05f, s.cy + (Random.nextFloat() - 0.5f) * 0.35f, TowerArt.FIRE, size = 0.045f, life = 0.55f, glowIntensity = 2.8f, rise = 0.7f)
+                } else if (s.defId == "frost" && Random.nextFloat() < realDt * 2.5f) {
+                    fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.4f, 1.2f, s.cy + (Random.nextFloat() - 0.5f) * 0.4f, TowerArt.ICE, size = 0.038f, life = 0.65f, glowIntensity = 2.4f, rise = 0.35f)
+                }
+            }
             val head = v.head ?: continue
             v.animTime += dt
             if (v.crew) {
@@ -1588,6 +1696,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             if (e.enraged && simulating && Random.nextFloat() < 0.15f) {
                 fx.burst(v.x, 1.4f, v.z, 1, 0xFF3A2A, glow = true, speed = 0.5f, up = 1.2f, size = 0.05f, life = 0.5f, gravity = -0.5f, glowIntensity = 3f)
+            } else if (e.burnTimer > 0f && simulating && fx.freeCount(true) > 45 && Random.nextFloat() < dt * 6f) {
+                fx.mote(v.x + (Random.nextFloat() - 0.5f) * 0.35f, 0.5f, v.z + (Random.nextFloat() - 0.5f) * 0.35f, 0xFF6B24, size = 0.044f, life = 0.4f, glowIntensity = 2.6f, rise = 1.1f)
+            } else if (e.brittleTimer > 0f && simulating && fx.freeCount(true) > 50 && Random.nextFloat() < dt * 4.5f) {
+                fx.mote(v.x + (Random.nextFloat() - 0.5f) * 0.35f, 0.5f, v.z + (Random.nextFloat() - 0.5f) * 0.35f, 0xD2A8FF, size = 0.04f, life = 0.42f, glowIntensity = 2.4f, rise = 0.65f)
+            } else if (e.slowTimer > 0f && simulating && fx.freeCount(true) > 50 && Random.nextFloat() < dt * 4f) {
+                fx.mote(v.x + (Random.nextFloat() - 0.5f) * 0.35f, 0.45f, v.z + (Random.nextFloat() - 0.5f) * 0.35f, TowerArt.ICE, size = 0.036f, life = 0.4f, glowIntensity = 2.2f, rise = 0.35f)
             }
         }
         val extras = enemyExtras.entries.iterator()
@@ -1692,13 +1806,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     private fun syncOverlays(dt: Float) {
-        // Range ring + selection brackets for the selected structure.
+        // Range ring + next-level preview ring + selection brackets for the selected structure.
         val sel = hud.selected?.let { game.structures[it.id] }
         val showRing = sel != null && sel.kind == StructureKind.TOWER
         if (showRing && sel != null) {
             r3d.setTransform(ringEntity, sel.cx, 0f, sel.cy, scale = sel.towerRange)
         }
         setShown(ringEntity, showRing, ringShown).also { ringShown = showRing }
+        val nextR = if (showRing) hud.selected?.nextRange else null
+        val showNextRing = sel != null && nextR != null && nextR > sel.towerRange + 0.01f
+        if (showNextRing && sel != null && nextR != null) {
+            r3d.setTransform(nextRingEntity, sel.cx, 0.005f, sel.cy, scale = nextR)
+        }
+        setShown(nextRingEntity, showNextRing, nextRingShown).also { nextRingShown = showNextRing }
         if (sel?.id != selectionFor) {
             selectionModel?.let { models.release(it) }
             selectionModel = null
@@ -1723,9 +1843,23 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
         val building = hud.mode is InputMode.Build
         setShown(gridEntity, building, gridShown).also { gridShown = building }
-        if (ghostTimer > 0f) ghostTimer -= dt
-        val ghost = ghostTimer > 0f
-        setShown(ghostEntity, ghost, ghostShown).also { ghostShown = ghost }
+        val preview = if (building) hud.buildPreview else null
+        if (preview != null) {
+            r3d.setTransform(ghostEntity, preview.tx + 0.5f, 0f, preview.ty + 0.5f)
+            r3d.setTint(ghostMi, if (preview.valid) 0x55FF77 else 0xFF4444, 0.52f)
+            setShown(ghostEntity, true, ghostShown).also { ghostShown = true }
+            val showBuildRing = preview.range > 0.1f
+            if (showBuildRing) {
+                r3d.setTint(buildRangeMi, if (preview.valid) 0x6FE08A else 0xFF5544, 0.55f)
+                r3d.setTransform(buildRangeEntity, preview.tx + 0.5f, 0.02f, preview.ty + 0.5f, scale = preview.range)
+            }
+            setShown(buildRangeEntity, showBuildRing, buildRangeShown).also { buildRangeShown = showBuildRing }
+        } else {
+            setShown(buildRangeEntity, false, buildRangeShown).also { buildRangeShown = false }
+            if (ghostTimer > 0f) ghostTimer -= dt
+            val ghost = ghostTimer > 0f
+            setShown(ghostEntity, ghost, ghostShown).also { ghostShown = ghost }
+        }
 
         // Volley impact markers.
         val vIt = volleyMarkers.iterator()
@@ -1846,18 +1980,21 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.Shatter -> {
                 a.play("shatter", 0.6f, minGapMs = 60)
                 fx.burst(ev.x, 0.5f, ev.y, 16, TowerArt.ICE, glow = true, speed = 3.2f, up = 2.6f, size = 0.06f, life = 0.6f, glowIntensity = 3f)
+                fx.shockwave(ev.x, ev.y, 1.55f, 0x9FEFFF, life = 0.36f)
                 floatingTexts += FloatingText(ev.x, 1.3f, ev.y, "SHATTER! ${ev.damage}", 0xFF9FEFFF.toInt(), big = true)
                 battle?.hitStop = 0.04f
             }
             is GameEvent.Healed -> {
                 a.play("heal", 0.22f, minGapMs = 500)
                 fx.ring(ev.x, 0.2f, ev.y, 14, 0x7CFF9A, speed = 1.6f, life = 0.5f)
+                fx.shockwave(ev.x, ev.y, 1.85f, 0x7CFF9A, life = 0.45f)
             }
             is GameEvent.BossEnraged -> {
                 a.play("roar", 0.9f, minGapMs = 0)
                 a.haptic(160, 220)
                 shake = max(shake, 0.6f)
                 fx.ring(ev.x, 0.2f, ev.y, 30, 0xFF3A2A, speed = 3.4f, life = 0.7f, glowIntensity = 3.5f)
+                fx.shockwave(ev.x, ev.y, 3.0f, 0xFF3A2A, life = 0.55f)
                 toast("The Warlord is enraged!", 0xFFFF5A4A)
             }
             is GameEvent.BossSummon -> {
@@ -1868,6 +2005,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 a.play("wall_smash", 0.8f, minGapMs = 0)
                 shake = max(shake, 0.45f)
                 fx.burst(ev.x, 0.4f, ev.y, 18, Palette.STONE_LIGHT, speed = 3f, up = 3f, size = 0.09f, life = 0.9f)
+                fx.shockwave(ev.x, ev.y, 1.5f, Palette.STONE_LIGHT, life = 0.38f)
             }
             is GameEvent.Split -> {
                 a.play("chop", 0.7f, minGapMs = 0)
@@ -1878,6 +2016,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.TarCast -> {
                 a.play("tar", 0.7f, minGapMs = 0)
                 fx.burst(ev.x, 0.2f, ev.y, 18, 0x2A1C12, speed = 2f, up = 2f, size = 0.08f, life = 0.7f)
+                fx.shockwave(ev.x, ev.y, 1.7f, 0x5A4030, life = 0.42f)
             }
             is GameEvent.MilitiaArrived -> {
                 a.play("militia", 0.7f, minGapMs = 0)
@@ -1907,10 +2046,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.Hit -> {
                 if (ev.visual == "frost") {
                     fx.burst(ev.x, 0.15f, ev.y, 17, TowerArt.ICE, glow = true, speed = 2.1f, up = 1.9f, size = 0.07f, life = 0.55f, glowIntensity = 2.5f)
+                    fx.shockwave(ev.x, ev.y, max(0.85f, ev.splash), TowerArt.ICE, life = 0.36f)
                 } else if (ev.splash > 0f) {
                     val smoke = if (ev.visual == "brazier") 0x694155 else Palette.DIRT_DARK
                     fx.burst(ev.x, 0.15f, ev.y, 14, smoke, speed = 3f, up = 3.5f, size = 0.09f, life = 0.8f)
                     fx.burst(ev.x, 0.25f, ev.y, 10, 0xFFA640, glow = true, speed = 2.5f, up = 2f, size = 0.1f, life = 0.35f, glowIntensity = 3f)
+                    fx.shockwave(ev.x, ev.y, ev.splash, if (ev.visual == "brazier") TowerArt.FIRE else 0xFFA640, life = 0.38f)
                     if (ev.visual == "catapult") shake = max(shake, 0.25f)
                 } else {
                     fx.burst(ev.x, 0.35f, ev.y, 4, 0xFFE2A0, glow = true, speed = 1.8f, up = 1.5f, size = 0.04f, life = 0.25f, glowIntensity = 2f)
@@ -1923,6 +2064,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 floatingTexts += FloatingText(ev.x, 1.0f, ev.y, "+${ev.bounty}", 0xFFFFD34D.toInt())
                 if (ev.defId == "warlord") {
                     shake = 0.6f
+                    fx.shockwave(ev.x, ev.y, 3.2f, Palette.GOLD, life = 0.65f)
                     toast("Warlord slain!", 0xFFFFD34D)
                 }
             }
@@ -1930,6 +2072,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 val s = game.structures[ev.structureId] ?: continue
                 val hy = structureVisuals[s.id]?.headY ?: 1.5f
                 fx.burst(s.cx, hy + 0.5f, s.cy, 18, 0xFFE066, glow = true, speed = 1.5f, up = 2.5f, size = 0.05f, life = 1f, gravity = 2f, glowIntensity = 3f)
+                fx.shockwave(s.cx, s.cy, 1.3f, 0xFFE066, life = 0.45f)
                 floatingTexts += FloatingText(s.cx, hy + 1.1f, s.cy, "RANK ${roman(ev.rank)}", 0xFFFFE066.toInt(), big = true)
             }
             is GameEvent.WaveStarted -> toast("Wave ${ev.wave} — the Marauders attack!", 0xFFFF7A59)
@@ -1946,24 +2089,33 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 toast("The Keep fell! Raiders looted 20% of your resources.", 0xFFFF5A4A)
                 shake = 0.8f
             }
-            is GameEvent.VolleyCast -> volleyMarkers += floatArrayOf(ev.x, ev.y) to Content.VOLLEY_DELAY
+            is GameEvent.VolleyCast -> {
+                tutorialUsedVolley = true
+                volleyMarkers += floatArrayOf(ev.x, ev.y) to Content.VOLLEY_DELAY
+            }
             is GameEvent.VolleyImpact -> {
                 fx.burst(ev.x, 0.15f, ev.y, 26, Palette.WOOD, speed = 3.2f, up = 2.5f, size = 0.05f, life = 0.7f)
                 fx.burst(ev.x, 0.2f, ev.y, 12, 0xFFE2A0, glow = true, speed = 3f, up = 1.5f, size = 0.04f, life = 0.3f, glowIntensity = 2f)
+                fx.shockwave(ev.x, ev.y, Content.VOLLEY_RADIUS, 0xFFD66B, life = 0.45f)
                 shake = max(shake, 0.2f)
             }
             is GameEvent.Built -> {
+                cachedPathsKey = ""
                 val s = game.structures[ev.structureId] ?: continue
                 fx.burst(s.cx, 0.1f, s.cy, 14, Palette.DIRT, speed = 1.6f, up = 1.8f, size = 0.07f)
             }
             is GameEvent.Upgraded -> {
+                tutorialUpgraded = true
                 val s = game.structures[ev.structureId] ?: continue
                 fx.burst(s.cx, 1f, s.cy, 16, 0x9FE3FF, glow = true, speed = 1.5f, up = 3f, size = 0.05f, life = 0.8f, gravity = 3f, glowIntensity = 2.5f)
+                fx.shockwave(s.cx, s.cy, 1.35f, 0x9FE3FF, life = 0.42f)
             }
             is GameEvent.Specialized -> {
                 val s = game.structures[ev.structureId] ?: continue
+                fx.shockwave(s.cx, s.cy, 1.6f, 0xFFD66B, life = 0.5f)
                 fx.burst(s.cx, 1f, s.cy, 20, Palette.GOLD, glow = true, speed = 1.5f, up = 3f, size = 0.05f, life = 0.65f)
-                toast("${s.towerDef.name} gained ${ev.specialization.label}", 0xFFFFD34D)
+                val specName = Content.specProfile(s.defId, ev.specialization).name
+                toast("${s.towerDef.name} gained $specName", 0xFFFFD34D)
                 save()
             }
             is GameEvent.Removed -> Unit
@@ -2039,6 +2191,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val abilities = Ability.entries.filter { g.abilityAllowed(it) && (b != null || it == Ability.VOLLEY || g.structures.values.any { s -> s.defId == "barracks" }) }
         if (abilities != hud.abilities) hud.abilities = abilities
         hud.abilityReady = abilities.associateWith { 1f - g.cooldown(it, mySlot) / g.cooldownMax(it) }
+        hud.abilitySeconds = abilities.associateWith { kotlin.math.ceil(g.cooldown(it, mySlot).toDouble()).toInt().coerceAtLeast(0) }
         hud.selected = hud.selected?.let { sel -> g.structures[sel.id]?.let { info(it) } }
         hud.garrison = g.garrison()
         hud.armyCap = g.armyCap()
@@ -2046,6 +2199,32 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.hasBarracks = g.structures.values.any { it.defId == "barracks" }
         hud.settings = campaign.settings
         hud.expeditionCount = campaign.expeditions.size
+        updateTutorialState(g)
+    }
+
+    private fun updateTutorialState(g: BaseGame) {
+        if (!tutorialActive) {
+            if (hud.tutorialStep != null) hud.tutorialStep = null
+            return
+        }
+        if (g.outcome != null || g.wave >= 3 || (tutorialUsedVolley && tutorialUpgraded)) {
+            finishTutorial(completed = g.outcome != Outcome.LOST)
+            return
+        }
+        val towers = g.structures.values.filter { it.kind == StructureKind.TOWER }
+        val purse = g.purse(mySlot)
+        val canUpgradeAny = towers.any { t ->
+            val c = g.upgradeCost(t)
+            c != null && purse.canAfford(c)
+        }
+        hud.tutorialStep = when {
+            towers.isEmpty() && hud.mode !is InputMode.Build -> TutorialStep.SELECT_ARCHER
+            towers.isEmpty() -> TutorialStep.PLACE_TOWER
+            g.wave == 1 && g.phase == Phase.PREP -> TutorialStep.CALL_WAVE
+            !tutorialUsedVolley && g.phase == Phase.ACTIVE && g.enemies.isNotEmpty() && hud.volleyReady >= 1f -> TutorialStep.CAST_VOLLEY
+            !tutorialUpgraded && canUpgradeAny -> TutorialStep.UPGRADE_TOWER
+            else -> null
+        }
     }
 
     private fun info(s: Structure): SelectedInfo {
@@ -2088,10 +2267,53 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 ).joinToString(" · ")
             }
         }
+        val nextStats: String?
+        val nextRange: Float?
+        val canUp = game.upgradeCost(s) != null
+        if (!canUp) {
+            nextStats = null
+            nextRange = null
+        } else {
+            val nl = s.level + 1
+            when (s.kind) {
+                StructureKind.TOWER -> {
+                    val d = s.towerDef
+                    val curMult = Content.levelDamageMult(s.level)
+                    val nxtMult = Content.levelDamageMult(nl)
+                    val curRateMult = Content.levelRateMult(s.level)
+                    val nxtRateMult = Content.levelRateMult(nl)
+                    val nxtRange = s.towerRange + (Content.levelRangeBonus(nl) - Content.levelRangeBonus(s.level))
+                    nextRange = nxtRange
+                    nextStats = if (d.isSupport) {
+                        val f = 1f + 0.5f * (nl - 1)
+                        "Next: +${(d.auraDamage * f * 100).toInt()}% dmg · +${(d.auraRate * f * 100).toInt()}% spd · RNG ${"%.1f".format(nxtRange)}"
+                    } else {
+                        val nxtDmg = s.towerDamage * (nxtMult / curMult)
+                        val nxtRate = s.towerFireRate * (nxtRateMult / curRateMult)
+                        "Next: DMG ${"%.0f".format(nxtDmg)} · RNG ${"%.1f".format(nxtRange)} · ${"%.2f".format(nxtRate)}/s"
+                    }
+                }
+                StructureKind.BUILDING -> {
+                    val d = Content.building(s.defId)
+                    nextRange = null
+                    nextStats = if (s.defId == "barracks") {
+                        "Next: Army cap +${nl * Content.ARMY_CAP_PER_BARRACKS_LEVEL}"
+                    } else {
+                        val p = d.produces * Content.levelProductionMult(nl)
+                        "Next: " + listOfNotNull(
+                            p.gold.takeIf { it > 0 }?.let { "+$it gold/min" },
+                            p.wood.takeIf { it > 0 }?.let { "+$it wood/min" },
+                            p.stone.takeIf { it > 0 }?.let { "+$it stone/min" },
+                        ).joinToString(" · ")
+                    }
+                }
+                else -> { nextStats = null; nextRange = null }
+            }
+        }
         val next = Content.rankXp.firstOrNull { it > s.xp }
         return SelectedInfo(
-            s.id, name, s.kind, s.level, maxLevel, s.rank, s.xp, next, s.kills,
-            game.upgradeCost(s), s.invested * Content.SELL_REFUND, stats, s.specialization,
+            s.id, s.defId, name, s.kind, s.level, maxLevel, s.rank, s.xp, next, s.kills,
+            game.upgradeCost(s), s.invested * Content.SELL_REFUND, stats, nextStats, nextRange, s.specialization,
             priority = s.priority,
             support = s.kind == StructureKind.TOWER && s.towerDef.isSupport,
             specCost = game.specializationCost(),
@@ -2119,18 +2341,20 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         when (val mode = hud.mode) {
             is InputMode.Build -> {
                 if (!game.inBounds(tx, ty)) return
-                val result = act(Command.Place(mode.defId, tx, ty))
-                r3d.setTransform(ghostEntity, tx + 0.5f, 0f, ty + 0.5f)
-                ghostTimer = 0.35f
-                if (result is CommandResult.Rejected) {
-                    r3d.setTint(ghostMi, 0xFF4444, 0.5f)
-                    toast(result.reason, 0xFFFFB0A0)
-                    audio.play("error", 0.6f)
+                // Walls place instantly for snappy mazing; towers & buildings show a live range preview first (tap same tile again or Build button to confirm).
+                val cur = hud.buildPreview
+                if (mode.defId == "wall" || (cur != null && cur.defId == mode.defId && cur.tx == tx && cur.ty == ty && cur.valid)) {
+                    placeAt(mode.defId, tx, ty)
                 } else {
-                    r3d.setTint(ghostMi, 0x55FF77, 0.45f)
-                    handleEvents(game.drainEvents())
-                    // Keep building; stop automatically when out of resources.
-                    if (battle?.coop == null && !game.purse(mySlot).canAfford(game.costOf(mode.defId))) hud.mode = InputMode.Normal
+                    val err = game.canPlace(mode.defId, tx, ty, mySlot)
+                    val range = if (Content.isTower(mode.defId)) Content.tower(mode.defId).range else 0f
+                    hud.buildPreview = BuildPreview(mode.defId, tx, ty, err == null, err, range)
+                    if (err != null) {
+                        toast(err, 0xFFFFB0A0)
+                        audio.play("error", 0.5f)
+                    } else {
+                        audio.play("select", 0.45f)
+                    }
                 }
             }
             is InputMode.Cast -> {
@@ -2368,8 +2592,51 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     val cameraRotated: Boolean get() = gameYaw in 3f..357f
 
+    private fun placeAt(defId: String, tx: Int, ty: Int) {
+        val result = act(Command.Place(defId, tx, ty))
+        hud.buildPreview = null
+        r3d.setTransform(ghostEntity, tx + 0.5f, 0f, ty + 0.5f)
+        ghostTimer = 0.35f
+        if (result is CommandResult.Rejected) {
+            r3d.setTint(ghostMi, 0xFF4444, 0.5f)
+            toast(result.reason, 0xFFFFB0A0)
+            audio.play("error", 0.6f)
+        } else {
+            r3d.setTint(ghostMi, 0x55FF77, 0.45f)
+            cachedPathsKey = ""
+            handleEvents(game.drainEvents())
+            // Keep building; stop automatically when out of resources.
+            if (battle?.coop == null && !game.purse(mySlot).canAfford(game.costOf(defId))) hud.mode = InputMode.Normal
+        }
+    }
+
+    fun confirmBuildPreview() {
+        val p = hud.buildPreview ?: return
+        if (p.valid) placeAt(p.defId, p.tx, p.ty)
+    }
+
+    fun cancelBuildPreview() {
+        hud.buildPreview = null
+    }
+
+    /** Cached flow-field paths from each active gate to the Keep for animated UI path preview. */
+    fun activeGatePaths(): List<List<Pair<Float, Float>>> {
+        val g = game
+        val gateCount = if (g.level != null) g.gates.size else min(g.gates.size, Content.gatesFor(g.wave))
+        val key = "${g.level?.id}-${g.wave}-${g.structures.size}-$gateCount"
+        if (key != cachedPathsKey) {
+            cachedPathsKey = key
+            cachedPaths = (0 until gateCount).map { i ->
+                val (gx, gy) = g.gates[i]
+                g.tracePathFrom(gx, gy)
+            }.filter { it.size >= 2 }
+        }
+        return cachedPaths
+    }
+
     fun selectBuild(defId: String?) {
         hud.selected = null
+        hud.buildPreview = null
         hud.mode = if (defId == null || (hud.mode as? InputMode.Build)?.defId == defId) InputMode.Normal else InputMode.Build(defId)
     }
 

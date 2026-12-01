@@ -2,12 +2,22 @@ package com.marian1x.agesofsiege.ui
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,7 +39,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,11 +46,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -53,40 +64,33 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import com.marian1x.agesofsiege.R
-import androidx.activity.compose.BackHandler
-import com.marian1x.agesofsiege.game.Overlay
-import com.marian1x.agesofsiege.game.Screen
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.marian1x.agesofsiege.R
+import com.marian1x.agesofsiege.core.Armor
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Cost
 import com.marian1x.agesofsiege.core.Phase
 import com.marian1x.agesofsiege.core.StructureKind
+import com.marian1x.agesofsiege.core.TargetPriority
 import com.marian1x.agesofsiege.core.TowerSpecialization
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.InputMode
+import com.marian1x.agesofsiege.game.Overlay
+import com.marian1x.agesofsiege.game.Screen
 import com.marian1x.agesofsiege.game.SelectedInfo
+import com.marian1x.agesofsiege.game.TutorialStep
 import com.marian1x.agesofsiege.game.UiSound
-import com.marian1x.agesofsiege.core.TargetPriority
-import androidx.compose.ui.draw.scale
 import kotlinx.coroutines.delay
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.time.Duration.Companion.seconds
-
-internal val PanelBg = Color(0xE01A1F2B)
-internal val PanelBorder = Color(0x40FFFFFF)
-internal val Gold = Color(0xFFFFC94D)
-internal val Danger = Color(0xFFFF5A4A)
-internal val TextDim = Color(0xB3FFFFFF)
-
-/** Lilita One (SIL Open Font License) – chunky display font for titles and numbers. */
-internal val GameFont = FontFamily(Font(R.font.lilita_one))
 
 @Composable
 fun GameScreen(c: GameController) {
@@ -146,6 +150,7 @@ fun GameScreen(c: GameController) {
             Overlay.QUESTS -> QuestsDialog(c)
             Overlay.DAILY -> DailyDialog(c)
             Overlay.LEADERBOARD -> LeaderboardDialog(c)
+            Overlay.BESTIARY -> BestiaryDialog(hud.bestiaryEnemyId ?: "raider") { hud.overlay = Overlay.NONE }
             Overlay.NONE -> Unit
         }
         if (hud.screen != Screen.MENU) {
@@ -159,23 +164,28 @@ fun GameScreen(c: GameController) {
 /** Short messages (rejections, reports) – shown on every in-game screen. */
 @Composable
 private fun Toasts(c: GameController) {
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 94.dp), contentAlignment = Alignment.TopCenter) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 96.dp), contentAlignment = Alignment.TopCenter) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             for (t in c.hud.toasts) {
                 LaunchedEffect(t.id) {
                     delay(3.seconds)
                     c.dismissToast(t)
                 }
-                Text(
-                    t.text, color = Color(t.color), fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xE0101420)).padding(horizontal = 12.dp, vertical = 5.dp),
-                )
+                Panel(accent = Color(t.color).copy(alpha = 0.7f), cornerRadius = 10.dp) {
+                    Text(
+                        t.text,
+                        color = Color(t.color),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
     }
 }
 
-// ------------------------------------------------------------------ overlay (health bars, numbers)
+// ------------------------------------------------------------------ overlay (health bars, badges, gates, numbers)
 
 @Composable
 private fun WorldOverlay(c: GameController) {
@@ -184,29 +194,121 @@ private fun WorldOverlay(c: GameController) {
             isAntiAlias = true
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
-            setShadowLayer(4f, 0f, 2f, android.graphics.Color.argb(200, 0, 0, 0))
+            setShadowLayer(4f, 0f, 2f, android.graphics.Color.argb(220, 0, 0, 0))
         }
     }
     val pos = remember { FloatArray(2) }
     Canvas(Modifier.fillMaxSize()) {
-        c.frame.intValue // redraw every frame
+        val tick = c.frame.intValue // redraw every frame
         val r = c.r3d
         val g = c.game
-        val barW = 30.dp.toPx()
+        val barW = 32.dp.toPx()
         val barH = 4.5.dp.toPx()
+
+        // Animated enemy path preview from active gates to the Keep during PREP or Build mode.
+        if ((g.phase == Phase.PREP || c.hud.mode is InputMode.Build) && !c.hud.intro) {
+            val paths = c.activeGatePaths()
+            val prevPt = FloatArray(2)
+            val animPhase = (tick * 0.045f) % 1f
+            for (path in paths) {
+                var hasPrev = false
+                for ((idx, pt) in path.withIndex()) {
+                    if (!r.worldToScreen(pt.first, 0.08f, pt.second, pos)) {
+                        hasPrev = false
+                        continue
+                    }
+                    if (hasPrev) {
+                        val a = Offset(prevPt[0], prevPt[1])
+                        val b = Offset(pos[0], pos[1])
+                        drawLine(Color(0x55120E14), a, b, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(Color(0x88FFCA4F), a, b, strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                        // Marching directional glow dot along every 3rd segment.
+                        if (idx % 3 == 0) {
+                            val dot = a + (b - a) * animPhase
+                            drawCircle(Color(0xCCFFE594), 3.4.dp.toPx(), dot)
+                        }
+                    }
+                    prevPt[0] = pos[0]
+                    prevPt[1] = pos[1]
+                    hasPrev = true
+                }
+            }
+        }
+
+        // Active gate indicators during PREP phase (pulsing arrows pointing toward incoming wave gates).
+        if (g.phase == Phase.PREP && !c.hud.intro) {
+            val activeGates = if (g.level != null) g.gates.indices.toList() else (0 until minOf(g.gates.size, Content.gatesFor(g.wave))).toList()
+            val pulse = 0.75f + 0.25f * sin(tick * 0.1f)
+            val margin = 38.dp.toPx()
+            val badgeR = 13.dp.toPx()
+            for (gi in activeGates) {
+                val (gx, gy) = g.gates[gi]
+                if (!r.worldToScreen(gx + 0.5f, 1.0f, gy + 0.5f, pos)) continue
+                val onScreen = pos[0] in margin..(size.width - margin) && pos[1] in margin..(size.height - margin)
+                val cx = pos[0].coerceIn(margin, size.width - margin)
+                val cy = pos[1].coerceIn(margin, size.height - margin)
+                val radius = badgeR * (0.92f + 0.12f * pulse)
+                drawCircle(Color(0xDD7A1F1A), radius, Offset(cx, cy))
+                drawCircle(GoldLight.copy(alpha = 0.9f), radius, Offset(cx, cy), style = Stroke(2.dp.toPx()))
+                if (!onScreen) {
+                    val ang = atan2(pos[1] - cy, pos[0] - cx)
+                    val tip = Offset(cx + cos(ang) * (radius + 8.dp.toPx()), cy + sin(ang) * (radius + 8.dp.toPx()))
+                    val l = Offset(cx + cos(ang + 0.55f) * radius, cy + sin(ang + 0.55f) * radius)
+                    val rr = Offset(cx + cos(ang - 0.55f) * radius, cy + sin(ang - 0.55f) * radius)
+                    val tri = Path().apply { moveTo(tip.x, tip.y); lineTo(l.x, l.y); lineTo(rr.x, rr.y); close() }
+                    drawPath(tri, GoldLight)
+                }
+                // Small skull/sword diamond inside badge.
+                val d = radius * 0.44f
+                val dia = Path().apply {
+                    moveTo(cx, cy - d); lineTo(cx + d, cy); lineTo(cx, cy + d); lineTo(cx - d, cy); close()
+                }
+                drawPath(dia, GoldLight)
+            }
+        }
+
+        // Enemy health bars + trait / status pips.
         for (e in g.enemies) {
             if (!e.alive || e.hp >= e.maxHp) continue
             if (!r.worldToScreen(e.x, GameController.enemyVisualScale(e.def) * 1.05f + 0.12f, e.y, pos)) continue
-            val w = barW * (0.8f + 0.25f * e.def.scale)
+            val w = barW * (0.85f + 0.25f * e.def.scale)
             val left = pos[0] - w / 2
-            drawRoundRect(Color(0xCC000000), Offset(left - 1.5f, pos[1] - 1.5f), Size(w + 3f, barH + 3f), CornerRadius(3f))
+            drawRoundRect(Color(0xDD110F16), Offset(left - 1.5f, pos[1] - 1.5f), Size(w + 3f, barH + 3f), CornerRadius(3f))
             val f = (e.hp / e.maxHp).coerceIn(0f, 1f)
-            val col = if (f > 0.5f) Color(0xFF6EE06A) else if (f > 0.25f) Color(0xFFFFC94D) else Danger
+            val col = if (f > 0.5f) Success else if (f > 0.25f) Gold else Danger
             drawRoundRect(col, Offset(left, pos[1]), Size(w * f, barH), CornerRadius(2f))
+
+            // Left status pips: chilled ice, burning flame, brittle violet.
+            var leftCursor = left - barH * 1.05f
             if (e.slowTimer > 0f) {
-                val marker = Offset(left - barH, pos[1] + barH * 0.5f)
-                drawCircle(Color(0xCC092031), barH * 0.72f, marker)
-                drawCircle(Color(0xFFA0EAFF), barH * 0.44f, marker)
+                val center = Offset(leftCursor, pos[1] + barH * 0.5f)
+                drawCircle(Color(0xDD0B253A), barH * 0.78f, center)
+                drawCircle(if (e.deepSlowTimer > 0f) Color(0xFF4CD6FF) else Color(0xFF90EAFF), barH * 0.46f, center)
+                leftCursor -= barH * 1.55f
+            }
+            if (e.burnTimer > 0f) {
+                val center = Offset(leftCursor, pos[1] + barH * 0.5f)
+                drawCircle(Color(0xDD3D1208), barH * 0.78f, center)
+                drawCircle(Color(0xFFFF7A2E), barH * 0.48f, center)
+                leftCursor -= barH * 1.55f
+            }
+            if (e.brittleTimer > 0f || e.armorShred > 0f) {
+                val center = Offset(leftCursor, pos[1] + barH * 0.5f)
+                drawCircle(Color(0xDD28143A), barH * 0.78f, center)
+                drawCircle(Color(0xFFD5A6FF), barH * 0.46f, center)
+            }
+            // Right trait pips: heavy armor shield or flying wing dot.
+            var rightCursor = left + w + barH * 1.05f
+            if (e.def.armor == Armor.HEAVY) {
+                val c0 = Offset(rightCursor, pos[1] + barH * 0.5f)
+                drawCircle(Color(0xDD1E222E), barH * 0.78f, c0)
+                drawCircle(Color(0xFFC8D2E0), barH * 0.44f, c0)
+                rightCursor += barH * 1.55f
+            }
+            if (e.def.flying) {
+                val c0 = Offset(rightCursor, pos[1] + barH * 0.5f)
+                drawCircle(Color(0xDD2E2038), barH * 0.78f, c0)
+                drawCircle(Color(0xFFFFB76B), barH * 0.44f, c0)
             }
         }
         // Veterancy pips above towers.
@@ -217,7 +319,7 @@ private fun WorldOverlay(c: GameController) {
             val gap = 7.dp.toPx()
             for (i in 0 until n) {
                 val x = pos[0] + (i - (n - 1) / 2f) * gap
-                drawChevron(Offset(x, pos[1]), 3.2.dp.toPx())
+                drawChevron(Offset(x, pos[1]), 3.3.dp.toPx())
             }
         }
         for (t in c.floatingTexts) {
@@ -237,8 +339,8 @@ private fun WorldOverlay(c: GameController) {
             val start = Offset(f.x, f.y)
             val ctrl = Offset(f.x + (target.x - f.x) * 0.2f, minOf(f.y, target.y) - 80f)
             val p = start * ((1 - e) * (1 - e)) + ctrl * (2 * e * (1 - e)) + target * (e * e)
-            drawCircle(Color(0xFFB8860B), coinR, p)
-            drawCircle(Gold, coinR * 0.75f, p)
+            drawCircle(GoldDark, coinR, p)
+            drawCircle(GoldLight, coinR * 0.72f, p)
         }
     }
 }
@@ -250,7 +352,7 @@ private fun DrawScope.drawChevron(center: Offset, s: Float) {
         lineTo(center.x + s, center.y - s * 0.4f)
     }
     drawPath(p, Color(0xFF000000), style = Stroke(width = s * 1.2f, cap = StrokeCap.Round))
-    drawPath(p, Gold, style = Stroke(width = s * 0.6f, cap = StrokeCap.Round))
+    drawPath(p, GoldLight, style = Stroke(width = s * 0.62f, cap = StrokeCap.Round))
 }
 
 // ------------------------------------------------------------------ HUD
@@ -260,11 +362,20 @@ private fun Hud(c: GameController) {
     val hud = c.hud
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp)) {
         if (hud.intro) {
-            Text(
-                "${hud.battleName.uppercase()}\nTap to skip", color = Color.White, fontFamily = GameFont, fontSize = 26.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(Color(0x88101420)).padding(16.dp),
-            )
+            Panel(Modifier.align(Alignment.Center), accent = Gold, cornerRadius = 16.dp) {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        hud.battleName.uppercase(),
+                        color = GoldLight,
+                        fontFamily = GameFont,
+                        fontSize = 26.sp,
+                        style = TextStyle(shadow = TitleShadow),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text("Tap anywhere to begin", color = TextDim, fontSize = 12.sp)
+                }
+            }
             return@Box
         }
         // Top-left resources.
@@ -280,45 +391,101 @@ private fun Hud(c: GameController) {
             RacePanel(c, Modifier.padding(top = 6.dp))
             TeamPanel(c, Modifier.padding(top = 6.dp))
         }
-        // Top-center wave banner.
+        // Top-center wave banner + boss bar + FTUE tutorial prompt.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             WaveBanner(c, Modifier)
             BossBar(c, Modifier.padding(top = 6.dp))
+            hud.tutorialStep?.let { step ->
+                TutorialBanner(step, onSkip = c::skipTutorial, modifier = Modifier.padding(top = 6.dp))
+            }
         }
         // Top-right controls.
         Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!c.inMatch) {
-                    RoundButton(if (hud.paused) "▶" else "❚❚", onClick = c::togglePause)
-                    RoundButton("${hud.speed}×", onClick = c::toggleSpeed, highlight = hud.speed > 1)
+                    RoundButton(
+                        icon = if (hud.paused) GameIcon.PLAY else GameIcon.PAUSE,
+                        highlight = hud.paused,
+                        onClick = c::togglePause,
+                        actionLabel = if (hud.paused) "Resume" else "Pause",
+                    )
+                    RoundButton("${hud.speed}×", onClick = c::toggleSpeed, highlight = hud.speed > 1, actionLabel = "Toggle speed")
                 }
-                RoundButton("☰", onClick = { hud.overlay = Overlay.PAUSE })
+                RoundButton(icon = GameIcon.MENU, onClick = { hud.overlay = Overlay.PAUSE }, actionLabel = "Menu")
             }
             Spacer(Modifier.height(6.dp))
             CameraControls(c)
             Spacer(Modifier.height(8.dp))
             if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                NavButton("ARMY ${hud.garrison.values.sum() + hud.away}/${hud.armyCap}") { hud.overlay = Overlay.ARMY }
-                NavButton(if (hud.expeditionCount > 0) "REALM •${hud.expeditionCount}" else "REALM") { c.openRealm() }
+                NavButton("ARMY ${hud.garrison.values.sum() + hud.away}/${hud.armyCap}", icon = GameIcon.SWORDS) { hud.overlay = Overlay.ARMY }
+                NavButton(
+                    if (hud.expeditionCount > 0) "REALM •${hud.expeditionCount}" else "REALM",
+                    icon = GameIcon.COMPASS,
+                ) { c.openRealm() }
             }
             if (updateWaiting) {
                 Spacer(Modifier.height(6.dp))
-                NavButton("⬆ UPDATE") { hud.overlay = Overlay.SETTINGS }
+                NavButton("UPDATE", highlight = true) { hud.overlay = Overlay.SETTINGS }
             }
         }
-        Column(Modifier.align(Alignment.BottomStart), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.align(Alignment.BottomStart), horizontalAlignment = Alignment.Start) {
             val mode = hud.mode
-            if (mode !is InputMode.Normal) {
+            val preview = hud.buildPreview
+            if (preview != null && mode is InputMode.Build) {
+                Panel(
+                    Modifier.padding(bottom = 6.dp),
+                    accent = if (preview.valid) Success else Danger,
+                    cornerRadius = 11.dp,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column {
+                            Text(
+                                if (preview.valid) "${nameOf(preview.defId)} ready" else (preview.reason ?: "Can't build here"),
+                                color = if (preview.valid) GoldLight else Danger,
+                                fontFamily = GameFont,
+                                fontSize = 14.sp,
+                            )
+                            Text(
+                                if (preview.valid) "Tap tile again or press BUILD" else "Tap another green tile",
+                                color = TextDim,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        if (preview.valid) {
+                            NavButton("BUILD", icon = GameIcon.CHECK, highlight = true) { c.confirmBuildPreview() }
+                        }
+                        Text(
+                            "CANCEL",
+                            color = TextDim,
+                            fontFamily = GameFont,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { c.cancelBuildPreview() }.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+            } else if (mode !is InputMode.Normal) {
                 val text = when (mode) {
-                    is InputMode.Build -> "Tap a tile to build ${nameOf(mode.defId)}"
+                    is InputMode.Build -> if (mode.defId == "wall") "Tap tiles to place Stone Walls" else "Tap a tile to preview ${nameOf(mode.defId)}"
                     is InputMode.Cast -> "Tap the battlefield: ${mode.ability.description}"
                     InputMode.Normal -> ""
                 }
-                Text(
-                    text, color = Color.White, fontSize = 13.sp,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                        .clip(RoundedCornerShape(10.dp)).background(Color(0xD0101420)).padding(horizontal = 12.dp, vertical = 5.dp),
-                )
+                Panel(Modifier.padding(bottom = 6.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 10.dp) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(text, color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "CANCEL",
+                            color = Danger,
+                            fontFamily = GameFont,
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable { c.selectBuild(null); hud.mode = InputMode.Normal }.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
             }
             BuildBar(c, Modifier)
         }
@@ -337,42 +504,22 @@ private fun Hud(c: GameController) {
 private fun nameOf(defId: String) =
     if (Content.isTower(defId)) Content.tower(defId).name else Content.building(defId).name
 
-@Composable
-internal fun NavButton(label: String, onClick: () -> Unit) {
-    Text(
-        label, fontFamily = GameFont, fontSize = 15.sp, color = Color.White,
-        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(PanelBg)
-            .border(1.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-            .clickable { UiSound.click(); onClick() }.padding(horizontal = 14.dp, vertical = 8.dp),
-    )
-}
-
-@Composable
-internal fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(PanelBg)
-            .border(1.dp, PanelBorder, RoundedCornerShape(14.dp))
-    ) { content() }
-}
-
 enum class ResourceKind { GOLD, WOOD, STONE }
 
 @Composable
 private fun ResourceChip(kind: ResourceKind, amount: Int, pulse: Int = 0) {
     // The gold coin bounces when flying coins arrive.
-    val bounce = remember { androidx.compose.animation.core.Animatable(1f) }
+    val bounce = remember { Animatable(1f) }
     LaunchedEffect(pulse) {
         if (pulse == 0) return@LaunchedEffect
-        bounce.snapTo(1.35f)
-        bounce.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 600f))
+        bounce.snapTo(1.38f)
+        bounce.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 600f))
     }
-    Panel {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Panel(accent = if (kind == ResourceKind.GOLD) Gold.copy(alpha = 0.75f) else PanelBorder, cornerRadius = 12.dp) {
+        Row(Modifier.padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             ResourceIcon(kind, Modifier.size(18.dp).scale(bounce.value))
             Spacer(Modifier.width(6.dp))
-            Text("$amount", color = Color.White, fontFamily = GameFont, fontSize = 18.sp)
+            Text("$amount", color = if (kind == ResourceKind.GOLD) GoldLight else Color.White, fontFamily = GameFont, fontSize = 18.sp)
         }
     }
 }
@@ -383,9 +530,9 @@ fun ResourceIcon(kind: ResourceKind, modifier: Modifier) {
         val s = size.minDimension
         when (kind) {
             ResourceKind.GOLD -> {
-                drawCircle(Color(0xFFB8860B), s / 2)
-                drawCircle(Gold, s / 2 * 0.82f)
-                drawCircle(Color(0xFFFFE9A8), s / 2 * 0.45f, center = Offset(s * 0.42f, s * 0.42f))
+                drawCircle(GoldDark, s / 2)
+                drawCircle(Gold, s / 2 * 0.84f)
+                drawCircle(Color(0xFFFFF0B8), s / 2 * 0.42f, center = Offset(s * 0.42f, s * 0.42f))
             }
             ResourceKind.WOOD -> {
                 drawRoundRect(Color(0xFF7A4E28), Offset(0f, s * 0.22f), Size(s, s * 0.56f), CornerRadius(s * 0.28f))
@@ -407,78 +554,156 @@ fun ResourceIcon(kind: ResourceKind, modifier: Modifier) {
 @Composable
 private fun WaveBanner(c: GameController, modifier: Modifier) {
     val hud = c.hud
-    Panel(modifier.widthIn(min = 250.dp)) {
+    Panel(modifier.widthIn(min = 264.dp), accent = Gold.copy(alpha = 0.7f), cornerRadius = 14.dp) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (hud.totalWaves > 0) "WAVE ${hud.wave}/${hud.totalWaves}" else "WAVE ${hud.wave}", color = Gold, fontFamily = GameFont, fontSize = 20.sp)
+                VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 16.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (hud.totalWaves > 0) "WAVE ${hud.wave}/${hud.totalWaves}" else "WAVE ${hud.wave}",
+                    color = GoldLight,
+                    fontFamily = GameFont,
+                    fontSize = 19.sp,
+                )
                 Spacer(Modifier.width(10.dp))
                 if (hud.phase == Phase.PREP) {
-                    Text("in ${hud.countdown}s", color = TextDim, fontSize = 14.sp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "CALL NOW +${hud.countdown}",
-                        color = Color(0xFF1A1F2B), fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Gold)
-                            .clickable { c.callWave() }.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+                    Text("in ${hud.countdown}s", color = TextDim, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    val pulseCall = hud.tutorialStep == TutorialStep.CALL_WAVE
+                    val callScale = if (pulseCall) {
+                        val inf = rememberInfiniteTransition(label = "callPulse")
+                        inf.animateFloat(
+                            0.96f, 1.08f,
+                            infiniteRepeatable(tween(620, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                            label = "callScale",
+                        ).value
+                    } else 1f
+                    Box(
+                        Modifier
+                            .scale(callScale)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Brush.verticalGradient(listOf(GoldLight, Gold)))
+                            .border(if (pulseCall) 2.dp else 1.dp, Color(0xFFFFF2C2), RoundedCornerShape(8.dp))
+                            .clickable { UiSound.click(); c.callWave() }
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text("CALL +${hud.countdown}", color = InkDark, fontFamily = GameFont, fontSize = 12.sp)
+                    }
                 } else {
-                    Text("${hud.enemiesLeft} raiders on the field", color = Color(0xFFFF9B7A), fontSize = 14.sp)
+                    Text("${hud.enemiesLeft} raiders left", color = Color(0xFFFF9B7A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(5.dp))
-            // Keep HP.
+            // Keep HP bar with shield icon.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("KEEP", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(6.dp))
+                VectorIcon(GameIcon.SHIELD, color = Color(0xFF7ED8FF), size = 13.dp)
+                Spacer(Modifier.width(5.dp))
                 val f = (hud.keepHp / hud.keepMax.toFloat()).coerceIn(0f, 1f)
-                Box(Modifier.width(170.dp).height(7.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x55000000))) {
+                val barColors = if (f > 0.45f) listOf(Color(0xFF42B4F5), Success) else listOf(Color(0xFFD1483E), Gold)
+                Box(
+                    Modifier
+                        .width(164.dp)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x8808070B))
+                        .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(4.dp)),
+                ) {
                     Box(
-                        Modifier.fillMaxHeight().fillMaxWidth(f).clip(RoundedCornerShape(4.dp))
-                            .background(Brush.horizontalGradient(listOf(Color(0xFF4FC3F7), Color(0xFF7CFC9A))))
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(f)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Brush.horizontalGradient(barColors)),
                     )
                 }
                 Spacer(Modifier.width(6.dp))
-                Text("${hud.keepHp}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("${hud.keepHp}", color = Color.White, fontFamily = GameFont, fontSize = 13.sp)
                 if (hud.inBattle) {
                     Spacer(Modifier.width(10.dp))
                     StarTracker(c)
                 }
             }
             if (hud.phase == Phase.PREP && hud.preview.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Incoming: " + hud.preview.joinToString("  ") { (id, n) -> "${Content.enemy(id).name} ×$n" },
-                    color = TextDim, fontSize = 11.sp,
-                )
+                Spacer(Modifier.height(5.dp))
+                Row(
+                    Modifier.widthIn(max = 350.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for ((id, n) in hud.preview) {
+                        val e = Content.enemy(id)
+                        val dotColor = when {
+                            e.boss -> Danger
+                            e.flying -> Color(0xFFFFB76B)
+                            e.healPerSec > 0f -> Success
+                            e.armor == Armor.HEAVY -> Color(0xFFC8D2E0)
+                            else -> GoldLight
+                        }
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(PanelCardBg)
+                                .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft, RoundedCornerShape(7.dp))
+                                .clickable { UiSound.click(); c.openBestiary(id) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(dotColor))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "${e.name} ×$n",
+                                color = if (e.boss) Color(0xFFFF9A8A) else Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun RoundButton(
-    label: String,
-    onClick: () -> Unit,
-    highlight: Boolean = false,
-    actionLabel: String? = null,
-) {
-    Box(
-        Modifier.size(42.dp).clip(CircleShape)
-            .background(if (highlight) Gold else PanelBg)
-            .border(1.dp, PanelBorder, CircleShape)
-            .clickable(onClickLabel = actionLabel, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = if (highlight) Color(0xFF1A1F2B) else Color.White, fontFamily = GameFont, fontSize = 16.sp)
+private fun TutorialBanner(step: TutorialStep, onSkip: () -> Unit, modifier: Modifier = Modifier) {
+    Panel(modifier.widthIn(max = 370.dp), accent = GoldLight, cornerRadius = 12.dp) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Gold)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Text("${step.index}/5", color = InkDark, fontFamily = GameFont, fontSize = 11.sp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(step.title, color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
+                Text(step.hint, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
+            }
+            Text(
+                "SKIP",
+                color = TextDim,
+                fontFamily = GameFont,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { UiSound.click(); onSkip() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
 @Composable
 internal fun CameraControls(c: GameController) {
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        RoundButton("↶", onClick = { c.onRotate(45f) }, actionLabel = "Rotate view left")
-        RoundButton("N", onClick = c::resetCameraRotation, highlight = !c.cameraRotated, actionLabel = "Reset view to north")
-        RoundButton("↷", onClick = { c.onRotate(-45f) }, actionLabel = "Rotate view right")
+        RoundButton(icon = GameIcon.ROTATE_LEFT, onClick = { c.onRotate(45f) }, actionLabel = "Rotate view left", size = 38.dp)
+        RoundButton("N", onClick = c::resetCameraRotation, highlight = !c.cameraRotated, actionLabel = "Reset view to north", size = 38.dp)
+        RoundButton(icon = GameIcon.ROTATE_RIGHT, onClick = { c.onRotate(-45f) }, actionLabel = "Rotate view right", size = 38.dp)
     }
 }
 
@@ -515,7 +740,8 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
                     val cost = if (hud.goldOnly) raw.toGold() else raw
                     val selected = (hud.mode as? InputMode.Build)?.defId == id
                     val affordable = hud.gold >= cost.gold && hud.wood >= cost.wood && hud.stone >= cost.stone
-                    BuildCard(id, cost, selected, affordable) { c.selectBuild(id) }
+                    val tutorialPulse = id == "archer" && hud.tutorialStep == TutorialStep.SELECT_ARCHER
+                    BuildCard(id, cost, selected, affordable, tutorialPulse) { c.selectBuild(id) }
                 }
             }
         }
@@ -524,45 +750,84 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
 
 @Composable
 private fun BuildCategory(label: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(9.dp)
     Box(
-        Modifier.width(68.dp).clip(shape).background(if (selected) Gold else PanelBg)
-            .border(1.dp, PanelBorder, shape).clickable(onClick = onClick).padding(vertical = 8.dp),
+        Modifier
+            .width(68.dp)
+            .clip(shape)
+            .background(
+                if (selected) Brush.verticalGradient(listOf(GoldLight, Gold))
+                else Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
+            )
+            .border(1.dp, if (selected) Color(0xFFFFF2C2) else PanelBorder, shape)
+            .clickable { UiSound.click(); onClick() }
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) Color(0xFF211B13) else Color.White, fontFamily = GameFont, fontSize = 13.sp)
+        Text(label, color = if (selected) InkDark else Color.White, fontFamily = GameFont, fontSize = 13.sp)
     }
 }
 
 @Composable
-private fun BuildCard(id: String, cost: Cost, selected: Boolean, affordable: Boolean, onClick: () -> Unit) {
+private fun BuildCard(
+    id: String,
+    cost: Cost,
+    selected: Boolean,
+    affordable: Boolean,
+    tutorialPulse: Boolean = false,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(12.dp)
+    val pulseScale = if (tutorialPulse && !selected) {
+        val inf = rememberInfiniteTransition(label = "cardPulse")
+        inf.animateFloat(
+            0.97f, 1.05f,
+            infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "cardScale",
+        ).value
+    } else 1f
+    val bgBrush = when {
+        selected -> Brush.verticalGradient(listOf(Color(0xF54C3C1B), Color(0xF52A2110)))
+        tutorialPulse -> Brush.verticalGradient(listOf(Color(0xF53B311B), Color(0xF5221C11)))
+        else -> Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
+    }
     Column(
-        Modifier.width(96.dp).clip(shape)
-            .background(if (selected) Color(0xF03A3218) else PanelBg)
-            .border(if (selected) 2.dp else 1.dp, if (selected) Gold else PanelBorder, shape)
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
+        Modifier
+            .scale(pulseScale)
+            .width(92.dp)
+            .clip(shape)
+            .background(if (selected || tutorialPulse) GoldDark else SteelLedge)
+            .padding(bottom = 2.5.dp)
+            .clip(shape)
+            .background(bgBrush)
+            .border(if (selected || tutorialPulse) 2.dp else 1.dp, if (selected || tutorialPulse) GoldLight else PanelBorder, shape)
+            .clickable { UiSound.click(); onClick() }
+            .alpha(if (affordable || selected) 1f else 0.72f)
+            .padding(vertical = 5.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BuildIcon(id, Modifier.size(48.dp))
+        BuildIcon(id, Modifier.size(46.dp))
         Text(
             nameOf(id).replace(" Tower", "").replace("Stone ", ""),
-            color = if (affordable) Color.White else TextDim, fontSize = 13.sp, fontFamily = GameFont, maxLines = 1,
+            color = if (selected) GoldLight else if (affordable) Color.White else TextDim,
+            fontSize = 12.sp,
+            fontFamily = GameFont,
+            maxLines = 1,
         )
         val role = when (id) {
-            "archer" -> "Light infantry"
+            "archer" -> "Light foes"
             "ballista", "repeater" -> "Anti-armor"
-            "catapult", "brazier" -> "Area damage"
-            "frost" -> "Slows raiders"
-            "banner" -> "Boosts towers"
-            "wall" -> "Blocks paths"
+            "catapult", "brazier" -> "Area splash"
+            "frost" -> "Slows foes"
+            "banner" -> "Aura buff"
+            "wall" -> "Maze wall"
             "barracks" -> "Train troops"
             "house" -> "Gold income"
             "lumber" -> "Wood income"
             else -> "Stone income"
         }
         Text(role, color = TextDim, fontSize = 9.sp, maxLines = 1)
+        Spacer(Modifier.height(2.dp))
         CostRow(cost, affordable)
     }
 }
@@ -570,10 +835,10 @@ private fun BuildCard(id: String, cost: Cost, selected: Boolean, affordable: Boo
 @Composable
 internal fun CostRow(cost: Cost, affordable: Boolean, fontSize: Int = 10) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        val col = if (affordable) Color.White else Danger.copy(alpha = 0.9f)
-        if (cost.gold > 0) { ResourceIcon(ResourceKind.GOLD, Modifier.size(9.dp)); Text("${cost.gold}", color = col, fontSize = fontSize.sp) }
-        if (cost.wood > 0) { ResourceIcon(ResourceKind.WOOD, Modifier.size(9.dp)); Text("${cost.wood}", color = col, fontSize = fontSize.sp) }
-        if (cost.stone > 0) { ResourceIcon(ResourceKind.STONE, Modifier.size(9.dp)); Text("${cost.stone}", color = col, fontSize = fontSize.sp) }
+        val col = if (affordable) GoldLight else Danger.copy(alpha = 0.95f)
+        if (cost.gold > 0) { ResourceIcon(ResourceKind.GOLD, Modifier.size(10.dp)); Text("${cost.gold}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
+        if (cost.wood > 0) { ResourceIcon(ResourceKind.WOOD, Modifier.size(10.dp)); Text("${cost.wood}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
+        if (cost.stone > 0) { ResourceIcon(ResourceKind.STONE, Modifier.size(10.dp)); Text("${cost.stone}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
     }
 }
 
@@ -599,52 +864,100 @@ private fun BuildIcon(id: String, modifier: Modifier) {
 
 @Composable
 private fun SelectionPanel(c: GameController, s: SelectedInfo) {
-    Panel(Modifier.width(220.dp)) {
+    Panel(Modifier.width(236.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 15.dp) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(s.name, color = Color.White, fontFamily = GameFont, fontSize = 19.sp, modifier = Modifier.weight(1f))
-                Text("✕", color = TextDim, fontSize = 16.sp, modifier = Modifier.clickable { c.deselect() }.padding(4.dp))
+                Text(s.name, color = GoldLight, fontFamily = GameFont, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SteelBottom)
+                        .clickable { c.deselect() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VectorIcon(GameIcon.CLOSE, color = TextDim, size = 12.dp)
+                }
             }
-            if (s.maxLevel > 1) Text("Level ${s.level}/${s.maxLevel}", color = TextDim, fontSize = 12.sp)
+            if (s.maxLevel > 1) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                    Text("LEVEL ${s.level}/${s.maxLevel}", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    for (i in 1..s.maxLevel) {
+                        Box(
+                            Modifier
+                                .padding(end = 3.dp)
+                                .size(7.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (i <= s.level) Gold else Color(0x38FFFFFF)),
+                        )
+                    }
+                }
+            }
             s.ownerName?.let { owner ->
-                Text(if (s.mine) "Built by you" else "Built by $owner", color = Color(0xFF000000 or s.ownerColor.toLong()), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (s.mine) "Built by you" else "Built by $owner",
+                    color = Color(0xFF000000 or s.ownerColor.toLong()),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(s.stats, color = Color.White, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(s.stats, color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
+            s.nextStats?.let { nextLine ->
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0x3036B86A))
+                        .border(0.75.dp, Success.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                ) {
+                    Text(nextLine, color = Success, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
+                }
+            }
             if (s.kind == StructureKind.TOWER) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Rank ${GameController.roman(s.rank)}", color = Gold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Rank ${GameController.roman(s.rank)}", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     Spacer(Modifier.width(8.dp))
-                    Text("${s.kills} kills", color = TextDim, fontSize = 12.sp)
+                    Text("${s.kills} kills", color = TextDim, fontSize = 11.sp)
                 }
                 val next = s.nextRankXp
                 val prev = Content.rankXp[(s.rank - 1).coerceIn(0, Content.rankXp.size - 1)]
                 val f = if (next == null) 1f else (s.xp - prev).toFloat() / (next - prev)
                 Spacer(Modifier.height(3.dp))
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x55000000))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(f.coerceIn(0f, 1f)).background(Gold))
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x70000000))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(f.coerceIn(0f, 1f)).background(Brush.horizontalGradient(listOf(Gold, GoldLight))))
                 }
                 Text(if (next == null) "Max veterancy" else "${s.xp}/$next XP", color = TextDim, fontSize = 10.sp)
                 val specialization = s.specialization
                 if (specialization != null) {
-                    Text("${specialization.label} · ${specialization.benefit}", color = Gold, fontSize = 11.sp)
+                    val spec = Content.specProfile(s.defId, specialization)
+                    Spacer(Modifier.height(4.dp))
+                    Text("${spec.name} · ${spec.benefit}", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
                 } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine) {
-                    Spacer(Modifier.height(5.dp))
-                    NavButton("SPECIALIZE") { c.hud.overlay = Overlay.SPECIALIZATION }
+                    Spacer(Modifier.height(6.dp))
+                    NavButton("SPECIALIZE", icon = GameIcon.CROWN, highlight = true) { c.hud.overlay = Overlay.SPECIALIZATION }
                 }
                 if (!s.support && s.mine) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("TARGET", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(7.dp))
+                    Text("TARGET PRIORITY", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(3.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         for (p in TargetPriority.entries) {
                             val on = p == s.priority
-                            Text(
-                                p.label, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                color = if (on) Color(0xFF1A1F2B) else Color.White,
-                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (on) Gold else Color(0xFF2B3243))
-                                    .clickable { c.setPriority(p) }.padding(horizontal = 5.dp, vertical = 3.dp),
-                            )
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (on) Gold else SteelBottom)
+                                    .border(0.75.dp, if (on) GoldLight else PanelBorderSoft, RoundedCornerShape(6.dp))
+                                    .clickable { UiSound.click(); c.setPriority(p) }
+                                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                            ) {
+                                Text(p.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (on) InkDark else Color.White)
+                            }
                         }
                     }
                 }
@@ -656,9 +969,9 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                     if (up != null) {
                         val hud = c.hud
                         val ok = hud.gold >= up.gold && hud.wood >= up.wood && hud.stone >= up.stone
-                        ActionButton("LEVEL ${s.level + 1}", up, ok, Color(0xFF2E7D4F), Modifier.weight(1f)) { c.upgradeSelected() }
+                        ActionButton("LEVEL ${s.level + 1}", up, ok, Color(0xFF39935A), SuccessDark, Modifier.weight(1f)) { c.upgradeSelected() }
                     }
-                    ActionButton("SELL", s.refund, true, Color(0xFF7D2E2E), Modifier.weight(1f)) { c.sellSelected() }
+                    ActionButton("SELL", s.refund, true, Color(0xFFA6342D), DangerDark, Modifier.weight(1f)) { c.sellSelected() }
                 }
             }
         }
@@ -670,30 +983,64 @@ private fun SpecializationDialog(c: GameController, s: SelectedInfo) {
     val cost = s.specCost
     val hud = c.hud
     val affordable = hud.gold >= cost.gold && hud.wood >= cost.wood && hud.stone >= cost.stone
-    GameDialog("Specialize ${s.name}", onClose = { hud.overlay = Overlay.NONE }) {
-        Text("Choose one permanent upgrade.", color = TextDim, fontSize = 13.sp)
+    GameDialog("Specialize ${s.name}", width = 460, onClose = { hud.overlay = Overlay.NONE }) {
+        Text("Choose one permanent doctrine for this ${s.name}.", color = TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
         CostRow(cost, affordable, fontSize = 13)
         for (choice in TowerSpecialization.entries) {
+            val spec = Content.specProfile(s.defId, choice)
+            val accent = when (choice) {
+                TowerSpecialization.POWER -> Color(0xFFFF8270)
+                TowerSpecialization.REACH -> Color(0xFF7AD9F5)
+                TowerSpecialization.RAPID -> Color(0xFF7BE092)
+            }
             Spacer(Modifier.height(9.dp))
-            MenuButton("${choice.label} · ${choice.benefit}", Modifier.fillMaxWidth(), enabled = affordable) {
-                c.specializeSelected(choice)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (affordable) PanelCardBg else PanelCardBg.copy(alpha = 0.5f))
+                    .border(1.dp, if (affordable) accent.copy(alpha = 0.65f) else PanelBorderSoft, RoundedCornerShape(11.dp))
+                    .clickable(enabled = affordable) { UiSound.click(); c.specializeSelected(choice) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VectorIcon(GameIcon.CROWN, color = if (affordable) accent else TextDim, size = 18.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(spec.name, color = if (affordable) GoldLight else TextDim, fontFamily = GameFont, fontSize = 16.sp)
+                    Spacer(Modifier.height(2.dp))
+                    Text(spec.benefit, color = if (affordable) Color.White else TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ActionButton(label: String, cost: Cost, enabled: Boolean, color: Color, modifier: Modifier, onClick: () -> Unit) {
+private fun ActionButton(
+    label: String,
+    cost: Cost,
+    enabled: Boolean,
+    topColor: Color,
+    ledgeColor: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
     Column(
-        modifier.clip(RoundedCornerShape(10.dp))
-            .background(if (enabled) color else color.copy(alpha = 0.4f))
-            .clickable(enabled = enabled, onClick = onClick)
+        modifier
+            .clip(shape)
+            .background(if (enabled) ledgeColor else Color(0xFF17151C))
+            .padding(bottom = 2.5.dp)
+            .clip(shape)
+            .background(if (enabled) topColor else topColor.copy(alpha = 0.32f))
+            .border(1.dp, if (enabled) Color(0x55FFFFFF) else Color(0x22FFFFFF), shape)
+            .clickable(enabled = enabled) { UiSound.click(); onClick() }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text(label, color = if (enabled) Color.White else TextDim, fontFamily = GameFont, fontSize = 12.sp)
         CostRow(cost, enabled)
     }
 }
-

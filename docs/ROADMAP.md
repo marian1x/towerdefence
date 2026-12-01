@@ -76,3 +76,39 @@ eras **from medieval to modern times**. Notes for planning (present a plan and g
   `PlayerProfile` save pattern, and the friends lobby for identities.
 - **Open questions for the user:** separate save or replaces the realm sandbox? How fast are timers (minutes vs hours)?
   Shared persistent server world with friends from day one, or single-player first?
+
+## Commercial polish & visual overhaul (approved 2026-12-01)
+Goal: elevate UI, 3D graphics/VFX, and gameplay depth to Google Play commercial quality.
+Etapa 4 (Play Store packaging & monetization) is intentionally deferred until Etapele 1–3 are finished and tested via GitHub releases.
+
+### Etapa 1 — UI Redesign & Medieval Design System
+| Task | Details | Status |
+|---|---|---|
+| 1.1 Design System & Icons | `ui/UiTheme.kt`: warm medieval palette, beveled panels, gold/bronze trims, tactile 3D press buttons, crisp vector icons (`GameIcon`) replacing raw Unicode/emojis (`🔒`, `🏆`, `★`, `⚔`, etc.) | ✅ |
+| 1.2 Main Menu Overhaul | Styled title emblem/crest, clean visual hierarchy (big primary Campaign CTA, secondary action dock, remove "Prototype" footer clutter, better scrim framing the live 3D Keep) | ✅ |
+| 1.3 Battle HUD & Selection Panel | Polished resource chips, wave banner, build cards, ability buttons; `SelectionPanel` with live upgrade stat preview (`DMG 12 → 18`, `RNG 3.3 → 3.6`, next-level range ring); off-screen/gate spawn indicators & status badges on enemy health bars | ✅ |
+| 1.4 Campaign Map & Dialogs | Styled `GameDialog`, `BriefingDialog`, `ResultsDialog`, `PerksDialog`, `QuestsDialog`, `DailyDialog`, `CampaignMapScreen` banners & chapter progress badges | ✅ |
+
+### Etapa 2 — 3D Graphics, Biomes & VFX Upgrade
+| Task | Details | Status |
+|---|---|---|
+| 2.1 Live Build Preview & Path Preview | Tap-to-preview / two-tap or drag build placement with 3D ghost + green/red validity + live range ring, plus animated enemy path preview from active gates to the Keep (crucial for mazing) | ✅ |
+| 2.2 PBR Materials & Water | Separate Filament materials for metallic/gold trim, glossy frost crystal, emissive fire/glow; upgraded `waterMaterial` with shoreline foam, depth tint & Fresnel shimmer | ✅ |
+| 2.3 Biome Terrain & Clean Ground | Remove baked dirt entrances from `ground.glb` (or procedural clean ground/tint); biome-tinted terrain & foliage per chapter (snowy Frostpeak, golden Autumn, marshy green, volcanic Ashen Marches) | ✅ |
+| 2.4 Unified 3D Tower Art & Rich VFX | Upgrade procedural towers (`frost`, `brazier`, `repeater`, `banner`) & icons for visual cohesion with Kenney GLBs; shockwave impact rings, War Banner aura ring, Shaman heal ring, chilled/burning visual feedback on raiders | ✅ |
+
+### Etapa 3 — Gameplay Polish & Retention
+| Task | Details | Status |
+|---|---|---|
+| 3.1 Interactive FTUE Tutorial | Guided interactive onboarding on Level 1-1 (highlight build card → tile → build Archer → call wave → Volley → upgrade), skippable and saved in `PlayerProfile` (`tutorialDone`) | ✅ |
+| 3.2 Distinct Tower Specializations | Upgraded `TowerSpecialization` in `:core` with per-tower `SpecProfile` branches (18 doctrines: Bodkin Arrows / Twin Volley / Siege Bolt / Greek Pot / Brittle Ice / Blizzard / Permafrost / Greek Fire / Inferno / Wildfire / Armor Shredder / Twin Crank, etc.) + unit tests | ✅ |
+| 3.3 Quick Bestiary / Enemy Info | Tappable enemy chips in wave preview (`WaveBanner`), tappable raider rows in `BriefingDialog`, and `FOES` button on Campaign Map opening `BestiaryDialog` with stats, armor/trait badges & recommended counters | ✅ |
+
+### Etapa 4 — Google Play & Commercial Launch (deferred until after Etapele 1–3)
+| Task | Details | Status |
+|---|---|---|
+| 4.1 Play Build Flavor | Split `play` vs `direct` flavors; strip `AppUpdater` & `REQUEST_INSTALL_PACKAGES` from `play` flavor | ⬜ |
+| 4.2 R8 & AAB Release | Fix Filament/Kotlin keep rules so R8 optimization works cleanly; configure AAB & Play App Signing | ⬜ |
+| 4.3 Localization & Telemetry | Extract hardcoded strings to `strings.xml`; add Firebase Crashlytics + Analytics + Privacy Policy / Data Safety | ⬜ |
+| 4.4 Cloud Services & Monetization | Google Play Games Services (Cloud Save, Leaderboards, Achievements), cloud-hosted multiplayer server with verified replays, Google Play Billing / optional Rewarded Ads | ⬜ |
+

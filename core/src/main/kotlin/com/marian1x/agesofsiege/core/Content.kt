@@ -45,6 +45,25 @@ enum class TowerSpecialization(
     RAPID("Rapid Fire", "+25% attack speed", fireRateMultiplier = 1.25f),
 }
 
+/** Per-tower mechanical identity for each level-3 specialization branch. */
+data class SpecProfile(
+    val name: String,
+    val benefit: String,
+    val damageMult: Float = 1f,
+    val rangeBonus: Float = 0f,
+    val fireRateMult: Float = 1f,
+    val splashBonus: Float = 0f,
+    val extraTargets: Int = 0,
+    val armorPierce: Float = 0f,
+    val bossDamageBonus: Float = 0f,
+    val chillBonusSec: Float = 0f,
+    val deepSlow: Boolean = false,
+    val brittleSeconds: Float = 0f,
+    val burnDps: Float = 0f,
+    val burnSeconds: Float = 0f,
+    val shredPerHit: Float = 0f,
+)
+
 data class TowerDef(
     val id: String,
     val name: String,
@@ -300,9 +319,106 @@ object Content {
     const val VOLLEY_DELAY = 0.7f
     const val SELL_REFUND = 0.6f
     const val CHILLED_SPEED_MULTIPLIER = 0.6f
+    const val DEEP_SLOW_MULTIPLIER = 0.45f
+    const val BRITTLE_MULTIPLIER = 1.25f
+    const val MAX_ARMOR_SHRED = 0.30f
     const val SPECIALIZATION_LEVEL = 3
     val specializationCost = Cost(gold = 75, wood = 25, stone = 20)
     val startResources = Cost(gold = 170, wood = 90, stone = 40)
+
+    /** Returns the tower-specific level-3 specialization branch and combat mechanics. */
+    fun specProfile(defId: String, spec: TowerSpecialization): SpecProfile = when (defId) {
+        "archer" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Bodkin Arrows", "+25% damage · pierces heavy armor",
+                damageMult = 1.25f, armorPierce = 0.45f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Longbow Watch", "+0.9 range · +15% arrow damage",
+                damageMult = 1.15f, rangeBonus = 0.9f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Twin Volley", "Fires 2 arrows at once · +15% speed",
+                fireRateMult = 1.15f, extraTargets = 1,
+            )
+        }
+        "ballista" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Siege Bolt", "+25% damage · +35% vs Bosses & Rams",
+                damageMult = 1.25f, bossDamageBonus = 0.35f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Eagle Eye", "+0.9 range · +15% bolt damage",
+                damageMult = 1.15f, rangeBonus = 0.9f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Quick Winch", "+30% attack speed",
+                fireRateMult = 1.30f,
+            )
+        }
+        "catapult" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Heavy Boulder", "+25% damage · +0.45 splash radius",
+                damageMult = 1.25f, splashBonus = 0.45f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Trebuchet", "+0.9 range · +0.25 splash radius",
+                rangeBonus = 0.9f, splashBonus = 0.25f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Greek Pot", "+25% speed · ignites raiders (burn DoT)",
+                fireRateMult = 1.25f, burnDps = 7f, burnSeconds = 3f,
+            )
+        }
+        "frost" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Brittle Ice", "+25% damage · hit foes take +25% dmg from all towers",
+                damageMult = 1.25f, brittleSeconds = 2.6f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Blizzard", "+0.9 range · +0.45 frost splash radius",
+                rangeBonus = 0.9f, splashBonus = 0.45f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Permafrost", "+25% speed · deeper 55% slow & +1s chill",
+                fireRateMult = 1.25f, chillBonusSec = 1.0f, deepSlow = true,
+            )
+        }
+        "brazier" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Greek Fire", "+25% damage · burns raiders for 3.5s",
+                damageMult = 1.25f, burnDps = 10f, burnSeconds = 3.5f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Inferno", "+0.9 range · +0.40 fire splash radius",
+                rangeBonus = 0.9f, splashBonus = 0.40f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Wildfire", "+30% attack speed · +0.20 splash radius",
+                fireRateMult = 1.30f, splashBonus = 0.20f,
+            )
+        }
+        "repeater" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Armor Shredder", "+25% damage · bolts shred armor (up to +30% dmg taken)",
+                damageMult = 1.25f, shredPerHit = 0.06f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Marksman Bolts", "+0.9 range · +15% bolt damage",
+                damageMult = 1.15f, rangeBonus = 0.9f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Twin Crank", "Fires 2 bolts at once · +15% speed",
+                fireRateMult = 1.15f, extraTargets = 1,
+            )
+        }
+        else -> SpecProfile(
+            spec.label, spec.benefit,
+            damageMult = spec.damageMultiplier,
+            rangeBonus = spec.rangeBonus,
+            fireRateMult = spec.fireRateMultiplier,
+        )
+    }
 
     private val towerMap = towers.associateBy { it.id }
     private val enemyMap = enemies.associateBy { it.id }

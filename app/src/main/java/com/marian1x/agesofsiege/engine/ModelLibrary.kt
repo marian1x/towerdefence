@@ -115,8 +115,18 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
         return m
     }
 
+    /** Tints a glTF model instance's materials (e.g. snowy Frostpeak ground or autumn trees). */
+    fun setTint(m: Model, r: Float, g: Float, b: Float) {
+        for (mi in m.instance.materialInstances) {
+            if (mi.material.hasParameter("baseColorFactor")) {
+                mi.setParameter("baseColorFactor", r, g, b, 1f)
+            }
+        }
+    }
+
     /** Returns a model to the pool and removes it from its scene. */
     fun release(m: Model) {
+        setTint(m, 1f, 1f, 1f)
         if (m.inScene) m.scene?.removeEntities(m.instance.entities)
         m.inScene = false
         m.scene = null

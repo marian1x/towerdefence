@@ -56,23 +56,30 @@ internal object BattleArt {
         push { translate(0.22f, 1.12f, 0.07f); ico(0.085f, SHAMAN_GLOW, 1) }
     }
 
-    /** Dirt roads with a stone curb, one draw call for the whole battlefield. */
-    fun roads(b: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int) = with(b) {
+    /** Dirt/cobble roads with biome-matched stone curbs, one draw call for the whole battlefield. */
+    fun roads(
+        b: MeshBuilder,
+        tiles: Array<Tile>,
+        w: Int,
+        h: Int,
+        roadColor: Int = Palette.DIRT,
+        roadDark: Int = Palette.DIRT_DARK,
+        curbColor: Int = Palette.STONE_LIGHT,
+    ) = with(b) {
         fun road(x: Int, y: Int) = x in 0 until w && y in 0 until h && tiles[y * w + x] == Tile.ROAD
         for (y in 0 until h) for (x in 0 until w) {
             if (!road(x, y)) continue
             val n = ((x * 73856093) xor (y * 19349663)) and 0xff
-            val c = MeshBuilder.mix(Palette.DIRT, Palette.DIRT_DARK, (n % 40) / 100f)
+            val c = MeshBuilder.mix(roadColor, roadDark, (n % 40) / 100f)
             box(x + 0f, 0.004f, y + 0f, x + 1f, 0.028f, y + 1f, c)
             // Pebbles and ruts.
-            if (n % 3 == 0) box(x + 0.2f, 0.028f, y + 0.3f, x + 0.32f, 0.045f, y + 0.4f, Palette.STONE)
+            if (n % 3 == 0) box(x + 0.2f, 0.028f, y + 0.3f, x + 0.32f, 0.045f, y + 0.4f, curbColor)
             if (n % 5 == 1) box(x + 0.62f, 0.028f, y + 0.55f, x + 0.7f, 0.04f, y + 0.63f, Palette.STONE_DARK)
             // Curb stones on edges that border grass.
-            val curb = Palette.STONE_LIGHT
-            if (!road(x - 1, y) && x > 0) box(x + 0f, 0.004f, y + 0.05f, x + 0.07f, 0.06f, y + 0.95f, curb)
-            if (!road(x + 1, y) && x < w - 1) box(x + 0.93f, 0.004f, y + 0.05f, x + 1f, 0.06f, y + 0.95f, curb)
-            if (!road(x, y - 1) && y > 0) box(x + 0.05f, 0.004f, y + 0f, x + 0.95f, 0.06f, y + 0.07f, curb)
-            if (!road(x, y + 1) && y < h - 1) box(x + 0.05f, 0.004f, y + 0.93f, x + 0.95f, 0.06f, y + 1f, curb)
+            if (!road(x - 1, y) && x > 0) box(x + 0f, 0.004f, y + 0.05f, x + 0.07f, 0.06f, y + 0.95f, curbColor)
+            if (!road(x + 1, y) && x < w - 1) box(x + 0.93f, 0.004f, y + 0.05f, x + 1f, 0.06f, y + 0.95f, curbColor)
+            if (!road(x, y - 1) && y > 0) box(x + 0.05f, 0.004f, y + 0f, x + 0.95f, 0.06f, y + 0.07f, curbColor)
+            if (!road(x, y + 1) && y < h - 1) box(x + 0.05f, 0.004f, y + 0.93f, x + 0.95f, 0.06f, y + 1f, curbColor)
         }
     }
 
