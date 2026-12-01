@@ -105,10 +105,67 @@ fun EvolutionDialog(c: GameController) {
         // Current Era empire multipliers.
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            EraStatPill("TOWER DMG", "${(currentEra.towerDmgMult * evo.arkDefenseMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("TOWER DMG", "${(currentEra.towerDmgMult * evo.arkDefenseMult * evo.colonyTowerDmgMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
             EraStatPill("RANGE", "${(currentEra.towerRangeMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
-            EraStatPill("ARMY", "${(currentEra.troopPowerMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
-            EraStatPill("INCOME", "${(currentEra.productionMult * evo.prestigeProductionMult * 100).toInt()}%", GoldLight, Modifier.weight(1f))
+            EraStatPill("ARMY", "${(currentEra.troopPowerMult * evo.colonyTroopPowerMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("INCOME", "${(currentEra.productionMult * evo.prestigeProductionMult * evo.colonyResearchIncomeMult * 100).toInt()}%", GoldLight, Modifier.weight(1f))
+        }
+
+        // Satellite Cities / Multi-City Empire overview.
+        val cityCap = EvolutionContent.maxColoniesFor(currentEra)
+        SectionLabel("Satellite Cities (${evo.colonies.size}/$cityCap)")
+        if (evo.colonies.isEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PanelCardBg)
+                    .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Open the Realm map and tap any explored land or cleared ruins to found a Resource, Military, or Research city!",
+                    color = TextDim,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                MenuButton("OPEN REALM", icon = GameIcon.COMPASS) { c.openRealm() }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (col in evo.colonies) {
+                    val colAccent = Color(0xFF000000L or col.focus.accentRgb.toLong())
+                    val upCost = EvolutionContent.colonyUpgradeCost(col.level)
+                    val (canUp, _) = camp.canUpgradeColony(col.id)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PanelCardBg)
+                            .border(0.75.dp, colAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${col.name} · Lv.${col.level}/${EvolutionContent.MAX_COLONY_LEVEL}", color = Color.White, fontFamily = GameFont, fontSize = 13.sp)
+                            Text("${col.focus.label} · ${col.focus.summary}", color = colAccent, fontSize = 10.sp)
+                            if (upCost != null) CostRow(upCost, camp.base.res.canAfford(upCost), fontSize = 9)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        if (upCost != null) {
+                            MenuButton("LV.${col.level + 1}", primary = canUp, enabled = canUp) { c.upgradeColony(col.id) }
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        MenuButton("MAP") {
+                            hud.realmSel = col.x to col.y
+                            c.openRealm()
+                            c.focusRealmCell(col.x, col.y)
+                        }
+                    }
+                }
+            }
         }
 
         // Next Era advancement card.

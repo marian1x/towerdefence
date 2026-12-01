@@ -25,6 +25,7 @@ import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.core.CampaignSave
 import com.marian1x.agesofsiege.core.CampaignSettings
 import com.marian1x.agesofsiege.core.Command
+import com.marian1x.agesofsiege.core.ColonyFocus
 import com.marian1x.agesofsiege.core.CommandResult
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Cost
@@ -180,6 +181,7 @@ class HudState {
     var arkStage by mutableIntStateOf(0)
     var galaxy by mutableIntStateOf(1)
     var outposts by mutableIntStateOf(0)
+    var colonyCount by mutableIntStateOf(0)
     var evolutionVersion by mutableIntStateOf(0)
 
     // Campaign battles.
@@ -270,6 +272,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val aura: Int = 0,
         val level: Int,
         val specialization: TowerSpecialization?,
+        val era: Era,
         val headY: Float,
     ) {
         val crew get() = head?.model?.name == "archer_crew"
@@ -352,6 +355,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var buildRangeShown = false
     private var ghostShown = false
     private var gridShown = false
+    private var volleyShown = false
     private var volleyMarkers = ArrayList<Pair<FloatArray, Float>>()
     private var ghostTimer = 0f
     private var cachedPathsKey = ""
@@ -364,11 +368,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var toastId = 0L
     private var shake = 0f
 
-    // Battlefield extras (roads, ponds, gate flags) rebuilt per level; tar pits; weather.
+    // Battlefield extras (roads, ponds, gate flags, Orbital Ark) rebuilt per level/era; tar pits; weather.
     private val levelPieces = ArrayList<Pair<Int, Mesh?>>()
     private val tarEntities = ArrayList<Int>()
+    private val tarShown = ArrayList<Boolean>()
     private val tarMi = r3d.litInstance(0x2A1C12, r3d.ghostMaterial, 0.72f)
     private val tarMesh by lazy { mesh("disc") { Models.discMesh(this) } }
+    private val arkGlowMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
+    private var arkPulseTimer = 0f
     private var weatherTimer = 0f
     private var keepSmokeTimer = 0f
     private var introFrom = floatArrayOf(0f, 0f)
@@ -1169,10 +1176,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         when (val r = campaign.buildArkStage()) {
             is CommandResult.Ok -> {
                 audio.play("victory", 0.9f, minGapMs = 0)
-                val k = campaign.base.keep
                 val stage = campaign.evolution.arkStage
-                fx.burst(k.cx, 1.8f, k.cy, 30, if (campaign.evolution.arkLaunched) 0xFFD859 else 0xD946EF, glow = true, speed = 3.5f, up = 4.2f, size = 0.10f, life = 1.3f, glowIntensity = 3.8f)
-                fx.shockwave(k.cx, k.cy, 5.5f, 0xD946EF, life = 0.75f, y = 0.07f)
+                if (battle == null && !r3d.showingRealm) buildWorld()
+                fx.burst(ARK_X, 2.2f, ARK_Z, 34, if (campaign.evolution.arkLaunched) 0xFFD859 else 0xD946EF, glow = true, speed = 3.6f, up = 4.5f, size = 0.11f, life = 1.4f, glowIntensity = 3.8f)
+                fx.shockwave(ARK_X, ARK_Z, 5.5f, 0xD946EF, life = 0.75f, y = 0.07f)
                 toast(
                     if (campaign.evolution.arkLaunched) "ORBITAL ARK LAUNCHED! Galaxy ${roman(campaign.evolution.galaxy)} Conquered!"
                     else "Orbital Ark Stage $stage/5 Complete!",
@@ -1183,6 +1190,42 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 refreshHud()
             }
             is CommandResult.Rejected -> toast(r.reason, 0xFFFF8866)
+        }
+    }
+
+    fun foundColony(x: Int, y: Int, focus: ColonyFocus): Boolean {
+        return when (val r = campaign.foundColony(x, y, focus)) {
+            is CommandResult.Ok -> {
+                audio.play("victory", 0.75f, minGapMs = 0)
+                handleEvents(campaign.base.drainEvents())
+                hud.evolutionVersion++
+                save()
+                refreshHud()
+                true
+            }
+            is CommandResult.Rejected -> {
+                toast(r.reason, 0xFFFF8866)
+                audio.play("error", 0.55f)
+                false
+            }
+        }
+    }
+
+    fun upgradeColony(colonyId: Int): Boolean {
+        return when (val r = campaign.upgradeColony(colonyId)) {
+            is CommandResult.Ok -> {
+                audio.play("upgrade", 0.7f, minGapMs = 0)
+                handleEvents(campaign.base.drainEvents())
+                hud.evolutionVersion++
+                save()
+                refreshHud()
+                true
+            }
+            is CommandResult.Rejected -> {
+                toast(r.reason, 0xFFFF8866)
+                audio.play("error", 0.55f)
+                false
+            }
         }
     }
 
@@ -1282,15 +1325,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             else -> models.headY(baseName)
         }
         val trim = if (s.kind == StructureKind.TOWER && battle != null) profile.towerTier(s.defId) else 0
+        val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
+        val hasEraDetail = visualEra != Era.MEDIEVAL && (s.kind == StructureKind.TOWER || s.kind == StructureKind.KEEP)
         // Co-op: a ring in the builder's colour around every tower and wall.
         val ring = if (battle?.coop != null && (s.kind == StructureKind.TOWER || s.kind == StructureKind.WALL)) CoopInfo.COLORS[s.owner.coerceIn(0, 3)] else null
-        val detail = if (ring != null || (s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0))) {
-            val detailMi = if (trim > 0 || s.level >= 4) metalTowerMaterial else towerMaterial
-            meshPiece("tower-detail-${s.kind}-${s.level}-${s.specialization}-$trim-$ring", detailMi) {
+        val detail = if (ring != null || hasEraDetail || (s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0))) {
+            val detailMi = if (trim > 0 || s.level >= 4 || hasEraDetail) metalTowerMaterial else towerMaterial
+            meshPiece("tower-detail-${s.kind}-${s.level}-${s.specialization}-$trim-$ring-$visualEra", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
                     TowerArt.upgradeDetail(this, s.level, s.specialization)
                     if (trim > 0) BattleArt.gildedTrim(this, trim)
                 }
+                if (hasEraDetail) TowerArt.eraDetail(this, visualEra, s.kind == StructureKind.KEEP)
                 if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)
             }
         } else null
@@ -1302,7 +1348,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         } else 0
         r3d.setTransform(base.root, s.cx, 0f, s.cy)
         detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
-        return StructureVisual(base, head, detail, aura, s.level, s.specialization, headY)
+        return StructureVisual(base, head, detail, aura, s.level, s.specialization, visualEra, headY)
     }
 
     private fun releaseStructureVisual(visual: StructureVisual) {
@@ -1415,6 +1461,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             )
             addPiece(MeshBuilder().apply { BattleArt.water(this, g.tiles, g.width, g.height) }, r3d.waterInstance, false, y = 0.02f)
         }
+        if (g.level == null && (campaign.evolution.era == Era.CYBERPUNK || campaign.evolution.arkStage > 0)) {
+            val stage = campaign.evolution.arkStage
+            fun addArkPiece(b: MeshBuilder, mi: com.google.android.filament.MaterialInstance, shadows: Boolean) {
+                if (b.vertexCount == 0) return
+                val m = r3d.upload(b)
+                val e = r3d.createRenderable(m, mi, shadows)
+                r3d.setTransform(e, ARK_X, 0f, ARK_Z)
+                r3d.scene.addEntity(e)
+                levelPieces += e to m
+            }
+            addArkPiece(MeshBuilder().apply { TowerArt.orbitalArkBody(this, stage) }, metalTowerMaterial, true)
+            addArkPiece(MeshBuilder().apply { TowerArt.orbitalArkGlow(this, stage) }, arkGlowMi, false)
+        }
         r3d.applyLook(if (g.level != null) Looks.of(theme) else Looks.of(campaign.evolution.era))
         audio.music.setTheme(theme, isMenu = g.level == null)
         cachedPathsKey = ""
@@ -1472,7 +1531,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         corpses.clear()
         projectileVisuals.values.forEach(::release)
         projectileVisuals.clear()
-        for (e in tarEntities) r3d.scene.remove(e)
+        for (i in tarEntities.indices) {
+            if (tarShown.getOrNull(i) == true) {
+                r3d.scene.remove(tarEntities[i])
+                tarShown[i] = false
+            }
+        }
+        volleyMarkers.clear()
+        setShown(volleyEntity, false, volleyShown)
+        volleyShown = false
         coinFlies.clear()
         enemyExtras.values.forEach(::release)
         enemyExtras.clear()
@@ -1567,7 +1634,24 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         syncTroops(alpha, simDt)
         syncCorpses(simDt)
         syncProjectiles(alpha)
-        syncOverlays(dt)
+        syncOverlays(dt, simDt)
+        if (battle == null && hud.screen == Screen.GAME && !r3d.showingRealm && campaign.evolution.arkStage >= 2) {
+            arkPulseTimer -= dt
+            if (arkPulseTimer <= 0f && fx.freeCount(true) > 50) {
+                arkPulseTimer = if (campaign.evolution.arkLaunched) 0.14f else 0.3f
+                val col = if (campaign.evolution.arkLaunched) 0xFFD859 else if (Random.nextBoolean()) 0xD946EF else 0x38BDF8
+                fx.mote(
+                    ARK_X + (Random.nextFloat() - 0.5f) * 2.1f,
+                    0.5f + Random.nextFloat() * 3.4f,
+                    ARK_Z + (Random.nextFloat() - 0.5f) * 2.1f,
+                    col,
+                    size = 0.06f,
+                    life = 1.1f,
+                    glowIntensity = 3.2f,
+                    rise = 1.2f,
+                )
+            }
+        }
         val fxDt = when {
             simulating -> simDt
             b != null && b.intro > 0f -> dt
@@ -1716,22 +1800,23 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         r3d.clearPointLights(flashSlot)
     }
 
-    /** Dark sticky discs where Tar Pits were cast. */
+    /** Dark sticky discs where Tar Pits were cast (guarded so scene add/remove never spams per frame). */
     private fun syncTar() {
         val pits = game.tarPits
         while (tarEntities.size < pits.size) {
             tarEntities += r3d.createRenderable(tarMesh, tarMi, shadows = false)
+            tarShown += false
         }
         for ((i, e) in tarEntities.withIndex()) {
             val p = pits.getOrNull(i)
-            if (p == null) {
-                r3d.scene.remove(e)
-                continue
+            val show = p != null
+            if (p != null) {
+                val fade = (p.timer / 0.5f).coerceIn(0f, 1f)
+                r3d.setTransform(e, p.x, 0.035f, p.y, scale = Ability.TAR.radius * (0.6f + 0.4f * fade))
+                if (Random.nextFloat() < 0.08f) fx.burst(p.x + Random.nextFloat() - 0.5f, 0.08f, p.y + Random.nextFloat() - 0.5f, 1, 0x3A2A1A, speed = 0.1f, up = 0.6f, size = 0.05f, life = 0.6f)
             }
-            val fade = (p.timer / 0.5f).coerceIn(0f, 1f)
-            r3d.setTransform(e, p.x, 0.035f, p.y, scale = Ability.TAR.radius * (0.6f + 0.4f * fade))
-            r3d.scene.addEntity(e)
-            if (Random.nextFloat() < 0.08f) fx.burst(p.x + Random.nextFloat() - 0.5f, 0.08f, p.y + Random.nextFloat() - 0.5f, 1, 0x3A2A1A, speed = 0.1f, up = 0.6f, size = 0.05f, life = 0.6f)
+            setShown(e, show, tarShown[i])
+            tarShown[i] = show
         }
     }
 
@@ -1798,11 +1883,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun syncStructures(dt: Float, realDt: Float) {
         val g = game
+        val wantEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
         val it = structureVisuals.entries.iterator()
         while (it.hasNext()) {
             val (id, v) = it.next()
             val s = g.structures[id]
-            if (s == null || s.level != v.level || s.specialization != v.specialization) {
+            if (s == null || s.level != v.level || s.specialization != v.specialization || v.era != wantEra) {
                 releaseStructureVisual(v)
                 it.remove()
             }
@@ -2004,7 +2090,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
     }
 
-    private fun syncOverlays(dt: Float) {
+    private fun syncOverlays(dt: Float, simDt: Float) {
         // Range ring + next-level preview ring + selection brackets for the selected structure.
         val sel = hud.selected?.let { game.structures[it.id] }
         val showRing = sel != null && sel.kind == StructureKind.TOWER
@@ -2060,20 +2146,21 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             setShown(ghostEntity, ghost, ghostShown).also { ghostShown = ghost }
         }
 
-        // Volley impact markers.
-        val vIt = volleyMarkers.iterator()
-        var anyVolley = false
-        while (vIt.hasNext()) {
-            val m = vIt.next()
-            if (m.second <= 0f) { vIt.remove(); continue }
-            anyVolley = true
+        // Volley impact markers (cleanly guarded with volleyShown so scene add/remove never spams per frame).
+        for (i in volleyMarkers.indices.reversed()) {
+            val m = volleyMarkers[i]
+            val rem = m.second - simDt
+            if (rem <= 0f) volleyMarkers.removeAt(i) else volleyMarkers[i] = m.first to rem
         }
+        val anyVolley = volleyMarkers.isNotEmpty()
         if (anyVolley) {
             val m = volleyMarkers.last()
-            r3d.setTransform(volleyEntity, m.first[0], 0f, m.first[1], scale = Content.VOLLEY_RADIUS)
-            volleyMarkers[volleyMarkers.size - 1] = m.first to (m.second - dt * hud.speed)
-            r3d.scene.addEntity(volleyEntity)
-        } else r3d.scene.remove(volleyEntity)
+            val frac = (1f - m.second / Content.VOLLEY_DELAY).coerceIn(0f, 1f)
+            r3d.setTint(volleyMi, 0xFF5533, 0.22f + 0.25f * frac)
+            r3d.setTransform(volleyEntity, m.first[0], 0.022f, m.first[1], scale = Content.VOLLEY_RADIUS * (0.92f + 0.08f * frac))
+        }
+        setShown(volleyEntity, anyVolley, volleyShown)
+        volleyShown = anyVolley
     }
 
     private fun setShown(e: Int, show: Boolean, was: Boolean) {
@@ -2417,6 +2504,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.arkStage = campaign.evolution.arkStage
         hud.galaxy = campaign.evolution.galaxy
         hud.outposts = campaign.evolution.outposts
+        hud.colonyCount = campaign.evolution.colonies.size
         updateTutorialState(g)
     }
 
@@ -2977,6 +3065,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         const val MIN_ZOOM = 6f
         const val MAX_ZOOM = 34f
         const val WATER_LEVEL = -0.17f
+        /** Dedicated coastal launchpad position behind the Keep for The Orbital Ark megastructure. */
+        const val ARK_X = 27.4f
+        const val ARK_Z = 8.0f
         /** The Kenney arrow model points along -Z; projectiles are oriented along +Z. */
         const val ARROW_YAW_OFFSET = 0f
 

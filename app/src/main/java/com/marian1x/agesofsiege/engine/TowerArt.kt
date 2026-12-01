@@ -1,6 +1,7 @@
 package com.marian1x.agesofsiege.engine
 
 import com.marian1x.agesofsiege.core.Content
+import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.TowerSpecialization
 
 /** Tile-scale models and upgrade details for the base diorama. */
@@ -124,6 +125,134 @@ internal object TowerArt {
                 cbox(0.19f, 0.18f, 0f, 0.14f, Palette.STONE_DARK, Palette.STONE_LIGHT)
             }
         }
+    }
+
+    /** Distinct 3D era architecture trims around towers & the Keep in Evolution Mode (Gunpowder -> Cyberpunk). */
+    fun eraDetail(builder: MeshBuilder, era: Era, isKeep: Boolean) = with(builder) {
+        val r = if (isKeep) 1.02f else 0.48f
+        val hBase = if (isKeep) 0.14f else 0.08f
+        when (era) {
+            Era.MEDIEVAL -> Unit
+            Era.GUNPOWDER -> {
+                // Star-fort iron plinth & 4 bronze bastion finials.
+                prism(8, r * 1.08f, r * 1.02f, 0.01f, hBase, 0x3F434C, BRONZE)
+                for (i in 0 until 4) push {
+                    rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
+                    translate(r * 0.96f, 0f, 0f)
+                    prism(6, 0.08f, 0.06f, hBase, hBase + if (isKeep) 0.55f else 0.32f, BRONZE, BRASS)
+                    ico(0.065f, BRASS, 0, cy = hBase + if (isKeep) 0.59f else 0.36f)
+                }
+            }
+            Era.INDUSTRIAL -> {
+                // Riveted steel armor ring + twin iron smokestack/antenna struts.
+                prism(8, r * 1.1f, r * 1.06f, 0.01f, hBase + 0.05f, 0x384552, 0x607488)
+                for (side in listOf(-1f, 1f)) push {
+                    translate(side * r * 0.88f, 0f, -r * 0.62f)
+                    val top = if (isKeep) 1.65f else 1.05f
+                    prism(6, 0.065f, 0.05f, hBase, top, 0x3D4652, 0x7BA7C2)
+                    prism(6, 0.085f, 0.085f, top - 0.12f, top - 0.04f, BRONZE)
+                }
+            }
+            Era.MODERN -> {
+                // Sleek titanium pad + 4 tactical radar/sensor posts with teal emitters.
+                prism(8, r * 1.12f, r * 1.08f, 0.01f, hBase + 0.04f, 0x2B3844, 0x4FD1C5)
+                for (i in 0 until 4) push {
+                    rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
+                    translate(r * 0.96f, 0f, 0f)
+                    cbox(0.09f, 0.09f, hBase, hBase + if (isKeep) 0.72f else 0.44f, 0x3A4A5A, 0x4FD1C5)
+                    cbox(0.13f, 0.04f, hBase + if (isKeep) 0.66f else 0.39f, hBase + if (isKeep) 0.78f else 0.49f, 0x4FD1C5)
+                }
+            }
+            Era.CYBERPUNK -> {
+                // Obsidian-violet cyber ring + 4 neon-magenta/cyan energy pylons.
+                prism(8, r * 1.14f, r * 1.08f, 0.01f, hBase + 0.06f, 0x1E1630, 0xD946EF)
+                for (i in 0 until 4) push {
+                    rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
+                    translate(r * 1.0f, 0f, 0f)
+                    val top = if (isKeep) 1.55f else 0.95f
+                    prism(6, 0.075f, 0.045f, hBase, top, 0x251A3B, 0x38BDF8)
+                    ico(0.07f, if (i % 2 == 0) 0xD946EF else 0x38BDF8, 1, cy = top + 0.07f)
+                }
+            }
+        }
+    }
+
+    /** Visible 3D Orbital Ark Megastructure (structural titanium/steel hull) growing across Stages 0..5. */
+    fun orbitalArkBody(builder: MeshBuilder, stage: Int) = with(builder) {
+        // Coastal launch foundation rock & octagonal steel deck (always present in Cyberpunk / Stage >= 1).
+        prism(8, 2.35f, 2.1f, -0.8f, 0.08f, 0x23202E, 0x353246)
+        prism(8, 1.95f, 1.85f, 0.08f, 0.24f, 0x2E3446, 0x526078)
+        if (stage == 0) return@with
+
+        // Stage 1: Heavy launch gantry pylons & support struts.
+        for (i in 0 until 4) push {
+            rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
+            translate(1.48f, 0f, 0f)
+            prism(6, 0.24f, 0.16f, 0.24f, 2.35f, 0x394457, 0x64748B)
+            box(-0.75f, 1.55f, -0.07f, 0.0f, 1.72f, 0.07f, 0x475569)
+        }
+        if (stage < 2) return@with
+
+        // Stage 2: Sleek titanium starship hull & spine.
+        prism(12, 0.95f, 0.72f, 0.28f, 1.45f, 0x4A5568, 0xCBD5E1)
+        prism(12, 0.72f, 0.56f, 1.45f, 3.15f, 0x94A3B8, 0xE2E8F0)
+        cone(12, 0.56f, 3.15f, 4.35f, 0xCBD5E1)
+        // Thruster bells at base.
+        for (i in 0 until 4) push {
+            rotateY(i * MeshBuilder.TAU / 4f)
+            translate(0.55f, 0f, 0f)
+            prism(8, 0.28f, 0.18f, 0.14f, 0.55f, 0x262B38, 0x4A5568)
+        }
+        if (stage < 3) return@with
+
+        // Stage 3: Biosphere Megadome structural frame ring around mid-hull.
+        prism(16, 1.24f, 1.18f, 1.85f, 2.15f, 0x334155, 0x94A3B8)
+        prism(16, 1.18f, 0.96f, 2.15f, 2.55f, 0x475569, 0xCBD5E1)
+        if (stage < 4) return@with
+
+        // Stage 4: Towering Hyperdrive fin arrays.
+        for (i in 0 until 4) push {
+            rotateY(i * MeshBuilder.TAU / 4f)
+            box(0.58f, 0.75f, -0.08f, 1.42f, 2.65f, 0.08f, 0x3B4258, 0x94A3B8)
+            box(1.28f, 2.2f, -0.11f, 1.48f, 3.55f, 0.11f, 0x64748B, 0xE2E8F0)
+        }
+    }
+
+    /** Glowing emissive energy cores, biosphere windows & ignition halo for The Orbital Ark (Stages 0..5). */
+    fun orbitalArkGlow(builder: MeshBuilder, stage: Int) = with(builder) {
+        // Stage 0+: 4 corner pad beacons.
+        for (i in 0 until 4) push {
+            rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
+            translate(1.75f, 0f, 0f)
+            ico(0.11f, if (stage >= 5) 0xFFD859 else 0x38BDF8, 1, cy = 0.34f)
+        }
+        if (stage < 1) return@with
+        // Stage 1+: Gantry spire tips.
+        for (i in 0 until 4) push {
+            rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
+            translate(1.48f, 0f, 0f)
+            ico(0.13f, if (stage >= 5) 0xFFD859 else 0xD946EF, 1, cy = 2.48f)
+        }
+        if (stage < 2) return@with
+        // Stage 2+: Quantum Core cyan glow rings.
+        ring(0.74f, 0.84f, 1.46f, 24, 0x38BDF8)
+        ring(0.58f, 0.66f, 3.05f, 24, 0x38BDF8)
+        if (stage < 3) return@with
+        // Stage 3+: Illuminated Biosphere dome canopy.
+        prism(16, 1.12f, 0.88f, 2.18f, 2.52f, 0x38BDF8, 0x7CFF9A)
+        if (stage < 4) return@with
+        // Stage 4+: Magenta Hyperdrive fold-ring halo & fin tips.
+        ring(1.55f, 1.72f, 3.45f, 32, 0xD946EF)
+        for (i in 0 until 4) push {
+            rotateY(i * MeshBuilder.TAU / 4f)
+            translate(1.38f, 0f, 0f)
+            ico(0.16f, 0xD946EF, 1, cy = 3.68f)
+        }
+        if (stage < 5) return@with
+        // Stage 5: Full radiant golden-plasma Ignition crown & thruster core!
+        ico(0.42f, 0xFFD859, 1, cy = 4.68f)
+        ring(1.1f, 1.35f, 0.28f, 28, 0xFFD859)
+        ring(1.82f, 1.98f, 3.45f, 32, 0xFFD859)
     }
 
     private fun crystal(builder: MeshBuilder, radius: Float, low: Float, high: Float) = with(builder) {

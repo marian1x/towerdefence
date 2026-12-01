@@ -67,6 +67,9 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
     private val pathMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
 
     private val poiModels = HashMap<Int, Model>()
+    private val colonyModels = HashMap<Int, Model>()
+    private val colonyRings = HashMap<Int, Int>()
+    private val colonyRingMesh by lazy { r3d.upload(MeshBuilder().apply { Models.ringMesh(this) }) }
     private val capitalModels = HashMap<Int, Model>()
     private var homeModel: Model? = null
     private var allyModel: Model? = null
@@ -177,6 +180,10 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
         pathKey = ""
         for (m in poiModels.values) models.release(m)
         poiModels.clear()
+        for (m in colonyModels.values) models.release(m)
+        colonyModels.clear()
+        for (e in colonyRings.values) r3d.destroyEntity(e)
+        colonyRings.clear()
         for (m in capitalModels.values) models.release(m)
         capitalModels.clear()
         homeModel?.let { models.release(it) }; homeModel = null
@@ -429,6 +436,33 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
             } else if (!visible && m != null) {
                 models.release(m)
                 poiModels.remove(p.id)
+            }
+        }
+        // Render player-founded Satellite Cities / Colonies with focus-colored base rings.
+        val aliveCols = HashSet<Int>()
+        for (col in camp.evolution.colonies) {
+            aliveCols += col.id
+            val cx = cellCenter(col.x)
+            val cz = cellCenter(col.y)
+            val y = heightAt(cx, cz)
+            val scale = 0.62f + 0.06f * col.level
+            val m = colonyModels.getOrPut(col.id) {
+                models.acquire("keep", 6, r3d.realmScene)
+            }
+            r3d.setTransform(m.root, cx, y, cz, yaw = hash(col.id, 13) * 6.28f, scale = scale)
+            val ring = colonyRings.getOrPut(col.id) {
+                val mi = r3d.litInstance(col.focus.accentRgb, r3d.glowMaterial)
+                r3d.createRenderable(colonyRingMesh, mi, shadows = false).also { r3d.realmScene.addEntity(it) }
+            }
+            r3d.setTransform(ring, cx, y + 0.06f, cz, scale = 0.72f + 0.04f * col.level)
+        }
+        val cIt = colonyModels.entries.iterator()
+        while (cIt.hasNext()) {
+            val (id, m) = cIt.next()
+            if (id !in aliveCols) {
+                models.release(m)
+                cIt.remove()
+                colonyRings.remove(id)?.let { r3d.destroyEntity(it) }
             }
         }
     }

@@ -86,4 +86,53 @@ class EvolutionTest {
         assertEquals(0, galaxy2.evolution.arkStage)
         assertTrue(galaxy2.evolution.prestigeProductionMult > 1.09f)
     }
+
+    @Test
+    fun multiCityColoniesScaleWithEraAndPersist() {
+        val camp = Campaign(77L, CampaignSettings())
+        camp.base.res.add(Cost(100_000, 100_000, 100_000))
+
+        // Find two explored passable empty tiles near home.
+        val spots = ArrayList<Pair<Int, Int>>()
+        for (y in 0 until World.H) for (x in 0 until World.W) {
+            if (camp.canFoundColony(x, y).first) spots += x to y
+            if (spots.size >= 3) break
+        }
+        assertTrue("Should find at least 2 valid colony tiles near capital", spots.size >= 2)
+
+        val baseArmyCap = camp.base.armyCap()
+        val (x1, y1) = spots[0]
+        assertEquals(CommandResult.Ok, camp.foundColony(x1, y1, ColonyFocus.MILITARY))
+        assertEquals(1, camp.evolution.colonies.size)
+        assertEquals(baseArmyCap + 3, camp.base.armyCap())
+
+        // Medieval era cap is 1 colony; second colony should be rejected until Gunpowder Era.
+        val (x2, y2) = spots[1]
+        assertFalse(camp.canFoundColony(x2, y2).first)
+
+        // Upgrade first colony to level 2.
+        val colId = camp.evolution.colonies[0].id
+        assertTrue(camp.canUpgradeColony(colId).first)
+        assertEquals(CommandResult.Ok, camp.upgradeColony(colId))
+        assertEquals(2, camp.evolution.colonies[0].level)
+        assertEquals(baseArmyCap + 6, camp.base.armyCap())
+
+        // Advance to Gunpowder Era -> city cap rises to 2.
+        placeStructures(camp, 5)
+        camp.base.loadFrom(camp.base.toSave().copy(wave = 4))
+        assertEquals(CommandResult.Ok, camp.advanceEra())
+        assertTrue(camp.canFoundColony(x2, y2).first)
+        assertEquals(CommandResult.Ok, camp.foundColony(x2, y2, ColonyFocus.RESEARCH))
+        assertEquals(2, camp.evolution.colonies.size)
+        assertTrue(camp.evolution.colonyResearchIncomeMult > 1.09f)
+
+        // Save/load preserves colonies and bonuses.
+        val json = camp.toSave().toJson()
+        val restored = Campaign(77L, CampaignSettings())
+        restored.loadFrom(CampaignSave.fromJson(json))
+        assertEquals(2, restored.evolution.colonies.size)
+        assertEquals(2, restored.evolution.colonies[0].level)
+        assertEquals(ColonyFocus.RESEARCH, restored.evolution.colonies[1].focus)
+        assertEquals(camp.base.armyCap(), restored.base.armyCap())
+    }
 }

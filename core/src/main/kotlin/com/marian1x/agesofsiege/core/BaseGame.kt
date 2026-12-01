@@ -348,6 +348,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
         recomputeAuras()
     }
+    /** Extra army cap provided by founded Realm colonies. */
+    var colonyArmyBonus = 0
     /** Rival soldiers that will join the next wave. */
     var pendingRivalUnits = 0
     /** Troops currently away on expeditions (count towards the army cap). */
@@ -1194,7 +1196,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     /** Where idle troops gather (in front of the Keep). */
     fun rallyPoint(): Pair<Float, Float> = (keep.x - 1.3f) to keep.cy
 
-    fun armyCap(): Int = Content.ARMY_BASE_CAP +
+    fun armyCap(): Int = Content.ARMY_BASE_CAP + colonyArmyBonus +
         structures.values.filter { it.defId == "barracks" }.sumOf { it.level } * Content.ARMY_CAP_PER_BARRACKS_LEVEL
 
     /** Permanent soldiers (summoned militia don't count). */

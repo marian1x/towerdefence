@@ -50,7 +50,7 @@ data class PoiState(val id: Int, val cleared: Boolean, val power: Float, val loo
 
 @Serializable
 data class CampaignSave(
-    val version: Int = 3,
+    val version: Int = 4,
     val seed: Long,
     val settings: CampaignSettings,
     val base: SaveData,
@@ -120,8 +120,10 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         val clearedCamps = world.pois.count { it.kind == PoiKind.CAMP && it.cleared }
         evolution.outposts = world.pois.count { (it.kind == PoiKind.CAMP || it.kind == PoiKind.RUINS) && it.cleared }
         base.hpModifier = settings.difficulty.raidHp * max(0.7f, 1f - 0.03f * clearedCamps)
-        base.applyEvolution(evolution.era, evolution.arkDefenseMult)
-        base.productionMult = settings.pace.mult * evolution.era.productionMult * evolution.prestigeProductionMult
+        base.applyEvolution(evolution.era, evolution.arkDefenseMult * evolution.colonyTowerDmgMult)
+        base.colonyArmyBonus = evolution.colonyArmyCapBonus
+        base.productionMult = settings.pace.mult * evolution.era.productionMult *
+            evolution.prestigeProductionMult * evolution.colonyResearchIncomeMult
         val mySlot = mp?.mySlot ?: 0
         base.awayTroops = expeditions.sumOf { if (it.owner == mySlot) it.troops.size else 0 }
     }
@@ -133,12 +135,21 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         if (mp != null) return // the shared realm is simulated by the match host
         val dt = BaseGame.DT * settings.pace.mult
         worldTime += dt
+        val empireMult = evolution.era.productionMult * evolution.prestigeProductionMult * evolution.colonyResearchIncomeMult * dt
         // Conquered NPC camps & ruins act as frontier outposts generating steady tribute.
         if (evolution.outposts > 0) {
-            val mult = evolution.outposts * evolution.era.productionMult * evolution.prestigeProductionMult * dt
+            val mult = evolution.outposts * empireMult
             base.res.gold += 0.14f * mult
             base.res.wood += 0.07f * mult
             base.res.stone += 0.06f * mult
+        }
+        // Founded satellite cities / colonies generate passive income according to focus & level.
+        for (col in evolution.colonies) {
+            val focusMult = if (col.focus == ColonyFocus.RESOURCE) 2.2f else 0.7f
+            val m = col.level * focusMult * empireMult
+            base.res.gold += 0.45f * m
+            base.res.wood += 0.25f * m
+            base.res.stone += 0.22f * m
         }
         stepExpeditions(dt)
         stepRival(dt)
@@ -304,7 +315,8 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
 
     /** Auto-resolved battle. Mutates [troops] (wounds and deaths). Returns (won, soldiers lost). */
     fun battle(troops: MutableList<TroopData>, defense: Float): Pair<Boolean, Int> {
-        val attack = troops.sumOf { Content.troopPower(it).toDouble() }.toFloat() * evolution.era.troopPowerMult
+        val attack = troops.sumOf { Content.troopPower(it).toDouble() }.toFloat() *
+            evolution.era.troopPowerMult * evolution.colonyTroopPowerMult
         val ratio = attack / max(1f, defense) * rng.range(0.85f, 1.15f)
         val won = ratio >= 1f
         val lossFraction = if (won) min(0.8f, 0.4f / ratio) else (1f - 0.3f * ratio).coerceIn(0.5f, 1f)
@@ -446,6 +458,64 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         return CommandResult.Ok
     }
 
+    // -------------------------------------------------------------- multi-city colonies
+
+    fun colonyAt(x: Int, y: Int): Colony? = evolution.colonies.firstOrNull { it.x == x && it.y == y }
+
+    fun canFoundColony(x: Int, y: Int): Pair<Boolean, String?> {
+        if (mp != null) return false to "Colonies are available in Evolution Mode"
+        if (!world.inBounds(x, y)) return false to "Outside realm bounds"
+        if (!world.isExplored(x, y)) return false to "Explore this land before settling"
+        if (!world.terrainAt(x, y).passable) return false to "Cannot settle on water or mountains"
+        if (x == world.home.first && y == world.home.second) return false to "Your capital is already here"
+        if (x == world.rivalHome.first && y == world.rivalHome.second) return false to "Cannot settle on rival capital"
+        if (world.allyHome?.let { it.first == x && it.second == y } == true) return false to "Ally capital is here"
+        if (colonyAt(x, y) != null) return false to "A city is already founded here"
+        val poi = world.poiAt(x, y)
+        if (poi != null && (!poi.cleared || poi.kind == PoiKind.RIVAL_CAPITAL)) {
+            return false to "Clear this ${poi.kind.label.lowercase()} first"
+        }
+        val cap = EvolutionContent.maxColoniesFor(evolution.era)
+        if (evolution.colonies.size >= cap) {
+            return false to "City limit reached ($cap/$cap) — advance to next Era for more cities"
+        }
+        val cost = EvolutionContent.colonyFoundCost(evolution.colonies.size)
+        if (!base.res.canAfford(cost)) return false to "Need ${lootText(cost)}"
+        return true to null
+    }
+
+    fun foundColony(x: Int, y: Int, focus: ColonyFocus): CommandResult {
+        val (ok, reason) = canFoundColony(x, y)
+        if (!ok) return CommandResult.Rejected(reason ?: "Cannot found city here")
+        val cost = EvolutionContent.colonyFoundCost(evolution.colonies.size)
+        base.res.pay(cost)
+        val name = EvolutionContent.nextColonyName(evolution.colonies.size, seed)
+        val col = Colony(nextId++, name, x, y, focus, level = 1)
+        evolution.colonies += col
+        world.reveal(x, y, 3)
+        applyModifiers()
+        report("Founded $name (${focus.label})! Your empire now spans ${evolution.colonies.size + 1} cities.", true)
+        return CommandResult.Ok
+    }
+
+    fun canUpgradeColony(colonyId: Int): Pair<Boolean, String?> {
+        val col = evolution.colonies.firstOrNull { it.id == colonyId } ?: return false to "City not found"
+        val cost = EvolutionContent.colonyUpgradeCost(col.level) ?: return false to "Max city level reached"
+        if (!base.res.canAfford(cost)) return false to "Need ${lootText(cost)}"
+        return true to null
+    }
+
+    fun upgradeColony(colonyId: Int): CommandResult {
+        val col = evolution.colonies.firstOrNull { it.id == colonyId } ?: return CommandResult.Rejected("City not found")
+        val cost = EvolutionContent.colonyUpgradeCost(col.level) ?: return CommandResult.Rejected("City is already max level")
+        if (!base.res.canAfford(cost)) return CommandResult.Rejected("Need ${lootText(cost)}")
+        base.res.pay(cost)
+        col.level++
+        applyModifiers()
+        report("${col.name} upgraded to Level ${col.level} (${col.focus.label})!", true)
+        return CommandResult.Ok
+    }
+
     /** Creates a fresh Evolution realm in Galaxy N+1 with permanent prestige bonus (+10% income per galaxy). */
     fun createNextGalaxy(): Campaign = Campaign(
         seed = seed xor (0x4F1BBCDCBFA54005L * (evolution.galaxy + 1)),
@@ -465,7 +535,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         rival = rival,
         worldTime = worldTime,
         nextId = nextId,
-        evolution = evolution.copy(),
+        evolution = evolution.deepCopy(),
     )
 
     fun loadFrom(s: CampaignSave) {
@@ -481,7 +551,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         rival = s.rival
         worldTime = s.worldTime
         nextId = s.nextId
-        evolution = s.evolution.copy()
+        evolution = s.evolution.deepCopy()
         applyModifiers()
     }
 }

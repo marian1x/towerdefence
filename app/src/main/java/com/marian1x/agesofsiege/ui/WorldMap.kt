@@ -40,7 +40,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontWeight
 import com.marian1x.agesofsiege.core.Campaign
+import com.marian1x.agesofsiege.core.ColonyFocus
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.EvolutionContent
@@ -50,6 +56,7 @@ import com.marian1x.agesofsiege.core.Poi
 import com.marian1x.agesofsiege.core.PoiKind
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.Overlay
+import com.marian1x.agesofsiege.game.UiSound
 
 /**
  * The realm screen: the 3D realm (rendered by RealmView behind this UI) with camera gestures,
@@ -208,6 +215,10 @@ private fun RealmLabels(c: GameController) {
             val a = c.realm.labelAnchor(ax, ay, 2.9f)
             tag(a[0], a[1], a[2], "🤝 ${view?.other?.name ?: "Ally"}", 0xFF7FB8FF.toInt())
         }
+        for (col in camp.evolution.colonies) {
+            val a = c.realm.labelAnchor(col.x, col.y, 2.3f)
+            tag(a[0], a[1], a[2], "${col.name} · Lv.${col.level}", 0xFF000000.toInt() or col.focus.accentRgb)
+        }
         for (p in world.pois) {
             val visible = world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact)
             if (!visible) continue
@@ -294,6 +305,7 @@ private fun MatchStatus(c: GameController) {
 private fun Legend() {
     SectionLabel("Legend")
     Text("🏰 Your capital  ·  🟥 Rival capital", color = TextDim, fontSize = 12.sp)
+    Text("🏙 Satellite City – tap explored land to found & upgrade", color = TextDim, fontSize = 12.sp)
     Text("📦 Supply cache – free loot", color = TextDim, fontSize = 12.sp)
     Text("⛺ Marauder camp – fight for loot; each cleared camp weakens raids", color = TextDim, fontSize = 12.sp)
     Text("🏛 Ruins – guarded treasure", color = TextDim, fontSize = 12.sp)
@@ -305,8 +317,10 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
     val camp = c.campaign
     val world = camp.world
     val hud = c.hud
+    hud.evolutionVersion
     val explored = world.isExplored(x, y)
     val terrain = world.terrainAt(x, y)
+    val colony = camp.colonyAt(x, y)
     val poi = world.poiAt(x, y)?.takeIf { explored || (it.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact) }
     val isHome = x == world.home.first && y == world.home.second
     val view = camp.mp
@@ -314,10 +328,12 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
     val target = players.firstOrNull { it.slot != view?.mySlot && it.home == (x to y) }
     val isAlly = view != null && target != null && view.setup.allied(view.mySlot, target.slot)
     val counts = remember(x, y) { mutableStateMapOf<String, Int>() }
+    var chosenFocus by remember(x, y) { mutableStateOf(ColonyFocus.RESOURCE) }
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF232A39)).padding(10.dp)) {
         val title = when {
             isHome -> "Your capital"
+            colony != null -> "${colony.name} · Lv.${colony.level}"
             target != null -> "${target.name}'s capital"
             poi != null -> if (poi.kind == PoiKind.RIVAL_CAPITAL) "${camp.rival.name}'s capital" else poi.kind.label
             !explored -> "Unexplored land"
@@ -326,6 +342,26 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
         Text(title, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
         if (target?.left == true) {
             Text("This player left the match.", color = TextDim, fontSize = 12.sp)
+            return@Column
+        }
+        if (colony != null) {
+            val accent = Color(0xFF000000L or colony.focus.accentRgb.toLong())
+            Text("${colony.focus.label} · ${colony.focus.summary}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            val upCost = EvolutionContent.colonyUpgradeCost(colony.level)
+            if (upCost != null) {
+                val (canUp, upReason) = camp.canUpgradeColony(colony.id)
+                CostRow(upCost, camp.base.res.canAfford(upCost), fontSize = 11)
+                if (!canUp && upReason != null) {
+                    Text(upReason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                }
+                Spacer(Modifier.height(6.dp))
+                MenuButton("UPGRADE TO LV.${colony.level + 1}", Modifier.fillMaxWidth(), primary = canUp, enabled = canUp) {
+                    c.upgradeColony(colony.id)
+                }
+            } else {
+                Text("Maximum city level (${EvolutionContent.MAX_COLONY_LEVEL}/${EvolutionContent.MAX_COLONY_LEVEL}) reached.", color = Success, fontSize = 12.sp)
+            }
             return@Column
         }
         when {
@@ -355,7 +391,62 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             color = TextDim, fontSize = 12.sp,
         )
         else if (poi != null) PoiDetails(camp, poi)
-        else Text(if (explored) "Send scouts to reveal the land around it." else "Unknown. Send soldiers to scout.", color = TextDim, fontSize = 12.sp)
+        else Text(if (explored) "Send scouts to reveal the land around it, or found a satellite city." else "Unknown. Send soldiers to scout.", color = TextDim, fontSize = 12.sp)
+
+        // Multi-city expansion: allow founding a Satellite City on any explored passable tile or cleared POI.
+        val settleableTile = view == null && explored &&
+            (poi == null || (poi.cleared && poi.kind != PoiKind.RIVAL_CAPITAL))
+        if (settleableTile) {
+            val cap = EvolutionContent.maxColoniesFor(camp.evolution.era)
+            val cost = EvolutionContent.colonyFoundCost(camp.evolution.colonies.size)
+            val (canFound, foundReason) = camp.canFoundColony(x, y)
+            Spacer(Modifier.height(8.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1A202D))
+                    .border(0.75.dp, if (canFound) Gold.copy(alpha = 0.65f) else PanelBorderSoft, RoundedCornerShape(10.dp))
+                    .padding(8.dp),
+            ) {
+                Text(
+                    "FOUND SATELLITE CITY (${camp.evolution.colonies.size}/$cap)",
+                    color = GoldLight,
+                    fontFamily = GameFont,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (f in ColonyFocus.entries) {
+                        val on = f == chosenFocus
+                        val col = Color(0xFF000000L or f.accentRgb.toLong())
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (on) col.copy(alpha = 0.28f) else SteelBottom)
+                                .border(1.dp, if (on) col else PanelBorderSoft, RoundedCornerShape(6.dp))
+                                .clickable { UiSound.click(); chosenFocus = f }
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(f.shortLabel, color = if (on) col else TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(chosenFocus.summary, color = TextDim, fontSize = 10.sp)
+                Spacer(Modifier.height(4.dp))
+                CostRow(cost, camp.base.res.canAfford(cost), fontSize = 10)
+                if (!canFound && foundReason != null) {
+                    Text(foundReason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                }
+                Spacer(Modifier.height(5.dp))
+                MenuButton("FOUND ${chosenFocus.shortLabel.uppercase()} CITY", Modifier.fillMaxWidth(), primary = canFound, enabled = canFound) {
+                    c.foundColony(x, y, chosenFocus)
+                }
+            }
+        }
         if (poi?.cleared == true && poi.kind != PoiKind.RIVAL_CAPITAL) return@Column
         if (poi?.kind == PoiKind.RIVAL_CAPITAL && camp.rival.vassal) return@Column
 

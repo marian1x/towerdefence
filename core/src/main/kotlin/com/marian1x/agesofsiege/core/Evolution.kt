@@ -103,6 +103,45 @@ data class OrbitalArkStage(
     val cost: Cost,
 )
 
+/** Specialization of a founded Colony / Satellite City on the Realm map. */
+@Serializable
+enum class ColonyFocus(
+    val label: String,
+    val shortLabel: String,
+    val summary: String,
+    val accentRgb: Int,
+) {
+    RESOURCE(
+        label = "Resource Hub",
+        shortLabel = "Resource",
+        summary = "Heavy passive Gold, Wood & Stone output",
+        accentRgb = 0xE6B84C,
+    ),
+    MILITARY(
+        label = "War Garrison",
+        shortLabel = "Military",
+        summary = "+3 Army Cap & +6% Troop Power per level",
+        accentRgb = 0xEF4444,
+    ),
+    RESEARCH(
+        label = "Tech Citadel",
+        shortLabel = "Research",
+        summary = "+10% Empire Income & +4% Tower DMG per level",
+        accentRgb = 0x38BDF8,
+    ),
+}
+
+/** A player-founded satellite city / outpost on the strategic Realm map (max level 5). */
+@Serializable
+data class Colony(
+    val id: Int,
+    val name: String,
+    val x: Int,
+    val y: Int,
+    val focus: ColonyFocus,
+    var level: Int = 1,
+)
+
 /**
  * Persistent Evolution Mode progression inside a Realm (Offline vs AI or future Online Season).
  * Completing all 5 stages of [OrbitalArkStage] launches your civilization to a new Galaxy ([galaxy] + 1),
@@ -117,15 +156,57 @@ data class EvolutionState(
     var galaxy: Int = 1,
     /** Conquered frontier outposts (camps/ruins) providing passive resource tribute. */
     var outposts: Int = 0,
+    /** Player-founded satellite cities / colonies across the Realm map. */
+    var colonies: MutableList<Colony> = ArrayList(),
 ) {
     val arkLaunched: Boolean get() = arkStage >= EvolutionContent.ARK_STAGES.size
     /** Permanent production multiplier from conquered galaxies + built Ark stages. */
     val prestigeProductionMult: Float get() = (1f + 0.10f * (galaxy - 1)) * (1f + 0.08f * arkStage)
     /** Permanent defense/damage multiplier from built Ark stages. */
     val arkDefenseMult: Float get() = 1f + 0.06f * arkStage
+    /** Extra army capacity granted by founded colonies. */
+    val colonyArmyCapBonus: Int
+        get() = colonies.sumOf { if (it.focus == ColonyFocus.MILITARY) it.level * 3 else 1 }
+    /** Army combat power multiplier from Military colonies. */
+    val colonyTroopPowerMult: Float
+        get() = 1f + 0.06f * colonies.filter { it.focus == ColonyFocus.MILITARY }.sumOf { it.level }
+    /** Tower damage multiplier from Research colonies. */
+    val colonyTowerDmgMult: Float
+        get() = 1f + 0.04f * colonies.filter { it.focus == ColonyFocus.RESEARCH }.sumOf { it.level }
+    /** Empire-wide income multiplier from Research colonies. */
+    val colonyResearchIncomeMult: Float
+        get() = 1f + 0.10f * colonies.filter { it.focus == ColonyFocus.RESEARCH }.sumOf { it.level }
+    /** Deep copy for safe save/load snapshots. */
+    fun deepCopy(): EvolutionState = copy(colonies = colonies.map { it.copy() }.toMutableList())
 }
 
 object EvolutionContent {
+    const val MAX_COLONY_LEVEL = 5
+
+    private val COLONY_NAMES = listOf(
+        "Ironhold", "Sunreach", "Oakwatch", "Frosthaven",
+        "Nova Spire", "Aegis Port", "Starforge", "Helios Ward",
+    )
+
+    /** Maximum number of satellite cities allowed in a given Era (1 in Medieval -> 5 in Cyberpunk). */
+    fun maxColoniesFor(era: Era): Int = era.index + 1
+
+    /** Cost to found the next colony given how many are already founded. */
+    fun colonyFoundCost(existingCount: Int): Cost = Cost(
+        gold = 220 + 180 * existingCount,
+        wood = 140 + 120 * existingCount,
+        stone = 120 + 110 * existingCount,
+    )
+
+    /** Cost to upgrade a colony from [level] to [level]+1, or null if already max level. */
+    fun colonyUpgradeCost(level: Int): Cost? =
+        if (level >= MAX_COLONY_LEVEL) null
+        else Cost(gold = 180 * level, wood = 120 * level, stone = 110 * level)
+
+    fun nextColonyName(existingCount: Int, seed: Long = 0L): String {
+        val idx = ((existingCount + (seed and 0x7).toInt()) % COLONY_NAMES.size + COLONY_NAMES.size) % COLONY_NAMES.size
+        return COLONY_NAMES[idx]
+    }
     val ARK_STAGES: List<OrbitalArkStage> = listOf(
         OrbitalArkStage(
             stage = 1,

@@ -74,9 +74,11 @@ class Renderer3D(context: Context) {
 
     private val sunEntity: Int
     private val realmSunEntity: Int
+    private val anchorPointLight: Int
     private val pointLights = IntArray(MAX_POINT_LIGHTS)
     private val entities = HashSet<Int>()
     private val meshes = ArrayList<Mesh>()
+    private val tmpMat = FloatArray(16)
 
     companion object {
         const val MAX_POINT_LIGHTS = 4
@@ -160,18 +162,36 @@ class Renderer3D(context: Context) {
             .build(engine, sunEntity)
         scene.addEntity(sunEntity)
 
-        // Pooled subtle point lights for braziers, frost spires, and burning Keep (added to scene only when active).
+        // Always-in-frustum imperceptible anchor point light (0.01 lm vs 120,000 lux sun) so Filament's
+        // FView::prepareLighting never toggles VARIANT_DYNAMIC_LIGHTING off/on mid-battle (which otherwise
+        // triggers a 2-3s synchronous GLSL shader compile stall on the first Volley/explosion flash).
+        anchorPointLight = EntityManager.get().create()
+        LightManager.Builder(LightManager.Type.POINT)
+            .color(1f, 1f, 1f)
+            .intensity(0.01f)
+            .falloff(1.5f)
+            .position(camTargetX, 1.0f, camTargetZ)
+            .castShadows(false)
+            .build(engine, anchorPointLight)
+        scene.addEntity(anchorPointLight)
+
+        // Pooled dynamic point lights kept permanently in the scene (parked below ground when unused).
         for (i in 0 until MAX_POINT_LIGHTS) {
             val e = EntityManager.get().create()
             LightManager.Builder(LightManager.Type.POINT)
                 .color(1f, 0.65f, 0.25f)
                 .intensity(0f)
-                .falloff(4.5f)
-                .position(0f, -50f, 0f)
+                .falloff(0.05f)
+                .position(0f, -100f, 0f)
                 .castShadows(false)
                 .build(engine, e)
+            scene.addEntity(e)
             pointLights[i] = e
         }
+
+        // Pre-warm all custom materials (especially ghostMaterial & crystalMaterial) on Frame 1 under the island
+        // so first-time transparent rings / Volley / shockwaves never stall the GPU mid-battle.
+        prewarmMaterials()
 
         realmSunEntity = EntityManager.get().create()
         LightManager.Builder(LightManager.Type.SUN)
@@ -382,6 +402,19 @@ class Renderer3D(context: Context) {
         waterInstance.setParameter("foamColor", foam[0], foam[1], foam[2], emissive)
     }
 
+    private fun prewarmMaterials() {
+        val tri = MeshBuilder().apply {
+            tri(0f, 0f, 0f, 0.05f, 0f, 0f, 0f, 0f, 0.05f, Palette.WHITE)
+        }
+        val m = upload(tri)
+        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial)) {
+            val mi = litInstance(Palette.WHITE, mat, alpha = if (mat === ghostMaterial) 0.01f else 1f)
+            val e = createRenderable(m, mi, shadows = false)
+            setTransform(e, camTargetX, -2.5f, camTargetZ, scale = 0.02f)
+            scene.addEntity(e)
+        }
+    }
+
     private val pointLightActive = BooleanArray(MAX_POINT_LIGHTS)
 
     fun setPointLight(slot: Int, x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, intensity: Float, falloff: Float = 4.5f) {
@@ -393,17 +426,17 @@ class Renderer3D(context: Context) {
         lm.setColor(li, r, g, b)
         lm.setIntensity(li, intensity)
         lm.setFalloff(li, falloff)
-        if (!pointLightActive[slot]) {
-            scene.addEntity(e)
-            pointLightActive[slot] = true
-        }
+        pointLightActive[slot] = true
     }
 
     fun clearPointLight(slot: Int) {
         if (slot !in pointLights.indices) return
         if (pointLightActive[slot]) {
-            engine.lightManager.setIntensity(engine.lightManager.getInstance(pointLights[slot]), 0f)
-            scene.remove(pointLights[slot])
+            val lm = engine.lightManager
+            val li = lm.getInstance(pointLights[slot])
+            lm.setIntensity(li, 0f)
+            lm.setFalloff(li, 0.05f)
+            lm.setPosition(li, 0f, -100f, 0f)
             pointLightActive[slot] = false
         }
     }
@@ -599,8 +632,6 @@ class Renderer3D(context: Context) {
         tm.setTransform(inst, m)
     }
 
-    private val tmpMat = FloatArray(16)
-
     private fun readAsset(context: Context, path: String): ByteBuffer {
         val bytes = context.assets.open(path).use { it.readBytes() }
         return ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.flip() }
@@ -651,6 +682,10 @@ class Renderer3D(context: Context) {
         )
         val aspect = width.toDouble() / height.coerceAtLeast(1)
         camera.setProjection(fovDeg, aspect, 1.0, 320.0, Camera.Fov.VERTICAL)
+        if (!showingRealm) {
+            val lm = engine.lightManager
+            lm.setPosition(lm.getInstance(anchorPointLight), camTargetX, 1.0f, camTargetZ)
+        }
     }
 
     private fun basis(): Array<FloatArray> {
@@ -730,6 +765,12 @@ class Renderer3D(context: Context) {
         }
         engine.destroyEntity(sunEntity)
         EntityManager.get().destroy(sunEntity)
+        engine.destroyEntity(anchorPointLight)
+        EntityManager.get().destroy(anchorPointLight)
+        for (pl in pointLights) {
+            engine.destroyEntity(pl)
+            EntityManager.get().destroy(pl)
+        }
         engine.destroyEntity(realmSunEntity)
         EntityManager.get().destroy(realmSunEntity)
         engine.destroyScene(realmScene)
