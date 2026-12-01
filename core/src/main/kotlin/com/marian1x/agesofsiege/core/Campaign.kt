@@ -120,10 +120,9 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         val clearedCamps = world.pois.count { it.kind == PoiKind.CAMP && it.cleared }
         evolution.outposts = world.pois.count { (it.kind == PoiKind.CAMP || it.kind == PoiKind.RUINS) && it.cleared }
         base.hpModifier = settings.difficulty.raidHp * max(0.7f, 1f - 0.03f * clearedCamps)
-        base.applyEvolution(evolution.era, evolution.arkDefenseMult * evolution.colonyTowerDmgMult)
+        base.applyEvolution(evolution.era, evolution.extraDefenseMult)
         base.colonyArmyBonus = evolution.colonyArmyCapBonus
-        base.productionMult = settings.pace.mult * evolution.era.productionMult *
-            evolution.prestigeProductionMult * evolution.colonyResearchIncomeMult
+        base.productionMult = settings.pace.mult * evolution.totalIncomeMult
         val mySlot = mp?.mySlot ?: 0
         base.awayTroops = expeditions.sumOf { if (it.owner == mySlot) it.troops.size else 0 }
     }
@@ -135,21 +134,13 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         if (mp != null) return // the shared realm is simulated by the match host
         val dt = BaseGame.DT * settings.pace.mult
         worldTime += dt
-        val empireMult = evolution.era.productionMult * evolution.prestigeProductionMult * evolution.colonyResearchIncomeMult * dt
-        // Conquered NPC camps & ruins act as frontier outposts generating steady tribute.
+        // Use the same per-minute unit as BaseGame.produce() so colonies & outposts stay balanced with the Keep.
+        val externalMult = (dt / 60f) * evolution.colonyBaseIncomeMult
         if (evolution.outposts > 0) {
-            val mult = evolution.outposts * empireMult
-            base.res.gold += 0.14f * mult
-            base.res.wood += 0.07f * mult
-            base.res.stone += 0.06f * mult
+            base.res.addScaled(EvolutionContent.OUTPOST_PER_MINUTE, evolution.outposts * externalMult)
         }
-        // Founded satellite cities / colonies generate passive income according to focus & level.
         for (col in evolution.colonies) {
-            val focusMult = if (col.focus == ColonyFocus.RESOURCE) 2.2f else 0.7f
-            val m = col.level * focusMult * empireMult
-            base.res.gold += 0.45f * m
-            base.res.wood += 0.25f * m
-            base.res.stone += 0.22f * m
+            base.res.addScaled(EvolutionContent.colonyPerMinute(col.focus, col.level), externalMult)
         }
         stepExpeditions(dt)
         stepRival(dt)
@@ -426,8 +417,18 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         if (!ok) return CommandResult.Rejected(reason ?: "Cannot advance era")
         base.res.pay(next.unlockCost)
         evolution.era = next
+        // Rival AI rubber-bands into the new Era so late-game competition stays engaging.
+        if (mp == null && !rival.vassal) {
+            rival.defense = max(rival.defense + 35f, EvolutionContent.rivalEraDefenseFloor(next))
+            rival.army += 20f + 15f * next.index
+            world.rivalPoi().power = rival.defense
+            if (rival.contact) {
+                base.pendingRivalUnits += 2 + next.index * 2
+            }
+        }
         applyModifiers()
-        report("Your civilization entered the ${next.label}! Towers, troops & production upgraded.", true)
+        val rivalNote = if (mp == null && !rival.vassal) " ${rival.name} is also arming up!" else ""
+        report("Your civilization entered the ${next.label}! Towers, troops & production upgraded.$rivalNote", true)
         return CommandResult.Ok
     }
 

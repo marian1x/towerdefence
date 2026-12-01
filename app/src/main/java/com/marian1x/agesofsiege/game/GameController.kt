@@ -55,7 +55,6 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 sealed class InputMode {
@@ -221,8 +220,6 @@ class HudState {
 }
 
 /** Where a camera looks from: orbit target, distance, pitch and yaw. One per view (base / realm). */
-private class CamRig(var x: Float, var z: Float, var dist: Float, var yaw: Float)
-
 class GameController(private val context: Context) : Choreographer.FrameCallback {
     val r3d = Renderer3D(context)
     private val models = ModelLibrary(r3d, context)
@@ -250,14 +247,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val meshCache = HashMap<String, Mesh>()
     private val ringMeshCached by lazy { mesh("ring") { Models.ringMesh(this) } }
     private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, ringMeshCached)
+    private val lighting = LightingController(r3d)
+    private val cam = CameraController(r3d)
     val realm = RealmView(r3d, models)
     private val villagers = Villagers(r3d, models)
     private var smokeTimer = 0f
-    private val baseRig = CamRig(14f, 8.6f, 26f, 0f)
-    private val realmRig = CamRig(0f, 0f, 44f, 0f)
-    /** Distance the camera is easing toward (rising into the realm / dropping into the base). */
-    private var zoomTo: Float? = null
-    private var zoomOverscroll = 0f
 
     // Static world: glTF ground + obstacles, procedural water.
     private val worldModels = ArrayList<Model>()
@@ -291,15 +285,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var tutorialUsedVolley = false
     private var tutorialUpgraded = false
 
-    // Transient dynamic point-light flashes (explosions, shatter, upgrades).
-    private class LightFlash(
-        val x: Float, val y: Float, val z: Float,
-        val r: Float, val g: Float, val b: Float,
-        var life: Float, val maxLife: Float,
-        val intensity: Float, val falloff: Float,
-    )
-    private val lightFlashes = ArrayList<LightFlash>()
-    private var lightClock = 0f
     private var noticeId = 1L
 
     private class EnemyVisual(val model: Model, val def: EnemyDef) {
@@ -309,6 +294,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         var yaw = 0f
         var x = 0f
         var z = 0f
+        var tintedEra: Era? = null
     }
 
     private class TroopVisual(val model: Model, val scale: Float) {
@@ -378,7 +364,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var arkPulseTimer = 0f
     private var weatherTimer = 0f
     private var keepSmokeTimer = 0f
-    private var introFrom = floatArrayOf(0f, 0f)
 
     init {
         models.warmUp("raider" to 16, "arrow" to 16, "archer_crew" to 8)
@@ -475,10 +460,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         revealCampaignMap()
         val i = Levels.all.indexOf(profile.currentLevel())
         val (x, y) = levelCell(i)
-        realmRig.x = RealmView.cellCenter(x)
-        realmRig.z = RealmView.cellCenter(y)
-        realmRig.dist = 30f
-        realmRig.yaw = 0f
+        cam.setRealmRigForCell(x, y, dist = 30f)
         hud.screen = Screen.CAMPAIGN
         hud.profileVersion++
     }
@@ -523,13 +505,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         tutorialUpgraded = false
         // Opening flight: from the first gate to the Keep.
         val (gx, gy) = game.gates.first()
-        introFrom = floatArrayOf(gx + 0.5f, gy + 0.5f)
-        r3d.camTargetX = introFrom[0]
-        r3d.camTargetZ = introFrom[1]
-        r3d.camDistance = 15f
-        zoomTo = null
-        gameYaw = 0f
-        applyZoomPitch()
+        cam.startIntro(gx, gy)
         audio.play("horn", 0.5f)
         toast("${setup.level.name} — ${setup.mode.label}", 0xFFFFD34D)
         refreshHud()
@@ -1050,7 +1026,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.paused = false
         hud.reports.clear()
         hud.realmSel = null
-        realmRig.x = 0f; realmRig.z = 0f; realmRig.dist = 44f; realmRig.yaw = 0f
+        cam.resetRealmRig()
         hud.toasts.clear()
         hud.overlay = Overlay.NONE
         hud.screen = Screen.GAME
@@ -1140,7 +1116,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.paused = false
         hud.reports.clear()
         hud.realmSel = null
-        realmRig.x = 0f; realmRig.z = 0f; realmRig.dist = 44f; realmRig.yaw = 0f
+        cam.resetRealmRig()
         hud.toasts.clear()
         hud.overlay = Overlay.NONE
         hud.screen = Screen.GAME
@@ -1160,10 +1136,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is CommandResult.Ok -> {
                 audio.play("victory", 0.9f, minGapMs = 0)
                 val k = campaign.base.keep
-                fx.burst(k.cx, 1.5f, k.cy, 22, campaign.evolution.era.accentRgb, glow = true, speed = 2.8f, up = 3.2f, size = 0.09f, life = 1.1f, glowIntensity = 3.2f)
-                fx.shockwave(k.cx, k.cy, 4.5f, campaign.evolution.era.accentRgb, life = 0.65f, y = 0.07f)
-                if (battle == null && !r3d.showingRealm) buildWorld()
-                toast("Entered ${campaign.evolution.era.label}!", 0xFF000000L or campaign.evolution.era.accentRgb.toLong())
+                val accent = campaign.evolution.era.accentRgb
+                fx.burst(k.cx, 1.5f, k.cy, 26, accent, glow = true, speed = 3.0f, up = 3.6f, size = 0.095f, life = 1.2f, glowIntensity = 3.4f)
+                fx.ring(k.cx, 0.25f, k.cy, 24, accent, speed = 3.2f, size = 0.07f, life = 0.8f, glowIntensity = 3.2f)
+                fx.shockwave(k.cx, k.cy, 5.2f, accent, life = 0.72f, y = 0.07f)
+                if (battle == null && !r3d.showingRealm) {
+                    buildWorld()
+                    cam.triggerEraCelebration(k.cx, k.cy)
+                }
+                toast("Entered ${campaign.evolution.era.label}!", 0xFF000000L or accent.toLong())
                 hud.evolutionVersion++
                 save()
                 refreshHud()
@@ -1239,7 +1220,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.paused = false
         hud.reports.clear()
         hud.realmSel = null
-        realmRig.x = 0f; realmRig.z = 0f; realmRig.dist = 44f; realmRig.yaw = 0f
+        cam.resetRealmRig()
         hud.overlay = Overlay.NONE
         hud.screen = Screen.GAME
         hud.evolutionVersion++
@@ -1548,8 +1529,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         selectionFor = -1
         fx.clear()
         floatingTexts.clear()
-        lightFlashes.clear()
-        r3d.clearPointLights()
+        lighting.clear()
         hud.waveNotice = null
     }
 
@@ -1567,7 +1547,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val co = b?.coop
         var timeScale = (if (inMatch) 1 else hud.speed).toFloat()
         if (b != null) {
-            if (b.intro > 0f && hud.screen == Screen.GAME) introFlight(b, dt)
+            if (b.intro > 0f && hud.screen == Screen.GAME) {
+                val k = game.keep
+                cam.introFlight(b, k.cx, k.cy, dt) { audio.play("bong", 0.5f) }
+            }
             if (co != null) {
                 // Lockstep battles keep the server's pace: no slow motion or hit-stop.
                 b.hitStop = 0f
@@ -1601,28 +1584,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val alpha = ((co?.acc ?: acc) / BaseGame.DT).coerceIn(0f, 1f)
         val simDt = if (!simulating) 0f else dt * timeScale
         audio.music.intensity = if (hud.screen == Screen.GAME && game.phase == Phase.ACTIVE && game.enemies.isNotEmpty()) 1f else 0f
-        syncView()
+        cam.syncView(hud.screen, campaign, hud.realmSel)
         if (hud.screen == Screen.GAME) {
             weather(dt)
             keepDamage(simDt)
             syncTar()
         }
-        if (hud.screen == Screen.MENU) {
-            // Slow cinematic orbit behind the main menu.
-            r3d.camYawDeg = (r3d.camYawDeg + dt * 4f) % 360f
-        } else if (b == null || b.intro <= 0f || hud.screen != Screen.GAME) {
-            zoomTo?.let { goal ->
-                r3d.camDistance += (goal - r3d.camDistance) * min(1f, dt * 4f)
-                if (kotlin.math.abs(goal - r3d.camDistance) < 0.05f) zoomTo = null
-                applyZoomPitch()
-            }
-            // Ease toward the player's chosen rotation.
-            var d = gameYaw - r3d.camYawDeg
-            while (d > 180f) d -= 360f
-            while (d < -180f) d += 360f
-            r3d.camYawDeg = (r3d.camYawDeg + d * min(1f, dt * 12f) + 360f) % 360f
-            glide(dt)
-        }
+        cam.update(hud.screen, b, game, dt)
 
         if (r3d.showingRealm) {
             if (hud.screen == Screen.CAMPAIGN) realm.update(mapCampaign, dt, null) else realm.update(campaign, dt, hud.realmSel)
@@ -1658,7 +1626,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             else -> 0f
         }
         fx.update(fxDt)
-        updatePointLights(dt)
+        lighting.update(dt, game, prefs.highQuality) { id -> structureVisuals[id]?.headY }
         updateTexts(simDt)
         updateCoins(dt)
         applyShake(dt)
@@ -1675,25 +1643,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** World height just above a structure's top (for HUD markers). */
     fun markerHeight(s: Structure): Float = structureTop(s) + 0.18f
-
-    /** Opening shot of a battle: glide from the first gate to the Keep, then the countdown starts. */
-    private fun introFlight(b: LevelBattle, dt: Float) {
-        val total = if (b.race == null) 3.4f else 2f
-        b.intro -= dt
-        val t = (1f - b.intro / total).coerceIn(0f, 1f)
-        val e = t * t * (3f - 2f * t)
-        val k = game.keep
-        r3d.camTargetX = introFrom[0] + (k.cx - 2.5f - introFrom[0]) * e
-        r3d.camTargetZ = introFrom[1] + (k.cy - introFrom[1]) * e
-        r3d.camDistance = 14f + 10f * e
-        r3d.camYawDeg = 18f * (1f - e)
-        applyZoomPitch()
-        if (b.intro <= 0f) {
-            b.intro = 0f
-            gameYaw = 0f
-            audio.play("bong", 0.5f)
-        }
-    }
 
     /** Snow, ash, embers and fireflies drifting over the battlefield. */
     private fun weather(dt: Float) {
@@ -1737,67 +1686,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (f < 0.33f) fx.burst(x, 1.2f, z, 2, TowerArt.FIRE, glow = true, speed = 0.4f, up = 1.4f, size = 0.07f, life = 0.5f, gravity = -1f, glowIntensity = 3f)
     }
 
-    /** Spawn a subtle transient point light flash (kept gentle so bloom/lighting never glitches). */
+    /** Spawn a subtle transient point light flash (delegated to [LightingController]). */
     private fun flashLight(
         x: Float, y: Float, z: Float,
         r: Float, g: Float, b: Float,
         life: Float, intensity: Float, falloff: Float,
     ) {
-        if (!prefs.highQuality || r3d.showingRealm) return
-        if (lightFlashes.size >= 2) lightFlashes.removeAt(0)
-        lightFlashes += LightFlash(x, y.coerceAtLeast(1.35f), z, r, g, b, life, life, intensity.coerceAtMost(24_000f), falloff)
-    }
-
-    /** Update pooled dynamic point lights with stable slots: 0..1 for braziers/frost/Keep, 2..3 for gentle flashes. */
-    private fun updatePointLights(dt: Float) {
-        if (!prefs.highQuality || r3d.showingRealm) {
-            if (lightFlashes.isNotEmpty()) lightFlashes.clear()
-            r3d.clearPointLights(0)
-            return
-        }
-        lightClock += dt
-        val g = game
-        var staticSlot = 0
-        val keepFrac = g.keepHp / g.keepMaxHp.toFloat()
-        if (keepFrac < 0.45f) {
-            val k = g.keep
-            val flick = 0.88f + 0.12f * sin(lightClock * 12f)
-            r3d.setPointLight(staticSlot++, k.cx, 1.8f, k.cy, 1f, 0.45f, 0.16f, 20_000f * flick, 5.0f)
-        }
-        for (s in g.structures.values) {
-            if (staticSlot >= 2) break
-            if (s.kind != StructureKind.TOWER) continue
-            when (s.defId) {
-                "brazier" -> {
-                    val hy = structureVisuals[s.id]?.headY ?: 1.35f
-                    val flick = 0.90f + 0.10f * sin(lightClock * 9f + s.id * 1.7f)
-                    r3d.setPointLight(staticSlot++, s.cx, hy + 0.7f, s.cy, 1f, 0.52f, 0.2f, 18_000f * flick, 4.4f)
-                }
-                "frost" -> {
-                    val hy = structureVisuals[s.id]?.headY ?: 1.35f
-                    val pulse = 0.92f + 0.08f * sin(lightClock * 4f + s.id * 1.3f)
-                    r3d.setPointLight(staticSlot++, s.cx, hy + 0.7f, s.cy, 0.45f, 0.88f, 1f, 15_000f * pulse, 4.2f)
-                }
-            }
-        }
-        for (i in staticSlot until 2) {
-            r3d.clearPointLight(i)
-        }
-        var flashSlot = 2
-        val it = lightFlashes.iterator()
-        while (it.hasNext()) {
-            val f = it.next()
-            f.life -= dt
-            if (f.life <= 0f) {
-                it.remove()
-                continue
-            }
-            if (flashSlot < Renderer3D.MAX_POINT_LIGHTS) {
-                val frac = (f.life / f.maxLife).coerceIn(0f, 1f)
-                r3d.setPointLight(flashSlot++, f.x, f.y, f.z, f.r, f.g, f.b, f.intensity * frac * frac, f.falloff)
-            }
-        }
-        r3d.clearPointLights(flashSlot)
+        lighting.flash(x, y, z, r, g, b, life, intensity, falloff, prefs.highQuality)
     }
 
     /** Dark sticky discs where Tar Pits were cast (guarded so scene add/remove never spams per frame). */
@@ -1937,6 +1832,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun syncEnemies(alpha: Float, dt: Float) {
         val g = game
+        val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
         val alive = HashSet<Int>()
         for (e in g.enemies) {
             if (!e.alive) continue
@@ -1946,6 +1842,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     it.lastHp = e.hp
                     it.yaw = e.heading
                 }
+            }
+            // Era-specific enemy tinting so Gunpowder..Cyberpunk raiders visually evolve alongside the base.
+            if (v.tintedEra != visualEra) {
+                v.tintedEra = visualEra
+                val (tr, tg, tb) = when (visualEra) {
+                    Era.MEDIEVAL -> Triple(1.0f, 1.0f, 1.0f)
+                    Era.GUNPOWDER -> Triple(1.12f, 0.90f, 0.76f)
+                    Era.INDUSTRIAL -> Triple(0.76f, 0.84f, 0.92f)
+                    Era.MODERN -> Triple(0.68f, 0.86f, 0.80f)
+                    Era.CYBERPUNK -> if (e.def.flying) Triple(0.55f, 1.15f, 1.35f) else Triple(1.08f, 0.62f, 1.28f)
+                }
+                models.setTint(v.model, tr, tg, tb)
             }
             if (e.hp < v.lastHp - 0.01f) v.pop = 1f
             v.lastHp = e.hp
@@ -2004,6 +1912,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (id in diedIds) {
                     corpses += Corpse(v.model, v.x, v.z, v.yaw, enemyVisualScale(v.def))
                 } else {
+                    models.setTint(v.model, 1f, 1f, 1f)
                     models.release(v.model)
                 }
                 diedIds.remove(id)
@@ -2023,6 +1932,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             r3d.setTransform(c.model.root, c.x, -sink * 0.6f * c.scale, c.z, yaw = c.yaw, scale = c.scale)
             c.model.animate("die", c.t, loop = false)
             if (sink >= 1f) {
+                models.setTint(c.model, 1f, 1f, 1f)
                 models.release(c.model)
                 it.remove()
             }
@@ -2037,15 +1947,25 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun syncProjectiles(alpha: Float) {
         val g = game
+        val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
         val alive = HashSet<Int>()
         for (p in g.projectiles) {
             if (!p.alive) continue
             alive += p.id
             val m = projectileVisuals.getOrPut(p.id) {
-                when (p.visual) {
-                    "frost", "brazier" -> meshPiece("shot-${p.visual}") { TowerArt.shot(this, p.visual) }
-                    "catapult" -> modelPiece("boulder", 16)
-                    else -> modelPiece("arrow", 16)
+                if (visualEra == Era.MEDIEVAL) {
+                    when (p.visual) {
+                        "frost", "brazier" -> meshPiece("shot-${p.visual}") { TowerArt.shot(this, p.visual) }
+                        "catapult" -> modelPiece("boulder", 16)
+                        else -> modelPiece("arrow", 16)
+                    }
+                } else {
+                    val mat = when {
+                        visualEra == Era.CYBERPUNK -> arkGlowMi
+                        p.visual == "frost" -> crystalTowerMaterial
+                        else -> metalTowerMaterial
+                    }
+                    meshPiece("shot-${visualEra.name}-${p.visual}", mat) { TowerArt.eraShot(this, visualEra, p.visual) }
                 }
             }
             val x = p.prevX + (p.x - p.prevX) * alpha
@@ -2053,30 +1973,57 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val (_, h1) = projectileHeights(p.visual)
             val owner = g.structures[p.ownerId]
             val h0 = owner?.let { structureVisuals[it.id]?.headY?.plus(0.25f) } ?: 0.5f
-            val arc = when (p.visual) {
-                "catapult" -> 2.4f
-                "brazier" -> 0.65f
-                "archer", "frost" -> 0.5f
+            val arc = when {
+                visualEra == Era.CYBERPUNK && p.visual != "catapult" -> 0.08f
+                p.visual == "catapult" -> if (visualEra == Era.MODERN) 1.7f else 2.4f
+                p.visual == "brazier" -> 0.65f
+                p.visual == "archer" || p.visual == "frost" -> if (visualEra.index >= Era.INDUSTRIAL.index) 0.18f else 0.5f
                 else -> 0.15f
             }
             val t = p.progress.coerceIn(0f, 1f)
             val y = h0 + (h1 - h0) * t + arc * 4f * t * (1f - t)
             val slope = ((h1 - h0) + arc * 4f * (1f - 2f * t)) / max(0.5f, p.totalDist)
             val yaw = atan2(p.tx - p.x, p.ty - p.y) + ARROW_YAW_OFFSET
-            val scale = when (p.visual) {
-                "ballista" -> 1.6f
-                "repeater" -> 1.18f
+            val scale = when {
+                visualEra != Era.MEDIEVAL && p.visual == "ballista" -> 1.25f
+                p.visual == "ballista" -> 1.6f
+                p.visual == "repeater" -> 1.18f
                 else -> 1f
             }
             r3d.setTransform(m.root, x, y, z, yaw = yaw, pitch = -atan2(slope, 1f), scale = scale)
-            // Faint trails behind every shot.
-            if (simulating && Random.nextFloat() < 0.4f && fx.freeCount(true) > 40) {
-                when (p.visual) {
-                    "frost" -> fx.mote(x, y, z, TowerArt.ICE, size = 0.045f, life = 0.3f, glowIntensity = 2.4f)
-                    "brazier" -> fx.mote(x, y, z, TowerArt.FIRE, size = 0.05f, life = 0.3f, glowIntensity = 3f, rise = 0.4f)
-                    "catapult" -> fx.mote(x, y, z, 0xB8A080, size = 0.05f, life = 0.35f, glowIntensity = 1.1f)
-                    "ballista", "repeater" -> fx.mote(x, y, z, 0xDDE6FF, size = 0.025f, life = 0.18f)
-                    else -> fx.mote(x, y, z, 0xFFF0C8, size = 0.02f, life = 0.15f, glowIntensity = 1.5f)
+            // Era-specific projectile trails.
+            if (simulating && Random.nextFloat() < (if (visualEra == Era.CYBERPUNK) 0.65f else 0.42f) && fx.freeCount(true) > 40) {
+                when (visualEra) {
+                    Era.MEDIEVAL -> when (p.visual) {
+                        "frost" -> fx.mote(x, y, z, TowerArt.ICE, size = 0.045f, life = 0.3f, glowIntensity = 2.4f)
+                        "brazier" -> fx.mote(x, y, z, TowerArt.FIRE, size = 0.05f, life = 0.3f, glowIntensity = 3f, rise = 0.4f)
+                        "catapult" -> fx.mote(x, y, z, 0xB8A080, size = 0.05f, life = 0.35f, glowIntensity = 1.1f)
+                        "ballista", "repeater" -> fx.mote(x, y, z, 0xDDE6FF, size = 0.025f, life = 0.18f)
+                        else -> fx.mote(x, y, z, 0xFFF0C8, size = 0.02f, life = 0.15f, glowIntensity = 1.5f)
+                    }
+                    Era.GUNPOWDER -> when (p.visual) {
+                        "frost" -> fx.mote(x, y, z, TowerArt.ICE, size = 0.045f, life = 0.3f, glowIntensity = 2.4f)
+                        "brazier" -> fx.mote(x, y, z, TowerArt.FIRE, size = 0.055f, life = 0.32f, glowIntensity = 3f, rise = 0.5f)
+                        else -> fx.mote(x, y, z, 0xD8D4CC, size = if (p.visual == "catapult") 0.065f else 0.035f, life = 0.38f, glowIntensity = 1.2f, rise = 0.3f)
+                    }
+                    Era.INDUSTRIAL -> when (p.visual) {
+                        "frost" -> fx.mote(x, y, z, TowerArt.ICE, size = 0.045f, life = 0.3f, glowIntensity = 2.4f)
+                        "brazier" -> fx.mote(x, y, z, 0xFF7B29, size = 0.05f, life = 0.3f, glowIntensity = 3.2f, rise = 0.4f)
+                        "catapult", "ballista" -> fx.mote(x, y, z, 0xFFB866, size = 0.05f, life = 0.32f, glowIntensity = 2.2f, rise = 0.2f)
+                        else -> fx.mote(x, y, z, 0xFFE69C, size = 0.028f, life = 0.18f, glowIntensity = 2.2f)
+                    }
+                    Era.MODERN -> when (p.visual) {
+                        "frost" -> fx.mote(x, y, z, 0x4FD1C5, size = 0.045f, life = 0.28f, glowIntensity = 2.6f)
+                        "catapult", "ballista" -> fx.mote(x, y, z, 0xE8F1F8, size = 0.06f, life = 0.42f, glowIntensity = 1.9f, rise = 0.25f)
+                        "brazier" -> fx.mote(x, y, z, 0xFF8C42, size = 0.05f, life = 0.32f, glowIntensity = 3.1f, rise = 0.35f)
+                        else -> fx.mote(x, y, z, 0x4FD1C5, size = 0.03f, life = 0.2f, glowIntensity = 2.5f)
+                    }
+                    Era.CYBERPUNK -> when (p.visual) {
+                        "catapult" -> fx.mote(x, y, z, 0xD946EF, size = 0.065f, life = 0.35f, glowIntensity = 3.5f)
+                        "brazier" -> fx.mote(x, y, z, 0xFF4D94, size = 0.055f, life = 0.32f, glowIntensity = 3.4f, rise = 0.25f)
+                        "frost" -> fx.mote(x, y, z, 0x38BDF8, size = 0.05f, life = 0.3f, glowIntensity = 3.2f)
+                        else -> fx.mote(x, y, z, if (p.visual == "ballista") 0xF0ABFC else 0x38BDF8, size = 0.038f, life = 0.22f, glowIntensity = 3.4f)
+                    }
                 }
             }
         }
@@ -2771,61 +2718,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         return tMin
     }
 
-    // Camera feel: yaw chosen by the player, pan velocity for a short glide after the finger lifts.
-    private var gameYaw by mutableFloatStateOf(0f)
-    private var panVelX = 0f
-    private var panVelZ = 0f
-    private var lastPanNanos = 0L
+    // ------------------------------------------------------------ camera & realm view (delegated to CameraController)
 
-    fun onPan(centroidX: Float, centroidY: Float, dx: Float, dy: Float) {
-        val a = r3d.screenToGround(centroidX, centroidY) ?: return
-        val b = r3d.screenToGround(centroidX + dx, centroidY + dy) ?: return
-        val mx = -(b[0] - a[0])
-        val mz = -(b[2] - a[2])
-        moveCamera(mx, mz)
-        val now = System.nanoTime()
-        val dt = ((now - lastPanNanos) / 1e9f).coerceIn(1f / 120f, 0.1f)
-        // Smoothed velocity so a quick flick keeps gliding.
-        panVelX = panVelX * 0.5f + (mx / dt) * 0.5f
-        panVelZ = panVelZ * 0.5f + (mz / dt) * 0.5f
-        lastPanNanos = now
-    }
-
-    private fun moveCamera(mx: Float, mz: Float) {
-        val (w, h) = if (r3d.showingRealm) RealmView.widthUnits to RealmView.heightUnits else game.width.toFloat() to game.height.toFloat()
-        r3d.camTargetX = (r3d.camTargetX + mx).coerceIn(0f, w)
-        r3d.camTargetZ = (r3d.camTargetZ + mz).coerceIn(0f, h)
-    }
-
-    // ------------------------------------------------------------ base <-> realm
-
-    /** Shows the scene that matches the current screen; swaps camera rigs on change. */
-    private fun syncView() {
-        val wantRealm = hud.screen == Screen.WORLD || hud.screen == Screen.CAMPAIGN
-        if (wantRealm == r3d.showingRealm) return
-        val from = if (r3d.showingRealm) realmRig else baseRig
-        from.x = r3d.camTargetX; from.z = r3d.camTargetZ; from.dist = zoomTo ?: r3d.camDistance; from.yaw = gameYaw
-        r3d.showRealm(wantRealm)
-        panVelX = 0f; panVelZ = 0f
-        zoomOverscroll = 0f
-        val to = if (wantRealm) realmRig else baseRig
-        if (wantRealm) {
-            if (hud.screen == Screen.WORLD && (to.x == 0f && to.z == 0f || hud.realmSel == null)) {
-                // Rise above your own capital.
-                to.x = RealmView.cellCenter(campaign.world.home.first) + 4f
-                to.z = RealmView.cellCenter(campaign.world.home.second)
-            }
-            r3d.camDistance = 14f
-            zoomTo = to.dist.coerceIn(30f, RealmView.MAX_DIST)
-        } else {
-            r3d.camDistance = MAX_ZOOM
-            zoomTo = to.dist.coerceIn(MIN_ZOOM, MAX_ZOOM - 4f)
-        }
-        r3d.camTargetX = to.x; r3d.camTargetZ = to.z
-        gameYaw = to.yaw
-        r3d.camYawDeg = to.yaw
-        applyZoomPitch()
-    }
+    fun onPan(centroidX: Float, centroidY: Float, dx: Float, dy: Float) =
+        cam.onPan(game, centroidX, centroidY, dx, dy)
 
     /** Rise from the base to the 3D realm. */
     fun openRealm() {
@@ -2839,70 +2735,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     /** Moves the realm camera to a cell (e.g. a report or a landmark). */
-    fun focusRealmCell(x: Int, y: Int) {
-        r3d.camTargetX = RealmView.cellCenter(x)
-        r3d.camTargetZ = RealmView.cellCenter(y)
-    }
+    fun focusRealmCell(x: Int, y: Int) = cam.focusRealmCell(x, y)
 
-    /** Continues the pan after release, slowing down quickly. */
-    private fun glide(dt: Float) {
-        if (System.nanoTime() - lastPanNanos < 60_000_000L) return
-        val speed = sqrt(panVelX * panVelX + panVelZ * panVelZ)
-        if (speed < 0.05f) {
-            panVelX = 0f; panVelZ = 0f
-            return
-        }
-        moveCamera(panVelX * dt, panVelZ * dt)
-        val decay = kotlin.math.exp(-5f * dt)
-        panVelX *= decay
-        panVelZ *= decay
-    }
-
-    fun onZoom(factor: Float) {
-        zoomTo = null
-        val want = r3d.camDistance / factor
-        if (r3d.showingRealm) {
-            r3d.camDistance = want.coerceIn(RealmView.MIN_DIST, RealmView.MAX_DIST)
-            // Pinching in further over your own capital drops you into the base.
-            val hx = RealmView.cellCenter(campaign.world.home.first) - r3d.camTargetX
-            val hz = RealmView.cellCenter(campaign.world.home.second) - r3d.camTargetZ
-            val overHome = hx * hx + hz * hz < 36f && hud.screen == Screen.WORLD
-            zoomOverscroll = if (want < RealmView.MIN_DIST && overHome) zoomOverscroll + (RealmView.MIN_DIST - want) else 0f
-            if (zoomOverscroll > 2.5f) openBase()
-        } else {
-            r3d.camDistance = want.coerceIn(MIN_ZOOM, MAX_ZOOM)
-            // Pinching out past the furthest zoom rises into the realm.
-            zoomOverscroll = if (want > MAX_ZOOM) zoomOverscroll + (want - MAX_ZOOM) else 0f
-            if (zoomOverscroll > 5f) openRealm()
-        }
-        applyZoomPitch()
-    }
-
-    /** Look more top-down when zoomed out, low and cinematic when zoomed in. */
-    private fun applyZoomPitch() {
-        if (r3d.showingRealm) {
-            val f = ((r3d.camDistance - RealmView.MIN_DIST) / (RealmView.MAX_DIST - RealmView.MIN_DIST)).coerceIn(0f, 1f)
-            r3d.camPitchDeg = 36f + f * 26f
-        } else {
-            val f = ((r3d.camDistance - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)).coerceIn(0f, 1f)
-            r3d.camPitchDeg = 30f + f * 32f
-        }
-    }
+    fun onZoom(factor: Float) = cam.onZoom(factor, hud.screen, campaign, ::openBase, ::openRealm)
 
     /** Two-finger twist rotates the view around the point you're looking at. */
-    fun onRotate(degrees: Float) {
-        gameYaw = (gameYaw - degrees + 360f) % 360f
-        panVelX = 0f; panVelZ = 0f
-    }
+    fun onRotate(degrees: Float) = cam.onRotate(degrees)
 
     /** Back to the default north-up view. */
-    fun resetCameraRotation() {
-        gameYaw = 0f
-        panVelX = 0f
-        panVelZ = 0f
-    }
+    fun resetCameraRotation() = cam.resetRotation()
 
-    val cameraRotated: Boolean get() = gameYaw in 3f..357f
+    val cameraRotated: Boolean get() = cam.isRotated
 
     private fun placeAt(defId: String, tx: Int, ty: Int) {
         val result = act(Command.Place(defId, tx, ty))
@@ -3062,8 +2905,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         const val RACE_KILLS_PER_SQUAD = 6
         const val UNIT_VISUAL_SCALE = 0.8f
         const val TROOP_SCALE = 0.72f
-        const val MIN_ZOOM = 6f
-        const val MAX_ZOOM = 34f
         const val WATER_LEVEL = -0.17f
         /** Dedicated coastal launchpad position behind the Keep for The Orbital Ark megastructure. */
         const val ARK_X = 27.4f

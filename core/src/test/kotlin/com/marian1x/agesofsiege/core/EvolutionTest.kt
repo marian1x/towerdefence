@@ -124,7 +124,7 @@ class EvolutionTest {
         assertTrue(camp.canFoundColony(x2, y2).first)
         assertEquals(CommandResult.Ok, camp.foundColony(x2, y2, ColonyFocus.RESEARCH))
         assertEquals(2, camp.evolution.colonies.size)
-        assertTrue(camp.evolution.colonyResearchIncomeMult > 1.09f)
+        assertTrue(camp.evolution.colonyResearchIncomeMult >= 1.079f)
 
         // Save/load preserves colonies and bonuses.
         val json = camp.toSave().toJson()
@@ -134,5 +134,46 @@ class EvolutionTest {
         assertEquals(2, restored.evolution.colonies[0].level)
         assertEquals(ColonyFocus.RESEARCH, restored.evolution.colonies[1].focus)
         assertEquals(camp.base.armyCap(), restored.base.armyCap())
+    }
+
+    @Test
+    fun economyStaysBoundedAndRivalRubberBandsOnEraAdvance() {
+        // 1) Additive income multiplier prevents multiplicative late-game snowball.
+        val maxEvo = EvolutionState(
+            era = Era.CYBERPUNK,
+            arkStage = 5,
+            galaxy = 1,
+            colonies = (1..5).map { Colony(it, "City $it", it, 1, ColonyFocus.RESEARCH, level = 5) }.toMutableList(),
+        )
+        // 1.0 + 1.35 (Cyberpunk) + 0.40 (Ark 5) + 2.00 (25 Research levels * 8%) = 4.75x (well under multiplicative 11.5x).
+        assertEquals(4.75f, maxEvo.totalIncomeMult, 0.01f)
+        assertEquals(2.75f, maxEvo.colonyBaseIncomeMult, 0.01f)
+
+        // 2) Colony founding & upgrade costs scale exponentially.
+        assertTrue(EvolutionContent.colonyFoundCost(4).gold > EvolutionContent.colonyFoundCost(0).gold * 6)
+        val lv1Up = EvolutionContent.colonyUpgradeCost(1)!!.gold
+        val lv4Up = EvolutionContent.colonyUpgradeCost(4)!!.gold
+        assertTrue(lv4Up > lv1Up * 4)
+
+        // 3) Per-minute colony rate stays in the same order of magnitude as the Keep (no 60x per-second bug).
+        val camp = Campaign(123L, CampaignSettings(pace = Pace.STANDARD))
+        camp.base.res.add(Cost(10_000, 10_000, 10_000))
+        val spot = (0 until World.H).flatMap { y -> (0 until World.W).map { x -> x to y } }
+            .first { (x, y) -> camp.canFoundColony(x, y).first }
+        assertEquals(CommandResult.Ok, camp.foundColony(spot.first, spot.second, ColonyFocus.RESOURCE))
+        val goldBefore = camp.base.res.gold
+        // Simulate 10 seconds (300 steps at 30Hz) during PREP.
+        repeat(300) { camp.step() }
+        val goldGained = camp.base.res.gold - goldBefore
+        // Keep (8/min) + Lv.1 Resource Colony (22/min) = 30 gold/min -> ~5 gold in 10 seconds.
+        assertTrue("Expected ~5 gold in 10s, got $goldGained", goldGained in 3.5f..7.5f)
+
+        // 4) Rival defense surges into the new Era when player advances.
+        placeStructures(camp, 16)
+        camp.base.loadFrom(camp.base.toSave().copy(wave = 16))
+        camp.base.res.add(Cost(50_000, 50_000, 50_000))
+        assertEquals(CommandResult.Ok, camp.advanceEra()) // Gunpowder
+        assertTrue(camp.rival.defense >= EvolutionContent.rivalEraDefenseFloor(Era.GUNPOWDER))
+        assertEquals(Era.GUNPOWDER, EvolutionContent.rivalEraFor(camp.rival.defense))
     }
 }

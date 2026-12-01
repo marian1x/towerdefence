@@ -62,11 +62,11 @@ Public endpoint: Tailscale Funnel `ages-of-siege-pi5.tail20b2a.ts.net:443` → `
 ## 3-Pillar Product Vision — "Something for Every Player"
 Ages of Siege aims to serve all playstyles — from a 5-minute offline tram ride to a multi-month competitive online season:
 
-### Pillar 1 — Quick Play & Mini-Games (100% Offline, Bite-Sized Fun)
-Designed for commutes (train/tram), flights (no internet), or quick skill tests:
+### Pillar 1 — Quick Play & Mini-Games (100% Offline, Bite-Sized Time-Killers)
+Designed for commutes (train/tram), flights (no internet), or relaxing 1–3 minute breaks:
 - **Campaign Battles** (5–10 min tactical TD levels across biomes & chapters)
 - **Daily Challenge & Endless Mode**
-- **Tactical Mini-Games (planned):** Fast 2–4 minute skill challenges (e.g., *Last Stand* / fixed-gold puzzle wave, *Maze Master* pathing challenge, *Boss Rush*, *Volley Sniper* / artillery challenge) playable completely offline.
+- **Time-Killer Arcade Mini-Games (planned — Evo Phase 3):** Low-friction, high-satisfaction 1–3 minute modes that don't burn brain cells and always feel rewarding to finish (e.g., *Artillery Barrage* tap-to-blast wave crusher, *Gold Rush* goblin/chest smasher, *Turbo Merge* rapid power-up rampage) playable 100% offline.
 
 ### Pillar 2 — Offline Evolution Mode (vs AI, Pauses When Closed)
 Full multi-era empire & city evolution against smart AI lords and NPC realms, **100% playable offline**:
@@ -88,14 +88,18 @@ Long-term competitive multiplayer mode combining **Travian-style persistent worl
 - **Endgame Climax — The Orbital Ark (Locked Decision, 2026-12-01):** Instead of destructive weapons, the ultimate win condition is constructing and defending a monumental 5-stage **Orbital Ark** megastructure in the Cyberpunk Age (`Orbital Launchpad` → `Quantum Core & Hull` → `Biosphere Megadome` → `Hyperdrive Array` → `Ignition & Galaxy Launch`). Completing Stage 5 launches the Ark to a **new Galaxy**, crowning the Season Winner and beginning the next Season with fresh galactic challenges (new season themes & mechanics can be defined over the following months while the current server runs).
 - **Technical Foundation:** Built on the deterministic `:core` simulation + authoritative Kotlin `:gameserver` (first tested on Pi, later scaled to cloud).
 
-### Evolution Mode & Glitch-Fix Implementation Plan
+### Evolution Mode & Engineering Implementation Plan
 | Phase | Content | Status |
 |---|---|---|
 | **Fix Pass (build-17)** | Fix `build-16` 3D map glitches (revert 2-cascade shadow seams, clean single-tile gate approaches without interior overlap, flat non-z-fighting build grid & raised ground overlays, stable 4-slot dynamic point lights); compact Battle HUD (`WaveBanner`, `BuildBar`, `AbilityBar`, `SelectionPanel`, collapsible placement bar while confirming a tile, subtler path lines) | ✅ |
 | **Evo Phase 1 — Multi-Era Core, Offline Evolution & Orbital Ark** | `core/Evolution.kt` (`Era`: Medieval → Gunpowder → Industrial → Modern → Cyberpunk, era damage/range/troop/production multipliers, era-themed tower & troop names, 5-stage `OrbitalArkStage`, Galaxy Prestige loop, frontier outpost tribute); Offline Evolution vs AI (pauses completely when app closes) wired into `Campaign`, `BaseGame`, `GameController`, `EvolutionDialog`, `WorldMap`, `ArmyPanel` & era-reactive 3D lighting/biome atmospheres + `EvolutionTest` | ✅ |
 | **Fix Pass & Evo Phase 2 (build-18)** | Fix `build-17` Volley map-freeze bug (always-in-frustum `anchorPointLight` + `prewarmMaterials()` in `Renderer3D.kt` eliminating 2–3s mid-battle `VARIANT_DYNAMIC_LIGHTING` shader stalls -> 0 skipped frames; guard `volleyEntity`/`tarEntities` with `volleyShown`/`tarShown`); Multi-City Expansion (`Colony` & `ColonyFocus` Resource/Military/Research up to Lv.5, Era-scaled city cap 1→5, 3D Colonies on `RealmView`, founding/upgrading in `WorldMap` & `EvolutionDialog`); distinct 3D Era architecture details (`TowerArt.eraDetail`) & visible 3D **Orbital Ark** megastructure (`TowerArt.orbitalArkBody`/`orbitalArkGlow`) rising Stages 0→5 behind the Keep + `EvolutionTest`; independent review handoff in `docs/CLAUDE_HANDOFF.md` | ✅ |
-| **Evo Phase 3 — Quick Mini-Games (Offline)** | Bite-sized 2–4 min offline skill challenges for flights & commutes (*Last Stand* fixed-gold puzzle, *Maze Master* pathing challenge, *Boss Rush*, *Volley Sniper*) | ⬜ |
-| **Evo Phase 4 — Online Evolution Persistent Server** | Multi-month Travian-style server on `:gameserver` (PostgreSQL/SQLite persistence, server-authoritative resource ticks, alliances, PvP/NPC city conquest, offline base defense replay, seasonal Orbital Ark race & Galaxy II migration) | ⬜ |
+| **Audit Pass 1 — Economy Rebalance & Rival Scaling (build-19)** | Fix per-second vs per-minute unit mismatch on colonies & outposts (`Campaign.step`), switch empire income bonuses from multiplicative snowball to additive (`EvolutionState.totalIncomeMult`), exponential colony founding/upgrade costs, Rival AI era rubber-banding on player Era advance, and automated economy balance test in `EvolutionTest` | ✅ |
+| **Audit Pass 2 — 60fps Mid-Range Performance (build-19)** | Filament `dynamicResolutionOptions`, stop redundant MSAA 4x + FXAA (High = MSAA 2x only, Low = FXAA only), disable shadows on particles & keep pooled particles/shockwaves permanently attached to `Scene` (scale-0 hide instead of add/remove churn in `Fx.kt`), eliminate per-frame array allocations in `Renderer3D` (`eye`/`basis`/`screenRay`/`screenToGround`) | ✅ |
+| **Audit Pass 3 — Era 3D Projectiles, VFX & Enemies (build-19)** | Era-specific 3D projectiles & glowing trails (arrows → cannonballs/musket balls → shells → guided rockets → neon lasers/plasma), era-tinted raiders & drones in Evolution Mode, Cyberpunk night-neon atmosphere polish, and Era-advance camera/FX celebration | ✅ |
+| **Audit Pass 4 — Incremental `GameController` Refactor (build-19)** | Extract focused subsystems (`LightingController`, `CameraController`) out of `GameController.kt` (~3,100 lines) to reduce complexity without breaking gameplay | ✅ |
+| **Evo Phase 3 — Time-Killer Offline Mini-Games** | Relaxing, high-satisfaction 1–3 min offline arcade modes (low brain load, juicy rewards: *Artillery Barrage*, *Gold Rush* smasher, *Turbo Rampage*) instead of heavy puzzles | ⬜ |
+| **Evo Phase 4 — Online Evolution Persistent Server** | Multi-month Travian-style server on `:gameserver` (PostgreSQL/SQLite persistence, lazy timestamp resource evaluation, alliances, PvP/NPC city conquest, deterministic offline base defense 3D replay, seasonal Orbital Ark race & Galaxy II migration) | ⬜ |
 
 ## Commercial polish & visual overhaul (approved 2026-12-01)
 Goal: elevate UI, 3D graphics/VFX, and gameplay depth to Google Play commercial quality before starting Evolution Mode.

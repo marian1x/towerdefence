@@ -100,6 +100,112 @@ internal object TowerArt {
         }
     }
 
+    /** Era-specific 3D projectile meshes for Evolution Mode (Gunpowder -> Cyberpunk). */
+    fun eraShot(builder: MeshBuilder, era: Era, visual: String) = with(builder) {
+        when (era) {
+            Era.MEDIEVAL -> shot(this, visual)
+            Era.GUNPOWDER -> when (visual) {
+                "catapult", "ballista" -> {
+                    // Cast-iron cannonball with burning fuse spark.
+                    ico(0.145f, 0x282C34, 1)
+                    ico(0.055f, FIRE, 0, cy = 0.11f)
+                }
+                "frost" -> {
+                    // Alchemical frost flask with bronze neck.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    crystal(this, 0.095f, -0.12f, 0.18f)
+                    prism(6, 0.055f, 0.055f, -0.17f, -0.10f, BRONZE)
+                }
+                "brazier" -> {
+                    ico(0.135f, 0xFF6B24, 0, squashY = 0.9f)
+                    ico(0.075f, 0xFFE680, 0, cy = 0.02f)
+                }
+                else -> {
+                    // Musket / volley-gun lead shot with bright muzzle core.
+                    ico(0.07f, 0x3E4450, 0)
+                    ico(0.048f, 0xFFE69C, 0)
+                }
+            }
+            Era.INDUSTRIAL -> when (visual) {
+                "catapult", "ballista" -> {
+                    // Brass & steel artillery shell oriented along flight axis.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(8, 0.09f, 0.085f, -0.18f, 0.08f, 0x3D4652, BRASS)
+                    cone(8, 0.085f, 0.08f, 0.24f, BRASS)
+                }
+                "frost" -> {
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(6, 0.075f, 0.075f, -0.14f, 0.14f, ICE, 0x607488)
+                }
+                "brazier" -> {
+                    ico(0.125f, 0xFF7B29, 0)
+                    ico(0.08f, 0xFFF099, 0)
+                }
+                else -> {
+                    // High-velocity brass Gatling tracer slug.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(6, 0.042f, 0.036f, -0.15f, 0.10f, BRASS, 0xFFE69C)
+                    cone(6, 0.036f, 0.10f, 0.19f, 0xFFE69C)
+                }
+            }
+            Era.MODERN -> when (visual) {
+                "catapult", "ballista" -> {
+                    // Guided missile with white fuselage, crimson warhead & tail fins.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(8, 0.072f, 0.068f, -0.22f, 0.12f, 0xE2E8F0, 0x94A3B8)
+                    cone(8, 0.068f, 0.12f, 0.28f, 0xEF4444)
+                    box(-0.14f, -0.22f, -0.015f, 0.14f, -0.10f, 0.015f, 0x475569)
+                    box(-0.015f, -0.22f, -0.14f, 0.015f, -0.10f, 0.14f, 0x475569)
+                    ico(0.055f, 0xFF8C42, 0, cy = -0.24f)
+                }
+                "frost" -> {
+                    // Stasis EMP pod.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(8, 0.07f, 0.07f, -0.12f, 0.12f, 0x2B3844, 0x4FD1C5)
+                    ico(0.065f, 0x4FD1C5, 0, cy = 0.12f)
+                }
+                "brazier" -> {
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(8, 0.068f, 0.062f, -0.18f, 0.10f, 0x334155, 0xFF6B24)
+                    cone(8, 0.062f, 0.10f, 0.22f, 0xFF8C42)
+                }
+                else -> {
+                    // Autocannon / Phalanx tracer dart.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(6, 0.038f, 0.032f, -0.18f, 0.16f, 0x4FD1C5, 0xEAF8FF)
+                }
+            }
+            Era.CYBERPUNK -> when (visual) {
+                "catapult" -> {
+                    // Plasma artillery sphere (magenta outer shell + bright cyan core).
+                    ico(0.165f, 0xD946EF, 1)
+                    ico(0.095f, 0x38BDF8, 0)
+                }
+                "ballista" -> {
+                    // Railgun hyper-bolt (elongated cyan/magenta plasma lance).
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(6, 0.055f, 0.048f, -0.34f, 0.34f, 0x38BDF8, 0xEAF8FF)
+                    prism(6, 0.085f, 0.075f, -0.14f, 0.14f, 0xD946EF)
+                }
+                "frost" -> {
+                    // EMP disruption orb.
+                    ico(0.125f, 0x38BDF8, 1)
+                    ico(0.075f, 0xEAF8FF, 0)
+                }
+                "brazier" -> {
+                    // Solar plasma bolt.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(6, 0.068f, 0.055f, -0.24f, 0.24f, 0xFF4D94, 0xFFD859)
+                }
+                else -> {
+                    // Pulse laser / nano-swarm neon bolt.
+                    rotateX(MeshBuilder.TAU / 4f)
+                    prism(6, 0.04f, 0.035f, -0.26f, 0.26f, 0x38BDF8, 0xF0ABFC)
+                }
+            }
+        }
+    }
+
     /** Entrance flags sit at the island edge, clear of buildable tiles. */
     fun gates(builder: MeshBuilder, gates: List<Pair<Int, Int>>, allOpen: Boolean = false, width: Int = 26, height: Int = 16) = with(builder) {
         for ((index, gate) in gates.withIndex()) {

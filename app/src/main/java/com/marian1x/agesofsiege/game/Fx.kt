@@ -39,13 +39,19 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         repeat(24) {
             val mi = r.litInstance(0xFFFFFF, r.ghostMaterial, 0.75f)
             val e = r.createRenderable(ringMesh, mi, shadows = false)
+            r.setTransform(e, 0f, -50f, 0f, scale = 0f)
+            r.scene.addEntity(e)
             wavePool += Wave(e, mi)
         }
     }
 
     private fun make(glow: Boolean): P {
         val mi = r.litInstance(0xFFFFFF, if (glow) r.glowMaterial else r.litMaterial)
-        val e = r.createRenderable(cube, mi, shadows = !glow)
+        // Particles never cast shadows (saves shadow-pass draw calls) and stay permanently attached
+        // to the scene parked at scale 0 when inactive (avoids per-spawn scene.addEntity/remove churn).
+        val e = r.createRenderable(cube, mi, shadows = false)
+        r.setTransform(e, 0f, -50f, 0f, scale = 0f)
+        r.scene.addEntity(e)
         return P(e, mi, glow)
     }
 
@@ -53,7 +59,6 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         val pool = if (glow) glowPool else litPool
         val p = pool.firstOrNull { !it.active } ?: return null
         p.active = true
-        r.scene.addEntity(p.entity)
         return p
     }
 
@@ -67,7 +72,6 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         w.maxLife = life; w.life = life
         r.setTint(w.mi, color, 0.85f)
         r.setTransform(w.entity, x, y, z, scale = 0.15f)
-        r.scene.addEntity(w.entity)
     }
 
     fun burst(
@@ -92,6 +96,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
             p.grow = grow
             r.setTint(p.mi, varyColor(color))
             p.mi.setParameter("flash", glowIntensity - 1f)
+            r.setTransform(p.entity, x, y, z, yaw = p.spin, scale = p.size)
         }
     }
 
@@ -106,6 +111,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
             p.size = size; p.gravity = 0f; p.spin = 0f; p.grow = false
             r.setTint(p.mi, color)
             p.mi.setParameter("flash", glowIntensity - 1f)
+            r.setTransform(p.entity, p.x, p.y, p.z, scale = size)
         }
     }
 
@@ -118,6 +124,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         p.size = size; p.gravity = 0f; p.spin = 0f; p.grow = false
         r.setTint(p.mi, color)
         p.mi.setParameter("flash", glowIntensity - 1f)
+        r.setTransform(p.entity, x, y, z, scale = size)
     }
 
     /** Weather: drifting particles (snow, ash, embers, fireflies). */
@@ -129,6 +136,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         p.size = size; p.gravity = 0f; p.spin = rnd.nextFloat() * 6f; p.grow = false
         r.setTint(p.mi, color)
         p.mi.setParameter("flash", glowIntensity - 1f)
+        r.setTransform(p.entity, x, y, z, yaw = p.spin, scale = size)
     }
 
     /** Free particles left in a pool (weather stays polite when the battle needs sparks). */
@@ -148,7 +156,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
             p.life -= dt
             if (p.life <= 0f || p.y < -0.5f) {
                 p.active = false
-                r.scene.remove(p.entity)
+                r.setTransform(p.entity, 0f, -50f, 0f, scale = 0f)
                 continue
             }
             p.vy -= p.gravity * dt
@@ -166,7 +174,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
             w.life -= dt
             if (w.life <= 0f) {
                 w.active = false
-                r.scene.remove(w.entity)
+                r.setTransform(w.entity, 0f, -50f, 0f, scale = 0f)
                 continue
             }
             val p = 1f - (w.life / w.maxLife).coerceIn(0f, 1f)
@@ -181,11 +189,11 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
     fun clear() {
         for (pool in arrayOf(litPool, glowPool)) for (p in pool) if (p.active) {
             p.active = false
-            r.scene.remove(p.entity)
+            r.setTransform(p.entity, 0f, -50f, 0f, scale = 0f)
         }
         for (w in wavePool) if (w.active) {
             w.active = false
-            r.scene.remove(w.entity)
+            r.setTransform(w.entity, 0f, -50f, 0f, scale = 0f)
         }
     }
 }

@@ -470,9 +470,17 @@ class Renderer3D(context: Context) {
         }
         view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply {
             enabled = true
-            sampleCount = 4
+            sampleCount = 2
         }
-        view.antiAliasing = View.AntiAliasing.FXAA
+        // Avoid redundant MSAA + FXAA double anti-aliasing on High quality; Low quality switches to FXAA-only.
+        view.antiAliasing = View.AntiAliasing.NONE
+        view.dynamicResolutionOptions = view.dynamicResolutionOptions.apply {
+            enabled = true
+            homogeneousScaling = true
+            minScale = 0.72f
+            maxScale = 0.90f
+            quality = View.QualityLevel.MEDIUM
+        }
         view.vignetteOptions = view.vignetteOptions.apply {
             enabled = true
             midPoint = 0.55f
@@ -530,11 +538,22 @@ class Renderer3D(context: Context) {
         }
     }
 
-    /** High = ambient occlusion, bloom and MSAA on; Low = faster for older phones. */
+    /** High = ambient occlusion, bloom and MSAA 2x (no redundant FXAA); Low = FXAA + lower dynamic resolution. */
     fun setQuality(high: Boolean) {
         view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { enabled = high }
         view.bloomOptions = view.bloomOptions.apply { enabled = high }
-        view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply { enabled = high }
+        view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply {
+            enabled = high
+            sampleCount = if (high) 2 else 1
+        }
+        view.antiAliasing = if (high) View.AntiAliasing.NONE else View.AntiAliasing.FXAA
+        view.dynamicResolutionOptions = view.dynamicResolutionOptions.apply {
+            enabled = true
+            homogeneousScaling = true
+            minScale = if (high) 0.72f else 0.62f
+            maxScale = if (high) 0.90f else 0.80f
+            quality = if (high) View.QualityLevel.MEDIUM else View.QualityLevel.LOW
+        }
     }
 
     fun litInstance(color: Int, material: Material = litMaterial, alpha: Float = 1f): MaterialInstance {
@@ -661,18 +680,28 @@ class Renderer3D(context: Context) {
 
     // ------------------------------------------------------------ camera
 
+    // Pre-allocated camera scratch buffers (eliminates per-frame GC churn in WorldOverlay & panning).
+    private val eyeBuf = FloatArray(3)
+    private val fwdBuf = FloatArray(3)
+    private val rightBuf = FloatArray(3)
+    private val upBuf = FloatArray(3)
+    private val basisBuf = arrayOf(eyeBuf, fwdBuf, rightBuf, upBuf)
+    private val rayBuf = FloatArray(6)
+    private var basisValid = false
+    private val tanHalfCache = tan(Math.toRadians(fovDeg / 2)).toFloat()
+
     fun eye(): FloatArray {
         val pitch = Math.toRadians(camPitchDeg.toDouble()).toFloat()
         val yaw = Math.toRadians(camYawDeg.toDouble()).toFloat()
         val horiz = camDistance * cos(pitch)
-        return floatArrayOf(
-            camTargetX + horiz * sin(yaw),
-            camDistance * sin(pitch),
-            camTargetZ + horiz * cos(yaw),
-        )
+        eyeBuf[0] = camTargetX + horiz * sin(yaw)
+        eyeBuf[1] = camDistance * sin(pitch)
+        eyeBuf[2] = camTargetZ + horiz * cos(yaw)
+        return eyeBuf
     }
 
     fun updateCamera() {
+        basisValid = false
         val e = eye()
         val s = shake.toDouble()
         camera.lookAt(
@@ -692,42 +721,51 @@ class Renderer3D(context: Context) {
         val e = eye()
         var fx = camTargetX - e[0]; var fy = -e[1]; var fz = camTargetZ - e[2]
         val fl = sqrt(fx * fx + fy * fy + fz * fz); fx /= fl; fy /= fl; fz /= fl
+        fwdBuf[0] = fx; fwdBuf[1] = fy; fwdBuf[2] = fz
         // right = forward x up(0,1,0)
-        var rx = -fz; val ry = 0f; var rz = fx
+        var rx = -fz; var rz = fx
         val rl = sqrt(rx * rx + rz * rz); rx /= rl; rz /= rl
+        rightBuf[0] = rx; rightBuf[1] = 0f; rightBuf[2] = rz
         // up = right x forward
-        val ux = ry * fz - rz * fy; val uy = rz * fx - rx * fz; val uz = rx * fy - ry * fx
-        return arrayOf(e, floatArrayOf(fx, fy, fz), floatArrayOf(rx, ry, rz), floatArrayOf(ux, uy, uz))
+        upBuf[0] = -rz * fy
+        upBuf[1] = rz * fx - rx * fz
+        upBuf[2] = rx * fy
+        basisValid = true
+        return basisBuf
     }
 
-    /** Screen pixel -> world ray: [ox, oy, oz, dx, dy, dz] (direction not normalized). */
+    /** Screen pixel -> world ray: [ox, oy, oz, dx, dy, dz] (reuses internal buffer). */
     fun screenRay(sx: Float, sy: Float): FloatArray {
-        val (e, f, r, u) = basis()
-        val tanHalf = tan(Math.toRadians(fovDeg / 2)).toFloat()
+        val b = basis()
+        val e = b[0]; val f = b[1]; val r = b[2]; val u = b[3]
+        val tanHalf = tanHalfCache
         val aspect = width.toFloat() / height.coerceAtLeast(1)
         val nx = 2f * sx / width - 1f
         val ny = 1f - 2f * sy / height
-        return floatArrayOf(
-            e[0], e[1], e[2],
-            f[0] + r[0] * nx * tanHalf * aspect + u[0] * ny * tanHalf,
-            f[1] + r[1] * nx * tanHalf * aspect + u[1] * ny * tanHalf,
-            f[2] + r[2] * nx * tanHalf * aspect + u[2] * ny * tanHalf,
-        )
+        rayBuf[0] = e[0]; rayBuf[1] = e[1]; rayBuf[2] = e[2]
+        rayBuf[3] = f[0] + r[0] * nx * tanHalf * aspect + u[0] * ny * tanHalf
+        rayBuf[4] = f[1] + r[1] * nx * tanHalf * aspect + u[1] * ny * tanHalf
+        rayBuf[5] = f[2] + r[2] * nx * tanHalf * aspect + u[2] * ny * tanHalf
+        return rayBuf
     }
 
-    /** Screen pixel -> point on the ground plane (y = planeY). */
-    fun screenToGround(sx: Float, sy: Float, planeY: Float = 0f): FloatArray? {
+    /** Screen pixel -> point on the ground plane (y = planeY). Writes into [out]. */
+    fun screenToGround(sx: Float, sy: Float, planeY: Float = 0f, out: FloatArray = FloatArray(3)): FloatArray? {
         val ray = screenRay(sx, sy)
         val dy = ray[4]
         if (abs(dy) < 1e-5f) return null
         val t = (planeY - ray[1]) / dy
         if (t < 0) return null
-        return floatArrayOf(ray[0] + ray[3] * t, planeY, ray[2] + ray[5] * t)
+        out[0] = ray[0] + ray[3] * t
+        out[1] = planeY
+        out[2] = ray[2] + ray[5] * t
+        return out
     }
 
-    /** World point -> screen pixel; null if behind the camera. */
+    /** World point -> screen pixel; false if behind the camera. */
     fun worldToScreen(x: Float, y: Float, z: Float, out: FloatArray): Boolean {
-        val (e, f, r, u) = basisCache ?: basis().also { basisCache = it }
+        val b = if (basisValid) basisBuf else basis()
+        val e = b[0]; val f = b[1]; val r = b[2]; val u = b[3]
         val vx = x - e[0]; val vy = y - e[1]; val vz = z - e[2]
         val depth = vx * f[0] + vy * f[1] + vz * f[2]
         if (depth <= 0.1f) return false
@@ -740,13 +778,10 @@ class Renderer3D(context: Context) {
         return true
     }
 
-    private var basisCache: Array<FloatArray>? = null
-    private val tanHalfCache = tan(Math.toRadians(fovDeg / 2)).toFloat()
-
     // ------------------------------------------------------------ frame
 
     fun render(frameTimeNanos: Long) {
-        basisCache = null
+        basisValid = false
         updateCamera()
         val sc = swapChain ?: return
         if (!uiHelper.isReadyToRender) return

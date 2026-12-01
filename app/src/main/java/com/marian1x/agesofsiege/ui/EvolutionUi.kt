@@ -105,10 +105,10 @@ fun EvolutionDialog(c: GameController) {
         // Current Era empire multipliers.
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            EraStatPill("TOWER DMG", "${(currentEra.towerDmgMult * evo.arkDefenseMult * evo.colonyTowerDmgMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("TOWER DMG", "${(evo.totalTowerDmgMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
             EraStatPill("RANGE", "${(currentEra.towerRangeMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
             EraStatPill("ARMY", "${(currentEra.troopPowerMult * evo.colonyTroopPowerMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
-            EraStatPill("INCOME", "${(currentEra.productionMult * evo.prestigeProductionMult * evo.colonyResearchIncomeMult * 100).toInt()}%", GoldLight, Modifier.weight(1f))
+            EraStatPill("INCOME", "${(evo.totalIncomeMult * 100).toInt()}%", GoldLight, Modifier.weight(1f))
         }
 
         // Satellite Cities / Multi-City Empire overview.
