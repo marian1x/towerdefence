@@ -331,10 +331,10 @@ fun MainMenu(c: GameController) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (c.hasSave) {
-                    MenuButton("REALM", Modifier.weight(1f), icon = GameIcon.COMPASS) { c.continueGame() }
-                    MenuButton("NEW REALM", Modifier.weight(1f)) { c.hud.overlay = Overlay.NEW_GAME }
+                    MenuButton("EVOLUTION", Modifier.weight(1f), icon = GameIcon.CROWN, badge = "AI") { c.continueGame() }
+                    MenuButton("NEW WORLD", Modifier.weight(1f)) { c.hud.overlay = Overlay.NEW_GAME }
                 } else {
-                    MenuButton("REALM SANDBOX", Modifier.weight(1f), icon = GameIcon.COMPASS) { c.hud.overlay = Overlay.NEW_GAME }
+                    MenuButton("EVOLUTION VS AI", Modifier.weight(1f), icon = GameIcon.CROWN, badge = "OFFLINE") { c.hud.overlay = Overlay.NEW_GAME }
                 }
             }
 
@@ -427,8 +427,12 @@ fun NewGamePanel(c: GameController) {
     var difficulty by remember { mutableStateOf(current.difficulty) }
     var pace by remember { mutableStateOf(current.pace) }
     val back = { c.hud.overlay = if (c.hud.screen == Screen.MENU) Overlay.NONE else Overlay.PAUSE }
-    GameDialog("New Realm", onClose = back) {
-        SectionLabel("Your lord name")
+    GameDialog("Offline Evolution vs AI", onClose = back) {
+        Text(
+            "Evolve from a Medieval fortress to a Cyberpunk megacity and launch The Orbital Ark to conquer new Galaxies. 100% offline — time pauses whenever you close the app.",
+            color = TextDim, fontSize = 12.sp, lineHeight = 16.sp,
+        )
+        SectionLabel("Your commander name")
         OutlinedTextField(
             value = name, onValueChange = { name = it.take(24) }, singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(

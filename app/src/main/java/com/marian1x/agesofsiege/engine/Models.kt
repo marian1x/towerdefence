@@ -323,14 +323,14 @@ object Models {
     }
 
     fun tileMarker(b: MeshBuilder) = with(b) {
-        box(-0.48f, 0.01f, -0.48f, 0.48f, 0.05f, 0.48f, Palette.WHITE)
+        box(-0.47f, 0.048f, -0.47f, 0.47f, 0.078f, 0.47f, Palette.WHITE)
     }
 
     fun ringMesh(b: MeshBuilder) = with(b) {
-        ring(0.96f, 1f, 0.04f, 64, Palette.WHITE)
+        ring(0.96f, 1f, 0.058f, 64, Palette.WHITE)
     }
 
     fun discMesh(b: MeshBuilder) = with(b) {
-        disc(1f, 0.03f, 40, Palette.WHITE)
+        disc(1f, 0.046f, 40, Palette.WHITE)
     }
 }

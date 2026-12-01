@@ -42,11 +42,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.core.Content
+import com.marian1x.agesofsiege.core.Era
+import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.MatchMode
 import com.marian1x.agesofsiege.core.Phase
 import com.marian1x.agesofsiege.core.Poi
 import com.marian1x.agesofsiege.core.PoiKind
 import com.marian1x.agesofsiege.game.GameController
+import com.marian1x.agesofsiege.game.Overlay
 
 /**
  * The realm screen: the 3D realm (rendered by RealmView behind this UI) with camera gestures,
@@ -73,13 +76,19 @@ fun WorldMapScreen(c: GameController) {
         Row(Modifier.fillMaxSize().safeDrawingPadding()) {
             Box(Modifier.weight(1f).fillMaxHeight().padding(10.dp)) {
                 Column(Modifier.align(Alignment.TopStart)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MenuButton("← BASE") { c.openBase() }
-                        Spacer(Modifier.width(10.dp))
                         Text(
-                            "THE REALM", fontFamily = GameFont, fontSize = 22.sp, color = Gold,
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(PanelBg).padding(horizontal = 12.dp, vertical = 4.dp),
+                            "GALAXY ${GameController.roman(camp.evolution.galaxy)} · ${camp.evolution.era.shortLabel.uppercase()}",
+                            fontFamily = GameFont, fontSize = 18.sp, color = Color(0xFF000000L or camp.evolution.era.accentRgb.toLong()),
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(PanelBg).padding(horizontal = 11.dp, vertical = 5.dp),
                         )
+                        val evoReady = camp.canAdvanceEra().first || camp.canBuildArkStage().first
+                        NavButton(
+                            if (camp.evolution.era == Era.CYBERPUNK) "ARK ${camp.evolution.arkStage}/5" else "EVOLVE",
+                            icon = GameIcon.CROWN,
+                            highlight = evoReady,
+                        ) { c.hud.overlay = Overlay.EVOLUTION }
                     }
                     Spacer(Modifier.height(6.dp))
                     CameraControls(c)
@@ -99,11 +108,25 @@ fun WorldMapScreen(c: GameController) {
 @Composable
 private fun SidePanel(c: GameController, camp: Campaign) {
     val hud = c.hud
+    val evo = camp.evolution
     Column(
-        Modifier.width(300.dp).fillMaxHeight().background(Color(0xF01A1F2B)).padding(12.dp)
+        Modifier.width(280.dp).fillMaxHeight().background(Color(0xF01A1F2B)).padding(11.dp)
             .verticalScroll(rememberScrollState()),
     ) {
-        Text(hud.settings.lordName, fontFamily = GameFont, fontSize = 20.sp, color = Gold)
+        Text(hud.settings.lordName, fontFamily = GameFont, fontSize = 19.sp, color = Gold)
+        Text(
+            "${evo.era.label} · Galaxy ${GameController.roman(evo.galaxy)} · Outposts ${evo.outposts}",
+            color = Color(0xFF000000L or evo.era.accentRgb.toLong()),
+            fontSize = 11.sp,
+        )
+        if (evo.era == Era.CYBERPUNK) {
+            Text(
+                if (evo.arkLaunched) "Orbital Ark: LAUNCHED" else "Orbital Ark: Stage ${evo.arkStage}/5",
+                color = Color(0xFFF0ABFC),
+                fontSize = 11.sp,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             ResourceIcon(ResourceKind.GOLD, Modifier.size(14.dp)); Text("${hud.gold}", color = Color.White, fontSize = 13.sp)
             ResourceIcon(ResourceKind.WOOD, Modifier.size(14.dp)); Text("${hud.wood}", color = Color.White, fontSize = 13.sp)
@@ -226,7 +249,8 @@ private fun RivalStatus(camp: Campaign) {
         !known -> Text("A rival lord rules somewhere to the east. Explore to find them.", color = TextDim, fontSize = 12.sp)
         r.vassal -> Text("${r.name} is your vassal and pays tribute.", color = Color(0xFF9CE8A8), fontSize = 13.sp)
         else -> {
-            Text(r.name, color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
+            val rivalEra = EvolutionContent.rivalEraFor(r.defense)
+            Text("${r.name} · ${rivalEra.shortLabel}", color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
             Text("Capital defense ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
             if (r.contact) Text("Next rival attack in ~${(r.raidTimer / camp.settings.pace.mult).toInt() / 60 + 1} min", color = TextDim, fontSize = 12.sp)
         }

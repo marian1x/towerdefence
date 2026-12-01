@@ -81,6 +81,8 @@ import com.marian1x.agesofsiege.R
 import com.marian1x.agesofsiege.core.Armor
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Cost
+import com.marian1x.agesofsiege.core.Era
+import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.Phase
 import com.marian1x.agesofsiege.core.StructureKind
 import com.marian1x.agesofsiege.core.TargetPriority
@@ -166,6 +168,7 @@ fun GameScreen(c: GameController) {
             Overlay.DAILY -> DailyDialog(c)
             Overlay.LEADERBOARD -> LeaderboardDialog(c)
             Overlay.BESTIARY -> BestiaryDialog(hud.bestiaryEnemyId ?: "raider") { hud.overlay = Overlay.NONE }
+            Overlay.EVOLUTION -> EvolutionDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen != Screen.MENU) {
@@ -220,8 +223,9 @@ private fun WorldOverlay(c: GameController) {
         val barW = 32.dp.toPx()
         val barH = 4.5.dp.toPx()
 
-        // Animated enemy path preview from active gates to the Keep during PREP or Build mode.
-        if ((g.phase == Phase.PREP || c.hud.mode is InputMode.Build) && !c.hud.intro) {
+        // Subtle animated enemy path preview from active gates during PREP or Wall mazing.
+        val buildingWall = (c.hud.mode as? InputMode.Build)?.defId == "wall"
+        if ((g.phase == Phase.PREP || buildingWall) && !c.hud.intro) {
             val paths = c.activeGatePaths()
             val prevPt = FloatArray(2)
             val animPhase = (tick * 0.045f) % 1f
@@ -235,12 +239,11 @@ private fun WorldOverlay(c: GameController) {
                     if (hasPrev) {
                         val a = Offset(prevPt[0], prevPt[1])
                         val b = Offset(pos[0], pos[1])
-                        drawLine(Color(0x55120E14), a, b, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(Color(0x88FFCA4F), a, b, strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                        // Marching directional glow dot along every 3rd segment.
+                        drawLine(Color(0x38120E14), a, b, strokeWidth = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(Color(0x55FFCA4F), a, b, strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
                         if (idx % 3 == 0) {
                             val dot = a + (b - a) * animPhase
-                            drawCircle(Color(0xCCFFE594), 3.4.dp.toPx(), dot)
+                            drawCircle(Color(0xAAFFE594), 2.4.dp.toPx(), dot)
                         }
                     }
                     prevPt[0] = pos[0]
@@ -372,7 +375,7 @@ private fun WorldOverlay(c: GameController) {
                     close()
                 }
                 drawPath(crown, GoldLight)
-            } else if (c.hud.selected?.id != s.id) {
+            } else if (c.hud.selected?.id != s.id && c.hud.mode !is InputMode.Build) {
                 val up = g.upgradeCost(s)
                 if (up != null && purse.canAfford(up)) {
                     // Subtle green upward pip when an upgrade is affordable.
@@ -428,7 +431,7 @@ private fun DrawScope.drawChevron(center: Offset, s: Float) {
 @Composable
 private fun Hud(c: GameController) {
     val hud = c.hud
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp)) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(6.dp)) {
         if (hud.intro) {
             Panel(Modifier.align(Alignment.Center), accent = Gold, cornerRadius = 16.dp) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -448,52 +451,59 @@ private fun Hud(c: GameController) {
         }
         // Top-left resources.
         Column(Modifier.align(Alignment.TopStart)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 ResourceChip(ResourceKind.GOLD, hud.gold, pulse = hud.goldPulse)
                 if (!hud.goldOnly) {
                     ResourceChip(ResourceKind.WOOD, hud.wood)
                     ResourceChip(ResourceKind.STONE, hud.stone)
                 }
             }
-            MatchBadge(c, Modifier.padding(top = 6.dp))
-            RacePanel(c, Modifier.padding(top = 6.dp))
-            TeamPanel(c, Modifier.padding(top = 6.dp))
+            MatchBadge(c, Modifier.padding(top = 4.dp))
+            RacePanel(c, Modifier.padding(top = 4.dp))
+            TeamPanel(c, Modifier.padding(top = 4.dp))
         }
-        // Top-center wave banner + boss bar + FTUE tutorial prompt + cinematic wave start banner.
+        // Top-center compact wave banner + boss bar + FTUE tutorial prompt + wave start notice.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             WaveBanner(c, Modifier)
-            BossBar(c, Modifier.padding(top = 6.dp))
+            BossBar(c, Modifier.padding(top = 4.dp))
             hud.tutorialStep?.let { step ->
-                TutorialBanner(step, onSkip = c::skipTutorial, modifier = Modifier.padding(top = 6.dp))
+                TutorialBanner(step, onSkip = c::skipTutorial, modifier = Modifier.padding(top = 4.dp))
             }
             AnimatedVisibility(
                 visible = hud.waveNotice != null,
-                enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.88f, animationSpec = tween(220)) + slideInVertically { -it / 3 },
-                exit = fadeOut(tween(260)) + scaleOut(targetScale = 0.94f, animationSpec = tween(260)) + slideOutVertically { -it / 4 },
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.9f, animationSpec = tween(180)) + slideInVertically { -it / 3 },
+                exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.95f, animationSpec = tween(200)) + slideOutVertically { -it / 4 },
             ) {
                 hud.waveNotice?.let { notice ->
-                    WaveNoticeBanner(notice, onDismiss = { c.dismissWaveNotice(notice.id) }, modifier = Modifier.padding(top = 10.dp))
+                    WaveNoticeBanner(notice, onDismiss = { c.dismissWaveNotice(notice.id) }, modifier = Modifier.padding(top = 6.dp))
                 }
             }
         }
-        // Top-right controls.
+        // Top-right compact controls.
         Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (!c.inMatch) {
                     RoundButton(
                         icon = if (hud.paused) GameIcon.PLAY else GameIcon.PAUSE,
                         highlight = hud.paused,
                         onClick = c::togglePause,
                         actionLabel = if (hud.paused) "Resume" else "Pause",
+                        size = 36.dp,
                     )
-                    RoundButton("${hud.speed}×", onClick = c::toggleSpeed, highlight = hud.speed > 1, actionLabel = "Toggle speed")
+                    RoundButton("${hud.speed}×", onClick = c::toggleSpeed, highlight = hud.speed > 1, actionLabel = "Toggle speed", size = 36.dp)
                 }
-                RoundButton(icon = GameIcon.MENU, onClick = { hud.overlay = Overlay.PAUSE }, actionLabel = "Menu")
+                RoundButton(icon = GameIcon.MENU, onClick = { hud.overlay = Overlay.PAUSE }, actionLabel = "Menu", size = 36.dp)
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             CameraControls(c)
-            Spacer(Modifier.height(8.dp))
-            if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Spacer(Modifier.height(5.dp))
+            if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val evoReady = c.campaign.canAdvanceEra().first || c.campaign.canBuildArkStage().first
+                NavButton(
+                    if (hud.era == Era.CYBERPUNK) "ARK ${hud.arkStage}/5" else hud.era.shortLabel.uppercase(),
+                    icon = GameIcon.CROWN,
+                    highlight = evoReady,
+                ) { hud.overlay = Overlay.EVOLUTION }
                 NavButton("ARMY ${hud.garrison.values.sum() + hud.away}/${hud.armyCap}", icon = GameIcon.SWORDS) { hud.overlay = Overlay.ARMY }
                 NavButton(
                     if (hud.expeditionCount > 0) "REALM •${hud.expeditionCount}" else "REALM",
@@ -501,80 +511,86 @@ private fun Hud(c: GameController) {
                 ) { c.openRealm() }
             }
             if (updateWaiting) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 NavButton("UPDATE", highlight = true) { hud.overlay = Overlay.SETTINGS }
             }
         }
+        // Bottom-left compact build dock / placement bar (hides BuildBar while confirming a tile so the map stays unobstructed).
         Column(Modifier.align(Alignment.BottomStart), horizontalAlignment = Alignment.Start) {
             val mode = hud.mode
             val preview = hud.buildPreview
             if (preview != null && mode is InputMode.Build) {
                 val statLine = buildStatSummary(preview.defId)
                 Panel(
-                    Modifier.padding(bottom = 6.dp),
                     accent = if (preview.valid) Success else Danger,
-                    cornerRadius = 11.dp,
+                    cornerRadius = 10.dp,
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column {
                             Text(
-                                if (preview.valid) "${nameOf(preview.defId)} ready" else (preview.reason ?: "Can't build here"),
+                                if (preview.valid) "${nameOf(preview.defId)} · tap again or BUILD" else (preview.reason ?: "Can't build here"),
                                 color = if (preview.valid) GoldLight else Danger,
                                 fontFamily = GameFont,
-                                fontSize = 14.sp,
+                                fontSize = 12.sp,
+                                maxLines = 1,
                             )
                             if (statLine != null) {
-                                Text(statLine, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text(statLine, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
-                            Text(
-                                if (preview.valid) "Tap tile again or press BUILD" else "Tap another green tile",
-                                color = TextDim,
-                                fontSize = 10.sp,
-                            )
                         }
                         if (preview.valid) {
-                            NavButton("BUILD", icon = GameIcon.CHECK, highlight = true) { c.confirmBuildPreview() }
-                        }
-                        Text(
-                            "CANCEL",
-                            color = TextDim,
-                            fontFamily = GameFont,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable { c.cancelBuildPreview() }.padding(horizontal = 4.dp),
-                        )
-                    }
-                }
-            } else if (mode !is InputMode.Normal) {
-                val text = when (mode) {
-                    is InputMode.Build -> if (mode.defId == "wall") "Tap tiles to place Stone Walls" else "Tap a tile to preview ${nameOf(mode.defId)}"
-                    is InputMode.Cast -> "Tap the battlefield: ${mode.ability.description}"
-                    InputMode.Normal -> ""
-                }
-                val statLine = (mode as? InputMode.Build)?.let { buildStatSummary(it.defId) }
-                Panel(Modifier.padding(bottom = 6.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 10.dp) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text(text, color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            if (statLine != null) {
-                                Text(statLine, color = TextDim, fontSize = 10.sp)
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Brush.verticalGradient(listOf(GoldLight, Gold)))
+                                    .border(1.dp, Color(0xFFFFF2C2), RoundedCornerShape(8.dp))
+                                    .clickable { UiSound.click(); c.confirmBuildPreview() }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text("BUILD", color = InkDark, fontFamily = GameFont, fontSize = 12.sp)
                             }
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "CANCEL",
-                            color = Danger,
-                            fontFamily = GameFont,
-                            fontSize = 11.sp,
-                            modifier = Modifier.clickable { c.selectBuild(null); hud.mode = InputMode.Normal }.padding(horizontal = 4.dp),
-                        )
+                        Box(
+                            Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(SteelBottom)
+                                .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(7.dp))
+                                .clickable { UiSound.click(); c.cancelBuildPreview() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            VectorIcon(GameIcon.CLOSE, color = TextDim, size = 12.dp)
+                        }
                     }
                 }
+            } else {
+                if (mode !is InputMode.Normal) {
+                    val statLine = (mode as? InputMode.Build)?.let { buildStatSummary(it.defId) }
+                    val text = when (mode) {
+                        is InputMode.Build -> if (mode.defId == "wall") "Tap tiles for Wall" else "Tap tile: ${nameOf(mode.defId)}" + (statLine?.let { " · $it" } ?: "")
+                        is InputMode.Cast -> "Tap map: ${mode.ability.description}"
+                        InputMode.Normal -> ""
+                    }
+                    Panel(Modifier.padding(bottom = 4.dp), accent = Gold.copy(alpha = 0.7f), cornerRadius = 8.dp) {
+                        Row(Modifier.padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(text, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "✕",
+                                color = Danger,
+                                fontFamily = GameFont,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable { c.selectBuild(null); hud.mode = InputMode.Normal }.padding(horizontal = 3.dp),
+                            )
+                        }
+                    }
+                }
+                BuildBar(c, Modifier)
             }
-            BuildBar(c, Modifier)
         }
         AbilityBar(c, Modifier.align(Alignment.BottomEnd))
         AnimatedVisibility(
@@ -588,8 +604,10 @@ private fun Hud(c: GameController) {
     }
 }
 
-private fun nameOf(defId: String) =
-    if (Content.isTower(defId)) Content.tower(defId).name else Content.building(defId).name
+private fun nameOf(defId: String, era: Era = Era.MEDIEVAL) =
+    if (era == Era.MEDIEVAL) {
+        if (Content.isTower(defId)) Content.tower(defId).name else Content.building(defId).name
+    } else EvolutionContent.structureName(era, defId)
 
 private fun buildStatSummary(defId: String): String? {
     if (!Content.isTower(defId)) return null
@@ -609,39 +627,40 @@ private fun buildStatSummary(defId: String): String? {
 @Composable
 private fun WaveNoticeBanner(notice: WaveBannerNotice, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     LaunchedEffect(notice.id) {
-        delay(if (notice.isBoss) 2800L else 2100L)
+        delay(if (notice.isBoss) 2200L else 1700L)
         onDismiss()
     }
     val accent = if (notice.isBoss) Danger else GoldLight
-    Panel(modifier.widthIn(min = 250.dp, max = 380.dp), accent = accent, cornerRadius = 14.dp) {
+    Panel(modifier, accent = accent, cornerRadius = 11.dp) {
         Column(
             Modifier
+                .widthIn(min = 180.dp, max = 300.dp)
                 .background(
                     Brush.horizontalGradient(
                         if (notice.isBoss) listOf(Color(0x667A1A14), Color(0xAA4D100C), Color(0x667A1A14))
                         else listOf(Color(0x44423214), Color(0x66543D16), Color(0x44423214))
                     )
                 )
-                .padding(horizontal = 20.dp, vertical = 9.dp),
+                .padding(horizontal = 16.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 18.dp)
-                Spacer(Modifier.width(8.dp))
+                VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 14.dp)
+                Spacer(Modifier.width(6.dp))
                 Text(
                     notice.title,
                     color = accent,
                     fontFamily = GameFont,
-                    fontSize = 21.sp,
+                    fontSize = 16.sp,
                     style = TextStyle(shadow = TitleShadow),
                 )
-                Spacer(Modifier.width(8.dp))
-                VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 18.dp)
+                Spacer(Modifier.width(6.dp))
+                VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 14.dp)
             }
             Text(
                 notice.subtitle,
                 color = if (notice.isBoss) Color(0xFFFFD0C8) else TextDim,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -654,18 +673,17 @@ enum class ResourceKind { GOLD, WOOD, STONE }
 
 @Composable
 private fun ResourceChip(kind: ResourceKind, amount: Int, pulse: Int = 0) {
-    // The gold coin bounces when flying coins arrive.
     val bounce = remember { Animatable(1f) }
     LaunchedEffect(pulse) {
         if (pulse == 0) return@LaunchedEffect
         bounce.snapTo(1.38f)
         bounce.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 600f))
     }
-    Panel(accent = if (kind == ResourceKind.GOLD) Gold.copy(alpha = 0.75f) else PanelBorder, cornerRadius = 12.dp) {
-        Row(Modifier.padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            ResourceIcon(kind, Modifier.size(18.dp).scale(bounce.value))
-            Spacer(Modifier.width(6.dp))
-            Text("$amount", color = if (kind == ResourceKind.GOLD) GoldLight else Color.White, fontFamily = GameFont, fontSize = 18.sp)
+    Panel(accent = if (kind == ResourceKind.GOLD) Gold.copy(alpha = 0.75f) else PanelBorder, cornerRadius = 10.dp) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ResourceIcon(kind, Modifier.size(15.dp).scale(bounce.value))
+            Spacer(Modifier.width(5.dp))
+            Text("$amount", color = if (kind == ResourceKind.GOLD) GoldLight else Color.White, fontFamily = GameFont, fontSize = 15.sp)
         }
     }
 }
@@ -700,26 +718,26 @@ fun ResourceIcon(kind: ResourceKind, modifier: Modifier) {
 @Composable
 private fun WaveBanner(c: GameController, modifier: Modifier) {
     val hud = c.hud
-    Panel(modifier.widthIn(min = 264.dp), accent = Gold.copy(alpha = 0.7f), cornerRadius = 14.dp) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Panel(modifier, accent = Gold.copy(alpha = 0.7f), cornerRadius = 11.dp) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 16.dp)
-                Spacer(Modifier.width(6.dp))
+                VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 13.dp)
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    if (hud.totalWaves > 0) "WAVE ${hud.wave}/${hud.totalWaves}" else "WAVE ${hud.wave}",
+                    if (hud.totalWaves > 0) "W${hud.wave}/${hud.totalWaves}" else "W${hud.wave}",
                     color = GoldLight,
                     fontFamily = GameFont,
-                    fontSize = 19.sp,
+                    fontSize = 14.sp,
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(6.dp))
                 if (hud.phase == Phase.PREP) {
-                    Text("in ${hud.countdown}s", color = TextDim, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
+                    Text("${hud.countdown}s", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(5.dp))
                     val pulseCall = hud.tutorialStep == TutorialStep.CALL_WAVE
                     val callScale = if (pulseCall) {
                         val inf = rememberInfiniteTransition(label = "callPulse")
                         inf.animateFloat(
-                            0.96f, 1.08f,
+                            0.96f, 1.07f,
                             infiniteRepeatable(tween(620, easing = FastOutSlowInEasing), RepeatMode.Reverse),
                             label = "callScale",
                         ).value
@@ -727,29 +745,29 @@ private fun WaveBanner(c: GameController, modifier: Modifier) {
                     Box(
                         Modifier
                             .scale(callScale)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(7.dp))
                             .background(Brush.verticalGradient(listOf(GoldLight, Gold)))
-                            .border(if (pulseCall) 2.dp else 1.dp, Color(0xFFFFF2C2), RoundedCornerShape(8.dp))
+                            .border(if (pulseCall) 1.5.dp else 0.75.dp, Color(0xFFFFF2C2), RoundedCornerShape(7.dp))
                             .clickable { UiSound.click(); c.callWave() }
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
-                        Text("CALL +${hud.countdown}", color = InkDark, fontFamily = GameFont, fontSize = 12.sp)
+                        Text("CALL +${hud.countdown}", color = InkDark, fontFamily = GameFont, fontSize = 10.sp)
                     }
                 } else {
-                    Text("${hud.enemiesLeft} raiders left", color = Color(0xFFFF9B7A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("${hud.enemiesLeft} left", color = Color(0xFFFF9B7A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
-            }
-            Spacer(Modifier.height(5.dp))
-            // Keep HP bar with shield icon.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                VectorIcon(GameIcon.SHIELD, color = Color(0xFF7ED8FF), size = 13.dp)
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.width(1.dp).height(14.dp).background(PanelBorderSoft))
+                Spacer(Modifier.width(8.dp))
+                // Compact inline Keep HP bar + Star tracker.
+                VectorIcon(GameIcon.SHIELD, color = Color(0xFF7ED8FF), size = 12.dp)
+                Spacer(Modifier.width(4.dp))
                 val f = (hud.keepHp / hud.keepMax.toFloat()).coerceIn(0f, 1f)
                 val barColors = if (f > 0.45f) listOf(Color(0xFF42B4F5), Success) else listOf(Color(0xFFD1483E), Gold)
                 Box(
                     Modifier
-                        .width(164.dp)
-                        .height(8.dp)
+                        .width(74.dp)
+                        .height(7.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(Color(0x8808070B))
                         .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(4.dp)),
@@ -762,18 +780,18 @@ private fun WaveBanner(c: GameController, modifier: Modifier) {
                             .background(Brush.horizontalGradient(barColors)),
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                Text("${hud.keepHp}", color = Color.White, fontFamily = GameFont, fontSize = 13.sp)
+                Spacer(Modifier.width(5.dp))
+                Text("${hud.keepHp}", color = Color.White, fontFamily = GameFont, fontSize = 12.sp)
                 if (hud.inBattle) {
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(6.dp))
                     StarTracker(c)
                 }
             }
             if (hud.phase == Phase.PREP && hud.preview.isNotEmpty()) {
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(
-                    Modifier.widthIn(max = 350.dp).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    Modifier.widthIn(max = 330.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     for ((id, n) in hud.preview) {
@@ -787,19 +805,19 @@ private fun WaveBanner(c: GameController, modifier: Modifier) {
                         }
                         Row(
                             Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(PanelCardBg)
-                                .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft, RoundedCornerShape(7.dp))
+                                .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft, RoundedCornerShape(6.dp))
                                 .clickable { UiSound.click(); c.openBestiary(id) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(dotColor))
-                            Spacer(Modifier.width(4.dp))
+                            Box(Modifier.size(5.dp).clip(RoundedCornerShape(2.5.dp)).background(dotColor))
+                            Spacer(Modifier.width(3.dp))
                             Text(
                                 "${e.name} ×$n",
                                 color = if (e.boss) Color(0xFFFF9A8A) else Color.White,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -846,10 +864,10 @@ private fun TutorialBanner(step: TutorialStep, onSkip: () -> Unit, modifier: Mod
 
 @Composable
 internal fun CameraControls(c: GameController) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        RoundButton(icon = GameIcon.ROTATE_LEFT, onClick = { c.onRotate(45f) }, actionLabel = "Rotate view left", size = 38.dp)
-        RoundButton("N", onClick = c::resetCameraRotation, highlight = !c.cameraRotated, actionLabel = "Reset view to north", size = 38.dp)
-        RoundButton(icon = GameIcon.ROTATE_RIGHT, onClick = { c.onRotate(-45f) }, actionLabel = "Rotate view right", size = 38.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        RoundButton(icon = GameIcon.ROTATE_LEFT, onClick = { c.onRotate(45f) }, actionLabel = "Rotate view left", size = 32.dp)
+        RoundButton("N", onClick = c::resetCameraRotation, highlight = !c.cameraRotated, actionLabel = "Reset view to north", size = 32.dp)
+        RoundButton(icon = GameIcon.ROTATE_RIGHT, onClick = { c.onRotate(-45f) }, actionLabel = "Rotate view right", size = 32.dp)
     }
 }
 
@@ -862,11 +880,11 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
     var town by remember { mutableStateOf(false) }
     if (hud.inBattle) town = false
     Row(
-        modifier.padding(end = (70 * hud.abilities.size + 22).dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier.padding(end = (56 * hud.abilities.size + 14).dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!hud.inBattle) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!hud.inBattle) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             BuildCategory("Defense", !town) {
                 if (town && hud.mode is InputMode.Build) c.selectBuild(null)
                 town = false
@@ -879,7 +897,7 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
         key(town) {
             Row(
                 Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 for (id in if (town) townCards else hud.towers.ifEmpty { defenseCards }) {
                     val raw = if (town) Content.building(id).cost else Content.tower(id).cost
@@ -887,7 +905,7 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
                     val selected = (hud.mode as? InputMode.Build)?.defId == id
                     val affordable = hud.gold >= cost.gold && hud.wood >= cost.wood && hud.stone >= cost.stone
                     val tutorialPulse = id == "archer" && hud.tutorialStep == TutorialStep.SELECT_ARCHER
-                    BuildCard(id, cost, selected, affordable, tutorialPulse) { c.selectBuild(id) }
+                    BuildCard(id, cost, selected, affordable, tutorialPulse, era = if (hud.inBattle) Era.MEDIEVAL else hud.era) { c.selectBuild(id) }
                 }
             }
         }
@@ -896,10 +914,10 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
 
 @Composable
 private fun BuildCategory(label: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(9.dp)
+    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
-            .width(68.dp)
+            .width(56.dp)
             .clip(shape)
             .background(
                 if (selected) Brush.verticalGradient(listOf(GoldLight, Gold))
@@ -907,10 +925,10 @@ private fun BuildCategory(label: String, selected: Boolean, onClick: () -> Unit)
             )
             .border(1.dp, if (selected) Color(0xFFFFF2C2) else PanelBorder, shape)
             .clickable { UiSound.click(); onClick() }
-            .padding(vertical = 8.dp),
+            .padding(vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) InkDark else Color.White, fontFamily = GameFont, fontSize = 13.sp)
+        Text(label, color = if (selected) InkDark else Color.White, fontFamily = GameFont, fontSize = 11.sp)
     }
 }
 
@@ -921,9 +939,10 @@ private fun BuildCard(
     selected: Boolean,
     affordable: Boolean,
     tutorialPulse: Boolean = false,
+    era: Era = Era.MEDIEVAL,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     val pulseScale = if (tutorialPulse && !selected) {
         val inf = rememberInfiniteTransition(label = "cardPulse")
         inf.animateFloat(
@@ -940,41 +959,27 @@ private fun BuildCard(
     Column(
         Modifier
             .scale(pulseScale)
-            .width(92.dp)
+            .width(68.dp)
             .clip(shape)
             .background(if (selected || tutorialPulse) GoldDark else SteelLedge)
-            .padding(bottom = 2.5.dp)
+            .padding(bottom = 2.dp)
             .clip(shape)
             .background(bgBrush)
-            .border(if (selected || tutorialPulse) 2.dp else 1.dp, if (selected || tutorialPulse) GoldLight else PanelBorder, shape)
+            .border(if (selected || tutorialPulse) 1.5.dp else 1.dp, if (selected || tutorialPulse) GoldLight else PanelBorder, shape)
             .clickable { UiSound.click(); onClick() }
             .alpha(if (affordable || selected) 1f else 0.72f)
-            .padding(vertical = 5.dp, horizontal = 4.dp),
+            .padding(vertical = 3.dp, horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BuildIcon(id, Modifier.size(46.dp))
+        BuildIcon(id, Modifier.size(34.dp))
         Text(
-            nameOf(id).replace(" Tower", "").replace("Stone ", ""),
+            nameOf(id, era).replace(" Tower", "").replace("Stone ", ""),
             color = if (selected) GoldLight else if (affordable) Color.White else TextDim,
-            fontSize = 12.sp,
+            fontSize = 10.sp,
             fontFamily = GameFont,
             maxLines = 1,
         )
-        val role = when (id) {
-            "archer" -> "Light foes"
-            "ballista", "repeater" -> "Anti-armor"
-            "catapult", "brazier" -> "Area splash"
-            "frost" -> "Slows foes"
-            "banner" -> "Aura buff"
-            "wall" -> "Maze wall"
-            "barracks" -> "Train troops"
-            "house" -> "Gold income"
-            "lumber" -> "Wood income"
-            else -> "Stone income"
-        }
-        Text(role, color = TextDim, fontSize = 9.sp, maxLines = 1)
-        Spacer(Modifier.height(2.dp))
-        CostRow(cost, affordable)
+        CostRow(cost, affordable, fontSize = 9)
     }
 }
 
@@ -982,9 +987,9 @@ private fun BuildCard(
 internal fun CostRow(cost: Cost, affordable: Boolean, fontSize: Int = 10) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         val col = if (affordable) GoldLight else Danger.copy(alpha = 0.95f)
-        if (cost.gold > 0) { ResourceIcon(ResourceKind.GOLD, Modifier.size(10.dp)); Text("${cost.gold}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
-        if (cost.wood > 0) { ResourceIcon(ResourceKind.WOOD, Modifier.size(10.dp)); Text("${cost.wood}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
-        if (cost.stone > 0) { ResourceIcon(ResourceKind.STONE, Modifier.size(10.dp)); Text("${cost.stone}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
+        if (cost.gold > 0) { ResourceIcon(ResourceKind.GOLD, Modifier.size(9.dp)); Text("${cost.gold}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
+        if (cost.wood > 0) { ResourceIcon(ResourceKind.WOOD, Modifier.size(9.dp)); Text("${cost.wood}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
+        if (cost.stone > 0) { ResourceIcon(ResourceKind.STONE, Modifier.size(9.dp)); Text("${cost.stone}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
     }
 }
 
@@ -1010,30 +1015,30 @@ private fun BuildIcon(id: String, modifier: Modifier) {
 
 @Composable
 private fun SelectionPanel(c: GameController, s: SelectedInfo) {
-    Panel(Modifier.width(236.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 15.dp) {
-        Column(Modifier.padding(12.dp)) {
+    Panel(Modifier.width(206.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 13.dp) {
+        Column(Modifier.padding(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(s.name, color = GoldLight, fontFamily = GameFont, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                Text(s.name, color = GoldLight, fontFamily = GameFont, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 Box(
                     Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(SteelBottom)
                         .clickable { c.deselect() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    VectorIcon(GameIcon.CLOSE, color = TextDim, size = 12.dp)
+                    VectorIcon(GameIcon.CLOSE, color = TextDim, size = 11.dp)
                 }
             }
             if (s.maxLevel > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    Text("LEVEL ${s.level}/${s.maxLevel}", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
+                    Text("LVL ${s.level}/${s.maxLevel}", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(6.dp))
                     for (i in 1..s.maxLevel) {
                         Box(
                             Modifier
                                 .padding(end = 3.dp)
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(RoundedCornerShape(2.dp))
                                 .background(if (i <= s.level) Gold else Color(0x38FFFFFF)),
                         )
@@ -1044,78 +1049,76 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                 Text(
                     if (s.mine) "Built by you" else "Built by $owner",
                     color = Color(0xFF000000 or s.ownerColor.toLong()),
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Text(s.stats, color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(s.stats, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
             s.nextStats?.let { nextLine ->
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(Color(0x3036B86A))
-                        .border(0.75.dp, Success.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
-                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                        .border(0.75.dp, Success.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
                 ) {
-                    Text(nextLine, color = Success, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
+                    Text(nextLine, color = Success, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
                 }
             }
             if (s.kind == StructureKind.TOWER) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Rank ${GameController.roman(s.rank)}", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("${s.kills} kills", color = TextDim, fontSize = 11.sp)
+                    Text("Rank ${GameController.roman(s.rank)}", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("${s.kills} kills", color = TextDim, fontSize = 10.sp)
                 }
                 val next = s.nextRankXp
                 val prev = Content.rankXp[(s.rank - 1).coerceIn(0, Content.rankXp.size - 1)]
                 val f = if (next == null) 1f else (s.xp - prev).toFloat() / (next - prev)
-                Spacer(Modifier.height(3.dp))
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x70000000))) {
+                Spacer(Modifier.height(2.dp))
+                Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x70000000))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(f.coerceIn(0f, 1f)).background(Brush.horizontalGradient(listOf(Gold, GoldLight))))
                 }
-                Text(if (next == null) "Max veterancy" else "${s.xp}/$next XP", color = TextDim, fontSize = 10.sp)
+                Text(if (next == null) "Max veterancy" else "${s.xp}/$next XP", color = TextDim, fontSize = 9.sp)
                 val specialization = s.specialization
                 if (specialization != null) {
                     val spec = Content.specProfile(s.defId, specialization)
-                    Spacer(Modifier.height(4.dp))
-                    Text("${spec.name} · ${spec.benefit}", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
+                    Spacer(Modifier.height(3.dp))
+                    Text("${spec.name} · ${spec.benefit}", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
                 } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(5.dp))
                     NavButton("SPECIALIZE", icon = GameIcon.CROWN, highlight = true) { c.hud.overlay = Overlay.SPECIALIZATION }
                 }
                 if (!s.support && s.mine) {
-                    Spacer(Modifier.height(7.dp))
-                    Text("TARGET PRIORITY", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(5.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         for (p in TargetPriority.entries) {
                             val on = p == s.priority
                             Box(
                                 Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(5.dp))
                                     .background(if (on) Gold else SteelBottom)
-                                    .border(0.75.dp, if (on) GoldLight else PanelBorderSoft, RoundedCornerShape(6.dp))
+                                    .border(0.75.dp, if (on) GoldLight else PanelBorderSoft, RoundedCornerShape(5.dp))
                                     .clickable { UiSound.click(); c.setPriority(p) }
-                                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                             ) {
-                                Text(p.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (on) InkDark else Color.White)
+                                Text(p.label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (on) InkDark else Color.White)
                             }
                         }
                     }
                 }
             }
             if (s.kind != StructureKind.KEEP && s.mine) {
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     val up = s.upgradeCost
                     if (up != null) {
                         val hud = c.hud
                         val ok = hud.gold >= up.gold && hud.wood >= up.wood && hud.stone >= up.stone
-                        ActionButton("LEVEL ${s.level + 1}", up, ok, Color(0xFF39935A), SuccessDark, Modifier.weight(1f)) { c.upgradeSelected() }
+                        ActionButton("LVL ${s.level + 1}", up, ok, Color(0xFF39935A), SuccessDark, Modifier.weight(1f)) { c.upgradeSelected() }
                     }
                     ActionButton("SELL", s.refund, true, Color(0xFFA6342D), DangerDark, Modifier.weight(1f)) { c.sellSelected() }
                 }

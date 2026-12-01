@@ -63,22 +63,25 @@ fun ArmyPanel(c: GameController) {
         for (u in Content.units) {
             val owned = hud.garrison[u.id] ?: 0
             val affordable = hud.gold >= u.cost.gold && hud.wood >= u.cost.wood && hud.stone >= u.cost.stone
+            val unitTitle = com.marian1x.agesofsiege.core.EvolutionContent.unitName(hud.era, u.id)
+            val effDmg = (u.damage * hud.era.troopPowerMult).toInt()
+            val effPower = (u.power * hud.era.troopPowerMult).toInt()
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF232A39)).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(painterResource(unitIcon(u.id)), u.name, Modifier.size(64.dp))
+                Image(painterResource(unitIcon(u.id)), unitTitle, Modifier.size(64.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(u.name, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
+                        Text(unitTitle, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
                         Spacer(Modifier.width(8.dp))
                         Text("×$owned at home", color = Gold, fontSize = 13.sp)
                     }
                     Text(u.description, color = TextDim, fontSize = 12.sp)
                     Text(
-                        "HP ${u.hp.toInt()} · DMG ${u.damage.toInt()} · ${if (u.range > 1.5f) "ranged" else "melee"} · power ${u.power.toInt()}",
+                        "HP ${u.hp.toInt()} · DMG $effDmg · ${if (u.range > 1.5f) "ranged" else "melee"} · power $effPower",
                         color = Color.White, fontSize = 12.sp,
                     )
                 }

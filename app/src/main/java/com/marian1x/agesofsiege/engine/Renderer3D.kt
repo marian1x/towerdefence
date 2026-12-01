@@ -79,7 +79,7 @@ class Renderer3D(context: Context) {
     private val meshes = ArrayList<Mesh>()
 
     companion object {
-        const val MAX_POINT_LIGHTS = 8
+        const val MAX_POINT_LIGHTS = 4
     }
 
     var width = 1
@@ -141,7 +141,7 @@ class Renderer3D(context: Context) {
         realmScene.skybox = scene.skybox
         realmScene.indirectLight = scene.indirectLight
 
-        // Warm sun with 2-cascade stable soft shadows.
+        // Warm sun with clean single-cascade 2048px soft shadows (avoids cascade seam flicker on mobile GPUs).
         sunEntity = EntityManager.get().create()
         LightManager.Builder(LightManager.Type.SUN)
             .color(1.0f, 0.92f, 0.80f)
@@ -151,26 +151,25 @@ class Renderer3D(context: Context) {
             .castShadows(true)
             .shadowOptions(LightManager.ShadowOptions().apply {
                 mapSize = 2048
-                shadowCascades = 2
-                stable = true
-                constantBias = 0.0025f
-                normalBias = 0.65f
-                shadowFar = 72f
+                shadowCascades = 1
+                stable = false
+                constantBias = 0.002f
+                normalBias = 0.6f
+                shadowFar = 70f
             })
             .build(engine, sunEntity)
         scene.addEntity(sunEntity)
 
-        // Pooled dynamic point lights for braziers, frost spires, burning Keep and explosions.
+        // Pooled subtle point lights for braziers, frost spires, and burning Keep (added to scene only when active).
         for (i in 0 until MAX_POINT_LIGHTS) {
             val e = EntityManager.get().create()
             LightManager.Builder(LightManager.Type.POINT)
                 .color(1f, 0.65f, 0.25f)
                 .intensity(0f)
                 .falloff(4.5f)
-                .position(0f, -10f, 0f)
+                .position(0f, -50f, 0f)
                 .castShadows(false)
                 .build(engine, e)
-            scene.addEntity(e)
             pointLights[i] = e
         }
 
@@ -225,29 +224,19 @@ class Renderer3D(context: Context) {
             MaterialBuilder()
                 .name("vertexColorLit")
                 .require(MaterialBuilder.VertexAttribute.COLOR)
-                .variable(MaterialBuilder.Variable.CUSTOM0, "wpos")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
                 .shading(MaterialBuilder.Shading.LIT)
                 .doubleSided(true)
-                .materialVertex(
-                    """
-                    void materialVertex(inout MaterialVertexInputs material) {
-                        material.wpos = getPosition();
-                    }
-                    """.trimIndent()
-                )
                 .material(
                     """
                     void material(inout MaterialInputs material) {
                         prepareMaterial(material);
-                        vec3 wp = variable_wpos.xyz;
-                        float grain = sin(wp.x * 11.3 + wp.z * 7.9) * cos(wp.z * 9.7 - wp.x * 6.1) * 0.035;
-                        vec3 c = getColor().rgb * materialParams.tint.rgb * (1.0 + grain);
+                        vec3 c = getColor().rgb * materialParams.tint.rgb;
                         material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
-                        material.roughness = clamp(0.78 - grain * 1.4, 0.65, 0.90);
+                        material.roughness = 0.78;
                         material.metallic = 0.0;
-                        material.reflectance = 0.36;
+                        material.reflectance = 0.35;
                     }
                     """.trimIndent()
                 )
@@ -393,21 +382,34 @@ class Renderer3D(context: Context) {
         waterInstance.setParameter("foamColor", foam[0], foam[1], foam[2], emissive)
     }
 
-    fun setPointLight(slot: Int, x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, intensity: Float, falloff: Float = 4.8f) {
+    private val pointLightActive = BooleanArray(MAX_POINT_LIGHTS)
+
+    fun setPointLight(slot: Int, x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, intensity: Float, falloff: Float = 4.5f) {
         if (slot !in pointLights.indices) return
+        val e = pointLights[slot]
         val lm = engine.lightManager
-        val li = lm.getInstance(pointLights[slot])
+        val li = lm.getInstance(e)
         lm.setPosition(li, x, y, z)
         lm.setColor(li, r, g, b)
         lm.setIntensity(li, intensity)
         lm.setFalloff(li, falloff)
+        if (!pointLightActive[slot]) {
+            scene.addEntity(e)
+            pointLightActive[slot] = true
+        }
+    }
+
+    fun clearPointLight(slot: Int) {
+        if (slot !in pointLights.indices) return
+        if (pointLightActive[slot]) {
+            engine.lightManager.setIntensity(engine.lightManager.getInstance(pointLights[slot]), 0f)
+            scene.remove(pointLights[slot])
+            pointLightActive[slot] = false
+        }
     }
 
     fun clearPointLights(fromSlot: Int = 0) {
-        val lm = engine.lightManager
-        for (i in fromSlot.coerceAtLeast(0) until pointLights.size) {
-            lm.setIntensity(lm.getInstance(pointLights[i]), 0f)
-        }
+        for (i in fromSlot.coerceAtLeast(0) until pointLights.size) clearPointLight(i)
     }
 
     private fun compile(builder: MaterialBuilder): Material {

@@ -1043,7 +1043,7 @@ private fun bestiaryCounters(e: EnemyDef): Pair<List<String>, String> = when (e.
 
 // ------------------------------------------------------------------ battle HUD pieces
 
-/** Live star tracker: how many stars you would get right now. */
+/** Live star tracker: compact stars (only shows leak count if > 0). */
 @Composable
 internal fun StarTracker(c: GameController) {
     val hud = c.hud
@@ -1054,37 +1054,34 @@ internal fun StarTracker(c: GameController) {
         else -> 1
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Stars(stars, 13)
-        Spacer(Modifier.width(5.dp))
-        Text(
-            if (hud.leaks == 0) "no leaks" else "${hud.leaks} leaked",
-            color = if (hud.leaks == 0) Success else Color(0xFFFFB070),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-        )
+        Stars(stars, 11)
+        if (hud.leaks > 0) {
+            Spacer(Modifier.width(3.dp))
+            Text("-${hud.leaks}", color = Color(0xFFFFB070), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
-/** Big health bar for a Warlord on the field. */
+/** Slim health bar for a Warlord on the field. */
 @Composable
 internal fun BossBar(c: GameController, modifier: Modifier = Modifier) {
     c.frame.intValue
     val boss = c.game.enemies.firstOrNull { it.alive && it.def.boss } ?: return
     val f = (boss.hp / boss.maxHp).coerceIn(0f, 1f)
-    Panel(modifier.width(310.dp), accent = if (boss.enraged) Danger else Color(0xAAFF7A66), cornerRadius = 11.dp) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Panel(modifier.width(240.dp), accent = if (boss.enraged) Danger else Color(0xAAFF7A66), cornerRadius = 9.dp) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                VectorIcon(GameIcon.SKULL, color = if (boss.enraged) Danger else Color(0xFFFFB0A0), size = 14.dp)
-                Spacer(Modifier.width(6.dp))
+                VectorIcon(GameIcon.SKULL, color = if (boss.enraged) Danger else Color(0xFFFFB0A0), size = 12.dp)
+                Spacer(Modifier.width(5.dp))
                 Text(
                     boss.def.name.uppercase() + if (boss.enraged) " · ENRAGED" else "",
                     color = if (boss.enraged) Danger else Color(0xFFFFC0B2),
                     fontFamily = GameFont,
-                    fontSize = 13.sp,
+                    fontSize = 11.sp,
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Box(Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xAA000000))) {
+            Spacer(Modifier.height(3.dp))
+            Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xAA000000))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(f).background(Brush.horizontalGradient(listOf(DangerDark, Danger))))
             }
         }
@@ -1125,30 +1122,30 @@ internal fun RacePanel(c: GameController, modifier: Modifier = Modifier) {
     }
 }
 
-/** Ability buttons (Volley, Militia, Tar Pit) with cooldown sweeps & numeric countdown. */
+/** Compact ability buttons (Volley, Militia, Tar Pit) with cooldown sweeps & numeric countdown. */
 @Composable
 internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
     val hud = c.hud
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
         for (a in hud.abilities) {
             val ready = (hud.abilityReady[a] ?: 1f).coerceIn(0f, 1f)
             val secs = hud.abilitySeconds[a] ?: 0
             val armed = (hud.mode as? InputMode.Cast)?.ability == a
             val big = a == Ability.VOLLEY
-            val s = if (big) 72.dp else 60.dp
+            val s = if (big) 54.dp else 46.dp
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     Modifier
                         .size(s)
                         .clip(CircleShape)
                         .background(if (ready >= 1f) GoldDark else SteelLedge)
-                        .padding(bottom = 2.5.dp)
+                        .padding(bottom = 2.dp)
                         .clip(CircleShape)
                         .background(
                             if (armed) Brush.verticalGradient(listOf(Color(0xFF7A361C), Color(0xFF42190B)))
                             else Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
                         )
-                        .border(2.dp, if (armed) Color(0xFFFF8A5A) else if (ready >= 1f) GoldLight else PanelBorderSoft, CircleShape)
+                        .border(1.5.dp, if (armed) Color(0xFFFF8A5A) else if (ready >= 1f) GoldLight else PanelBorderSoft, CircleShape)
                         .clickable { c.armAbility(a) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1174,15 +1171,15 @@ internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
                         if (ready < 1f) drawArc(Color(0xB80A090E), -90f + 360f * ready, 360f * (1f - ready), true, Offset.Zero, size)
                     }
                     if (ready < 1f && secs > 0) {
-                        Text("${secs}s", color = Color.White, fontFamily = GameFont, fontSize = 15.sp)
+                        Text("${secs}s", color = Color.White, fontFamily = GameFont, fontSize = 12.sp)
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     a.label.uppercase(),
                     color = if (armed) Color(0xFFFFA87A) else if (ready >= 1f) GoldLight else TextDim,
                     fontFamily = GameFont,
-                    fontSize = 10.sp,
+                    fontSize = 8.sp,
                 )
             }
         }

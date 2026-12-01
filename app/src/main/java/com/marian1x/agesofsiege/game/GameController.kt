@@ -29,6 +29,8 @@ import com.marian1x.agesofsiege.core.CommandResult
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Cost
 import com.marian1x.agesofsiege.core.EnemyDef
+import com.marian1x.agesofsiege.core.Era
+import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.GameEvent
 import com.marian1x.agesofsiege.core.Phase
 import com.marian1x.agesofsiege.core.SaveData
@@ -115,7 +117,7 @@ data class WaveBannerNotice(val id: Long, val title: String, val subtitle: Strin
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -173,6 +175,12 @@ class HudState {
     val reports = mutableStateListOf<Pair<String, Boolean>>()
     /** Realm cell picked in the 3D realm view. */
     var realmSel by mutableStateOf<Pair<Int, Int>?>(null)
+    // Evolution Mode (Offline vs AI & Orbital Ark).
+    var era by mutableStateOf(Era.MEDIEVAL)
+    var arkStage by mutableIntStateOf(0)
+    var galaxy by mutableIntStateOf(1)
+    var outposts by mutableIntStateOf(0)
+    var evolutionVersion by mutableIntStateOf(0)
 
     // Campaign battles.
     var inBattle by mutableStateOf(false)
@@ -1136,6 +1144,65 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     fun continueGame() {
         hud.overlay = Overlay.NONE
         hud.screen = Screen.GAME
+        if (battle == null) buildWorld()
+        refreshHud()
+    }
+
+    fun advanceEra() {
+        when (val r = campaign.advanceEra()) {
+            is CommandResult.Ok -> {
+                audio.play("victory", 0.9f, minGapMs = 0)
+                val k = campaign.base.keep
+                fx.burst(k.cx, 1.5f, k.cy, 22, campaign.evolution.era.accentRgb, glow = true, speed = 2.8f, up = 3.2f, size = 0.09f, life = 1.1f, glowIntensity = 3.2f)
+                fx.shockwave(k.cx, k.cy, 4.5f, campaign.evolution.era.accentRgb, life = 0.65f, y = 0.07f)
+                if (battle == null && !r3d.showingRealm) buildWorld()
+                toast("Entered ${campaign.evolution.era.label}!", 0xFF000000L or campaign.evolution.era.accentRgb.toLong())
+                hud.evolutionVersion++
+                save()
+                refreshHud()
+            }
+            is CommandResult.Rejected -> toast(r.reason, 0xFFFF8866)
+        }
+    }
+
+    fun buildArkStage() {
+        when (val r = campaign.buildArkStage()) {
+            is CommandResult.Ok -> {
+                audio.play("victory", 0.9f, minGapMs = 0)
+                val k = campaign.base.keep
+                val stage = campaign.evolution.arkStage
+                fx.burst(k.cx, 1.8f, k.cy, 30, if (campaign.evolution.arkLaunched) 0xFFD859 else 0xD946EF, glow = true, speed = 3.5f, up = 4.2f, size = 0.10f, life = 1.3f, glowIntensity = 3.8f)
+                fx.shockwave(k.cx, k.cy, 5.5f, 0xD946EF, life = 0.75f, y = 0.07f)
+                toast(
+                    if (campaign.evolution.arkLaunched) "ORBITAL ARK LAUNCHED! Galaxy ${roman(campaign.evolution.galaxy)} Conquered!"
+                    else "Orbital Ark Stage $stage/5 Complete!",
+                    if (campaign.evolution.arkLaunched) 0xFFFFD859 else 0xFFF0ABFC,
+                )
+                hud.evolutionVersion++
+                save()
+                refreshHud()
+            }
+            is CommandResult.Rejected -> toast(r.reason, 0xFFFF8866)
+        }
+    }
+
+    fun embarkNextGalaxy() {
+        if (!campaign.evolution.arkLaunched) return
+        clearVisuals()
+        campaign = campaign.createNextGalaxy()
+        buildWorld()
+        hud.selected = null
+        hud.mode = InputMode.Normal
+        hud.paused = false
+        hud.reports.clear()
+        hud.realmSel = null
+        realmRig.x = 0f; realmRig.z = 0f; realmRig.dist = 44f; realmRig.yaw = 0f
+        hud.overlay = Overlay.NONE
+        hud.screen = Screen.GAME
+        hud.evolutionVersion++
+        toast("Arrived in Galaxy ${roman(campaign.evolution.galaxy)}! Permanent +${(campaign.evolution.galaxy - 1) * 10}% income active.", 0xFFFFD859)
+        save()
+        refreshHud()
     }
 
     fun toMainMenu() {
@@ -1270,7 +1337,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val g = game
 
         val theme = g.level?.theme ?: LevelTheme.MEADOW
-        val biome = Looks.biome(theme)
+        val biome = if (g.level != null) Looks.biome(theme) else Looks.biome(campaign.evolution.era)
 
         // Island of Kenney tiles (built by tools/blender/build_assets.py) – one draw call, biome-tinted per chapter.
         val ground = models.acquire("ground", 1)
@@ -1348,17 +1415,35 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             )
             addPiece(MeshBuilder().apply { BattleArt.water(this, g.tiles, g.width, g.height) }, r3d.waterInstance, false, y = 0.02f)
         }
-        r3d.applyLook(Looks.of(theme))
+        r3d.applyLook(if (g.level != null) Looks.of(theme) else Looks.of(campaign.evolution.era))
         audio.music.setTheme(theme, isMenu = g.level == null)
         cachedPathsKey = ""
 
-        // Faint build grid (shown in build mode).
+        // Faint build grid as clean elevated flat quads (sits above roads at y=0.042 with zero z-fighting).
         val grid = MeshBuilder().apply {
-            for (x in 0..g.width) box(x - 0.012f, 0.004f, 0f, x + 0.012f, 0.01f, g.height.toFloat(), Palette.WHITE)
-            for (y in 0..g.height) box(0f, 0.004f, y - 0.012f, g.width.toFloat(), 0.01f, y + 0.012f, Palette.WHITE)
+            val gy = 0.042f
+            val hw = 0.014f
+            for (x in 0..g.width) {
+                quad(
+                    com.marian1x.agesofsiege.engine.V3(x - hw, gy, g.height.toFloat()),
+                    com.marian1x.agesofsiege.engine.V3(x + hw, gy, g.height.toFloat()),
+                    com.marian1x.agesofsiege.engine.V3(x + hw, gy, 0f),
+                    com.marian1x.agesofsiege.engine.V3(x - hw, gy, 0f),
+                    Palette.WHITE,
+                )
+            }
+            for (y in 0..g.height) {
+                quad(
+                    com.marian1x.agesofsiege.engine.V3(0f, gy + 0.002f, y + hw),
+                    com.marian1x.agesofsiege.engine.V3(g.width.toFloat(), gy + 0.002f, y + hw),
+                    com.marian1x.agesofsiege.engine.V3(g.width.toFloat(), gy + 0.002f, y - hw),
+                    com.marian1x.agesofsiege.engine.V3(0f, gy + 0.002f, y - hw),
+                    Palette.WHITE,
+                )
+            }
         }
         if (gridEntity != 0) r3d.destroyEntity(gridEntity)
-        gridEntity = r3d.createRenderable(r3d.upload(grid), r3d.litInstance(0xFFFFFF, r3d.ghostMaterial, 0.22f), shadows = false)
+        gridEntity = r3d.createRenderable(r3d.upload(grid), r3d.litInstance(0xFFFFFF, r3d.ghostMaterial, 0.24f), shadows = false)
         r3d.setTransform(gridEntity, 0f, 0f, 0f)
         gridShown = false
     }
@@ -1568,18 +1653,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (f < 0.33f) fx.burst(x, 1.2f, z, 2, TowerArt.FIRE, glow = true, speed = 0.4f, up = 1.4f, size = 0.07f, life = 0.5f, gravity = -1f, glowIntensity = 3f)
     }
 
-    /** Spawn a transient dynamic point light flash (explosions, shatter, upgrades). */
+    /** Spawn a subtle transient point light flash (kept gentle so bloom/lighting never glitches). */
     private fun flashLight(
         x: Float, y: Float, z: Float,
         r: Float, g: Float, b: Float,
         life: Float, intensity: Float, falloff: Float,
     ) {
         if (!prefs.highQuality || r3d.showingRealm) return
-        if (lightFlashes.size >= Renderer3D.MAX_POINT_LIGHTS) lightFlashes.removeAt(0)
-        lightFlashes += LightFlash(x, y, z, r, g, b, life, life, intensity, falloff)
+        if (lightFlashes.size >= 2) lightFlashes.removeAt(0)
+        lightFlashes += LightFlash(x, y.coerceAtLeast(1.35f), z, r, g, b, life, life, intensity.coerceAtMost(24_000f), falloff)
     }
 
-    /** Update pooled dynamic point lights: transient flashes first, then warm braziers, frost spires, and burning Keep. */
+    /** Update pooled dynamic point lights with stable slots: 0..1 for braziers/frost/Keep, 2..3 for gentle flashes. */
     private fun updatePointLights(dt: Float) {
         if (!prefs.highQuality || r3d.showingRealm) {
             if (lightFlashes.isNotEmpty()) lightFlashes.clear()
@@ -1587,7 +1672,34 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             return
         }
         lightClock += dt
-        var slot = 0
+        val g = game
+        var staticSlot = 0
+        val keepFrac = g.keepHp / g.keepMaxHp.toFloat()
+        if (keepFrac < 0.45f) {
+            val k = g.keep
+            val flick = 0.88f + 0.12f * sin(lightClock * 12f)
+            r3d.setPointLight(staticSlot++, k.cx, 1.8f, k.cy, 1f, 0.45f, 0.16f, 20_000f * flick, 5.0f)
+        }
+        for (s in g.structures.values) {
+            if (staticSlot >= 2) break
+            if (s.kind != StructureKind.TOWER) continue
+            when (s.defId) {
+                "brazier" -> {
+                    val hy = structureVisuals[s.id]?.headY ?: 1.35f
+                    val flick = 0.90f + 0.10f * sin(lightClock * 9f + s.id * 1.7f)
+                    r3d.setPointLight(staticSlot++, s.cx, hy + 0.7f, s.cy, 1f, 0.52f, 0.2f, 18_000f * flick, 4.4f)
+                }
+                "frost" -> {
+                    val hy = structureVisuals[s.id]?.headY ?: 1.35f
+                    val pulse = 0.92f + 0.08f * sin(lightClock * 4f + s.id * 1.3f)
+                    r3d.setPointLight(staticSlot++, s.cx, hy + 0.7f, s.cy, 0.45f, 0.88f, 1f, 15_000f * pulse, 4.2f)
+                }
+            }
+        }
+        for (i in staticSlot until 2) {
+            r3d.clearPointLight(i)
+        }
+        var flashSlot = 2
         val it = lightFlashes.iterator()
         while (it.hasNext()) {
             val f = it.next()
@@ -1596,37 +1708,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 it.remove()
                 continue
             }
-            if (slot < Renderer3D.MAX_POINT_LIGHTS) {
+            if (flashSlot < Renderer3D.MAX_POINT_LIGHTS) {
                 val frac = (f.life / f.maxLife).coerceIn(0f, 1f)
-                r3d.setPointLight(slot++, f.x, f.y, f.z, f.r, f.g, f.b, f.intensity * frac * frac, f.falloff)
+                r3d.setPointLight(flashSlot++, f.x, f.y, f.z, f.r, f.g, f.b, f.intensity * frac * frac, f.falloff)
             }
         }
-        val g = game
-        val keepFrac = g.keepHp / g.keepMaxHp.toFloat()
-        if (slot < Renderer3D.MAX_POINT_LIGHTS && keepFrac < 0.45f) {
-            val k = g.keep
-            val flick = 0.82f + 0.18f * sin(lightClock * 15f)
-            r3d.setPointLight(slot++, k.cx, 1.55f, k.cy, 1f, 0.42f, 0.14f, 65_000f * flick, 5.5f)
-        }
-        if (slot < Renderer3D.MAX_POINT_LIGHTS) {
-            for (s in g.structures.values) {
-                if (slot >= Renderer3D.MAX_POINT_LIGHTS) break
-                if (s.kind != StructureKind.TOWER) continue
-                when (s.defId) {
-                    "brazier" -> {
-                        val hy = structureVisuals[s.id]?.headY ?: 1.35f
-                        val flick = 0.86f + 0.14f * sin(lightClock * 11f + s.id * 1.7f)
-                        r3d.setPointLight(slot++, s.cx, hy + 0.55f, s.cy, 1f, 0.48f, 0.16f, 52_000f * flick, 4.6f)
-                    }
-                    "frost" -> {
-                        val hy = structureVisuals[s.id]?.headY ?: 1.35f
-                        val pulse = 0.88f + 0.12f * sin(lightClock * 4.5f + s.id * 1.3f)
-                        r3d.setPointLight(slot++, s.cx, hy + 0.55f, s.cy, 0.45f, 0.88f, 1f, 44_000f * pulse, 4.4f)
-                    }
-                }
-            }
-        }
-        r3d.clearPointLights(slot)
+        r3d.clearPointLights(flashSlot)
     }
 
     /** Dark sticky discs where Tar Pits were cast. */
@@ -1928,7 +2015,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val nextR = if (showRing) hud.selected?.nextRange else null
         val showNextRing = sel != null && nextR != null && nextR > sel.towerRange + 0.01f
         if (showNextRing && sel != null && nextR != null) {
-            r3d.setTransform(nextRingEntity, sel.cx, 0.005f, sel.cy, scale = nextR)
+            r3d.setTransform(nextRingEntity, sel.cx, 0.01f, sel.cy, scale = nextR)
         }
         setShown(nextRingEntity, showNextRing, nextRingShown).also { nextRingShown = showNextRing }
         if (sel?.id != selectionFor) {
@@ -1937,7 +2024,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             selectionFor = sel?.id ?: -1
             if (sel != null) {
                 selectionModel = models.acquire("selection", 1).also {
-                    r3d.setTransform(it.root, sel.cx, 0.02f, sel.cy, scale = sel.w * 1.15f)
+                    r3d.setTransform(it.root, sel.cx, 0.048f, sel.cy, scale = sel.w * 1.15f)
                 }
                 structureVisuals[sel.id]?.pop = 1f
             }
@@ -2160,14 +2247,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.Hit -> {
                 if (ev.visual == "frost") {
                     fx.burst(ev.x, 0.15f, ev.y, 17, TowerArt.ICE, glow = true, speed = 2.1f, up = 1.9f, size = 0.07f, life = 0.55f, glowIntensity = 2.5f)
-                    fx.shockwave(ev.x, ev.y, max(0.85f, ev.splash), TowerArt.ICE, life = 0.36f)
-                    flashLight(ev.x, 0.8f, ev.y, 0.45f, 0.88f, 1f, 0.2f, 55_000f, 4.2f)
+                    fx.shockwave(ev.x, ev.y, max(0.85f, ev.splash), TowerArt.ICE, life = 0.36f, y = 0.068f)
                 } else if (ev.splash > 0f) {
                     val smoke = if (ev.visual == "brazier") 0x694155 else Palette.DIRT_DARK
                     fx.burst(ev.x, 0.15f, ev.y, 14, smoke, speed = 3f, up = 3.5f, size = 0.09f, life = 0.8f)
                     fx.burst(ev.x, 0.25f, ev.y, 10, 0xFFA640, glow = true, speed = 2.5f, up = 2f, size = 0.1f, life = 0.35f, glowIntensity = 3f)
-                    fx.shockwave(ev.x, ev.y, ev.splash, if (ev.visual == "brazier") TowerArt.FIRE else 0xFFA640, life = 0.38f)
-                    flashLight(ev.x, 0.9f, ev.y, 1f, 0.56f, 0.2f, 0.24f, 80_000f, 5.2f)
+                    fx.shockwave(ev.x, ev.y, ev.splash, if (ev.visual == "brazier") TowerArt.FIRE else 0xFFA640, life = 0.38f, y = 0.068f)
                     if (ev.visual == "catapult") shake = max(shake, 0.25f)
                 } else {
                     fx.burst(ev.x, 0.35f, ev.y, 4, 0xFFE2A0, glow = true, speed = 1.8f, up = 1.5f, size = 0.04f, life = 0.25f, glowIntensity = 2f)
@@ -2328,6 +2413,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.hasBarracks = g.structures.values.any { it.defId == "barracks" }
         hud.settings = campaign.settings
         hud.expeditionCount = campaign.expeditions.size
+        hud.era = if (b != null) Era.MEDIEVAL else campaign.evolution.era
+        hud.arkStage = campaign.evolution.arkStage
+        hud.galaxy = campaign.evolution.galaxy
+        hud.outposts = campaign.evolution.outposts
         updateTutorialState(g)
     }
 
@@ -2367,7 +2456,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             StructureKind.TOWER -> {
                 val d = s.towerDef
-                name = d.name; maxLevel = d.upgradeCosts.size + 1
+                name = if (hud.inBattle) d.name else EvolutionContent.structureName(game.era, d.id)
+                maxLevel = d.upgradeCosts.size + 1
                 val effect = when {
                     d.isSupport -> ""
                     !d.hitsAir -> " · Ground only"
@@ -2384,10 +2474,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     "DMG ${"%.0f".format(s.towerDamage)} · RNG ${"%.1f".format(s.towerRange)}\n${"%.2f".format(s.towerFireRate)} shots/s$effect$aura"
                 }
             }
-            StructureKind.WALL -> { name = "Stone Wall"; maxLevel = 1; stats = "Blocks raider paths" }
+            StructureKind.WALL -> {
+                name = if (hud.inBattle) "Stone Wall" else EvolutionContent.structureName(game.era, "wall")
+                maxLevel = 1
+                stats = "Blocks raider paths"
+            }
             StructureKind.BUILDING -> {
                 val d = Content.building(s.defId)
-                name = d.name; maxLevel = d.upgradeCosts.size + 1
+                name = if (hud.inBattle) d.name else EvolutionContent.structureName(game.era, d.id)
+                maxLevel = d.upgradeCosts.size + 1
                 val p = d.produces * Content.levelProductionMult(s.level)
                 stats = if (s.defId == "barracks") "Army capacity +${s.level * Content.ARMY_CAP_PER_BARRACKS_LEVEL}" else listOfNotNull(
                     p.gold.takeIf { it > 0 }?.let { "+$it gold/min" },

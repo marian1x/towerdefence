@@ -83,7 +83,7 @@ internal object BattleArt {
         }
     }
 
-    /** Procedural biome-matched approach roads outside each map's actual entry gates. */
+    /** Procedural biome-matched approach tiles immediately outside each map's entry gates (no overlap with interior roads or border hills). */
     fun gateEntrances(
         b: MeshBuilder,
         gates: List<Pair<Int, Int>>,
@@ -94,25 +94,23 @@ internal object BattleArt {
         curbColor: Int = Palette.STONE_LIGHT,
     ) = with(b) {
         for ((gx, gy) in gates) {
-            val steps = when {
-                gx == 0 -> (-3..0).map { it to gy }
-                gx == w - 1 -> (w - 1..w + 2).map { it to gy }
-                gy == 0 -> (-3..0).map { gx to it }
-                gy == h - 1 -> (h - 1..h + 2).map { gx to it }
-                else -> listOf(gx to gy)
+            val outside: Pair<Int, Int> = when {
+                gx == 0 -> -1 to gy
+                gx == w - 1 -> w to gy
+                gy == 0 -> gx to -1
+                gy == h - 1 -> gx to h
+                else -> continue
             }
+            val (tx, ty) = outside
             val horizontal = gx == 0 || gx == w - 1
-            for ((idx, cell) in steps.withIndex()) {
-                val (tx, ty) = cell
-                val c = MeshBuilder.mix(roadColor, roadDark, if (idx % 2 == 0) 0.15f else 0.35f)
-                box(tx + 0.02f, 0.004f, ty + 0.02f, tx + 0.98f, 0.026f, ty + 0.98f, c)
-                if (horizontal) {
-                    box(tx + 0.05f, 0.004f, ty + 0f, tx + 0.95f, 0.055f, ty + 0.07f, curbColor)
-                    box(tx + 0.05f, 0.004f, ty + 0.93f, tx + 0.95f, 0.055f, ty + 1f, curbColor)
-                } else {
-                    box(tx + 0f, 0.004f, ty + 0.05f, tx + 0.07f, 0.055f, ty + 0.95f, curbColor)
-                    box(tx + 0.93f, 0.004f, ty + 0.05f, tx + 1f, 0.055f, ty + 0.95f, curbColor)
-                }
+            val c = MeshBuilder.mix(roadColor, roadDark, 0.2f)
+            box(tx + 0f, 0.006f, ty + 0f, tx + 1f, 0.028f, ty + 1f, c)
+            if (horizontal) {
+                box(tx + 0.05f, 0.006f, ty + 0f, tx + 0.95f, 0.058f, ty + 0.07f, curbColor)
+                box(tx + 0.05f, 0.006f, ty + 0.93f, tx + 0.95f, 0.058f, ty + 1f, curbColor)
+            } else {
+                box(tx + 0f, 0.006f, ty + 0.05f, tx + 0.07f, 0.058f, ty + 0.95f, curbColor)
+                box(tx + 0.93f, 0.006f, ty + 0.05f, tx + 1f, 0.058f, ty + 0.95f, curbColor)
             }
         }
     }

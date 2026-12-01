@@ -1,0 +1,264 @@
+package com.marian1x.agesofsiege.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.marian1x.agesofsiege.core.Era
+import com.marian1x.agesofsiege.core.EvolutionContent
+import com.marian1x.agesofsiege.game.GameController
+import com.marian1x.agesofsiege.game.Overlay
+
+@Composable
+fun EvolutionDialog(c: GameController) {
+    val hud = c.hud
+    hud.evolutionVersion
+    val camp = c.campaign
+    val evo = camp.evolution
+    val currentEra = evo.era
+    val nextEra = currentEra.next()
+    val eraAccent = Color(0xFF000000L or currentEra.accentRgb.toLong())
+
+    GameDialog(
+        title = "Evolution · Galaxy ${GameController.roman(evo.galaxy)}",
+        width = 560,
+        onClose = { hud.overlay = Overlay.NONE },
+    ) {
+        // Mode & offline pause assurance strip.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(PanelCardBg)
+                .border(1.dp, eraAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(currentEra.label.uppercase(), color = eraAccent, fontFamily = GameFont, fontSize = 18.sp)
+                Text(currentEra.tagline, color = TextDim, fontSize = 11.sp)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("OFFLINE · PAUSES WHEN CLOSED", color = Success, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Outposts: ${evo.outposts} · Prestige +${(evo.galaxy - 1) * 10}%",
+                    color = GoldLight,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 5-Era Timeline strip.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (era in Era.entries) {
+                val reached = era.ordinal <= currentEra.ordinal
+                val active = era == currentEra
+                val col = Color(0xFF000000L or era.accentRgb.toLong())
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) col.copy(alpha = 0.24f) else if (reached) PanelCardBg else Color(0x55121018))
+                        .border(if (active) 1.5.dp else 0.75.dp, if (active) col else if (reached) col.copy(alpha = 0.45f) else PanelBorderSoft, RoundedCornerShape(8.dp))
+                        .padding(vertical = 5.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        era.shortLabel,
+                        color = if (active) col else if (reached) Color.White else TextDim,
+                        fontFamily = GameFont,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "${(era.towerDmgMult * 100).toInt()}%",
+                        color = if (reached) GoldLight else TextDim,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        // Current Era empire multipliers.
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            EraStatPill("TOWER DMG", "${(currentEra.towerDmgMult * evo.arkDefenseMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("RANGE", "${(currentEra.towerRangeMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("ARMY", "${(currentEra.troopPowerMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("INCOME", "${(currentEra.productionMult * evo.prestigeProductionMult * 100).toInt()}%", GoldLight, Modifier.weight(1f))
+        }
+
+        // Next Era advancement card.
+        if (nextEra != null) {
+            val (canAdv, reason) = camp.canAdvanceEra()
+            val nextAccent = Color(0xFF000000L or nextEra.accentRgb.toLong())
+            val built = camp.builtStructureCount()
+            SectionLabel("Next Era")
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PanelCardBg)
+                    .border(1.dp, if (canAdv) nextAccent else PanelBorderSoft, RoundedCornerShape(12.dp))
+                    .padding(11.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(nextEra.label, color = nextAccent, fontFamily = GameFont, fontSize = 17.sp)
+                        Text(nextEra.tagline, color = TextDim, fontSize = 11.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Wave ${camp.base.wave}/${nextEra.minWave} · Structures $built/${nextEra.minStructures}",
+                            color = if (camp.base.wave >= nextEra.minWave && built >= nextEra.minStructures) Success else Color(0xFFFFC59A),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        CostRow(nextEra.unlockCost, camp.base.res.canAfford(nextEra.unlockCost), fontSize = 11)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    MenuButton(
+                        text = "EVOLVE",
+                        primary = canAdv,
+                        enabled = canAdv,
+                        icon = GameIcon.CROWN,
+                    ) { c.advanceEra() }
+                }
+                if (!canAdv && reason != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(reason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                }
+            }
+        }
+
+        // The Orbital Ark Megastructure (Season / Galaxy Endgame).
+        SectionLabel("The Orbital Ark · Intergalactic Endgame")
+        val arkStages = EvolutionContent.ARK_STAGES
+        val nextStage = EvolutionContent.nextArkStage(evo.arkStage)
+        val arkFrac = (evo.arkStage.toFloat() / arkStages.size).coerceIn(0f, 1f)
+        val arkColor = Color(0xFFD946EF)
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF231836), Color(0xFF161124))
+                    )
+                )
+                .border(1.2.dp, if (evo.arkLaunched) GoldLight else arkColor.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                VectorIcon(GameIcon.CROWN, color = if (evo.arkLaunched) GoldLight else arkColor, size = 18.dp)
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    if (evo.arkLaunched) "ORBITAL ARK LAUNCHED!" else "ORBITAL ARK · STAGE ${evo.arkStage}/${arkStages.size}",
+                    color = if (evo.arkLaunched) GoldLight else Color(0xFFF0ABFC),
+                    fontFamily = GameFont,
+                    fontSize = 16.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("${(arkFrac * 100).toInt()}%", color = GoldLight, fontFamily = GameFont, fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0x8808070B))
+                    .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(4.dp)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(arkFrac)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF38BDF8), arkColor, GoldLight))),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+
+            if (evo.arkLaunched) {
+                Text(
+                    "Your Orbital Ark has pierced the cosmos and reached the frontier of Galaxy ${GameController.roman(evo.galaxy + 1)}! Embark on a new seasonal galaxy with a permanent +10% Prestige Income bonus, or keep ruling here.",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                MenuButton(
+                    text = "EMBARK TO GALAXY ${GameController.roman(evo.galaxy + 1)} (+10% INCOME)",
+                    modifier = Modifier.fillMaxWidth(),
+                    primary = true,
+                    icon = GameIcon.PLAY,
+                ) { c.embarkNextGalaxy() }
+            } else if (nextStage != null) {
+                val (canBuild, arkReason) = camp.canBuildArkStage()
+                Text(
+                    "Stage ${nextStage.stage}: ${nextStage.name}",
+                    color = Color.White,
+                    fontFamily = GameFont,
+                    fontSize = 14.sp,
+                )
+                Text(nextStage.description, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        CostRow(nextStage.cost, camp.base.res.canAfford(nextStage.cost), fontSize = 11)
+                        if (!canBuild && arkReason != null) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(arkReason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    MenuButton(
+                        text = if (nextStage.stage == arkStages.size) "LAUNCH ARK" else "BUILD STAGE ${nextStage.stage}",
+                        primary = canBuild,
+                        enabled = canBuild,
+                    ) { c.buildArkStage() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EraStatPill(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(PanelCardBg)
+            .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(8.dp))
+            .padding(vertical = 5.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, color = TextDim, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = color, fontFamily = GameFont, fontSize = 13.sp)
+    }
+}

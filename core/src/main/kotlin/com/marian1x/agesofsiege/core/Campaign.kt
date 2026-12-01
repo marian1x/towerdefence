@@ -50,7 +50,7 @@ data class PoiState(val id: Int, val cleared: Boolean, val power: Float, val loo
 
 @Serializable
 data class CampaignSave(
-    val version: Int = 2,
+    val version: Int = 3,
     val seed: Long,
     val settings: CampaignSettings,
     val base: SaveData,
@@ -60,6 +60,7 @@ data class CampaignSave(
     val rival: Rival,
     val worldTime: Float,
     val nextId: Int,
+    val evolution: EvolutionState = EvolutionState(),
 ) {
     fun toJson(): String = json.encodeToString(serializer(), this)
 
@@ -70,16 +71,19 @@ data class CampaignSave(
 }
 
 /**
- * A whole single-player game: the base (tower defense), the world map with expeditions, and the rival AI lord.
- * Everything advances in fixed steps from [step]; time is paused while the app is closed.
+ * A whole single-player Evolution game: the base (tower defense), the world map with expeditions,
+ * multi-era progression (Medieval → Cyberpunk → Orbital Ark), and the rival AI lord.
+ * Everything advances in fixed steps from [step]; time is completely paused while the app is closed.
  */
-class Campaign(val seed: Long, settings: CampaignSettings) {
+class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 1) {
     var settings = settings
         private set
     val base = BaseGame(seed)
     val world = World(seed xor 0x5DEECE66DL)
     val expeditions = ArrayList<Expedition>()
     var rival = Rival(name = RIVAL_NAMES[((seed ushr 3) % RIVAL_NAMES.size).toInt()])
+        private set
+    var evolution = EvolutionState(galaxy = initialGalaxy.coerceAtLeast(1))
         private set
     var worldTime = 0f
         private set
@@ -113,9 +117,11 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
     }
 
     private fun applyModifiers() {
-        val cleared = world.pois.count { it.kind == PoiKind.CAMP && it.cleared }
-        base.hpModifier = settings.difficulty.raidHp * max(0.7f, 1f - 0.03f * cleared)
-        base.productionMult = settings.pace.mult
+        val clearedCamps = world.pois.count { it.kind == PoiKind.CAMP && it.cleared }
+        evolution.outposts = world.pois.count { (it.kind == PoiKind.CAMP || it.kind == PoiKind.RUINS) && it.cleared }
+        base.hpModifier = settings.difficulty.raidHp * max(0.7f, 1f - 0.03f * clearedCamps)
+        base.applyEvolution(evolution.era, evolution.arkDefenseMult)
+        base.productionMult = settings.pace.mult * evolution.era.productionMult * evolution.prestigeProductionMult
         val mySlot = mp?.mySlot ?: 0
         base.awayTroops = expeditions.sumOf { if (it.owner == mySlot) it.troops.size else 0 }
     }
@@ -127,6 +133,13 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
         if (mp != null) return // the shared realm is simulated by the match host
         val dt = BaseGame.DT * settings.pace.mult
         worldTime += dt
+        // Conquered NPC camps & ruins act as frontier outposts generating steady tribute.
+        if (evolution.outposts > 0) {
+            val mult = evolution.outposts * evolution.era.productionMult * evolution.prestigeProductionMult * dt
+            base.res.gold += 0.14f * mult
+            base.res.wood += 0.07f * mult
+            base.res.stone += 0.06f * mult
+        }
         stepExpeditions(dt)
         stepRival(dt)
     }
@@ -291,7 +304,7 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
 
     /** Auto-resolved battle. Mutates [troops] (wounds and deaths). Returns (won, soldiers lost). */
     fun battle(troops: MutableList<TroopData>, defense: Float): Pair<Boolean, Int> {
-        val attack = troops.sumOf { Content.troopPower(it).toDouble() }.toFloat()
+        val attack = troops.sumOf { Content.troopPower(it).toDouble() }.toFloat() * evolution.era.troopPowerMult
         val ratio = attack / max(1f, defense) * rng.range(0.85f, 1.15f)
         val won = ratio >= 1f
         val lossFraction = if (won) min(0.8f, 0.4f / ratio) else (1f - 0.3f * ratio).coerceIn(0.5f, 1f)
@@ -381,6 +394,65 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
         c.stone.takeIf { it > 0 }?.let { "$it stone" },
     ).joinToString(", ")
 
+    // -------------------------------------------------------------- evolution & Orbital Ark
+
+    /** Number of player-built structures in the base (excluding the Keep). */
+    fun builtStructureCount(): Int = base.structures.values.count { it.kind != StructureKind.KEEP }
+
+    fun canAdvanceEra(): Pair<Boolean, String?> {
+        val next = evolution.era.next() ?: return false to "Maximum era reached"
+        if (base.wave < next.minWave) return false to "Reach Wave ${next.minWave} first (now Wave ${base.wave})"
+        val built = builtStructureCount()
+        if (built < next.minStructures) return false to "Build ${next.minStructures} structures first ($built/${next.minStructures})"
+        if (!base.res.canAfford(next.unlockCost)) return false to "Need ${lootText(next.unlockCost)}"
+        return true to null
+    }
+
+    fun advanceEra(): CommandResult {
+        val next = evolution.era.next() ?: return CommandResult.Rejected("Already in ${evolution.era.label}")
+        val (ok, reason) = canAdvanceEra()
+        if (!ok) return CommandResult.Rejected(reason ?: "Cannot advance era")
+        base.res.pay(next.unlockCost)
+        evolution.era = next
+        applyModifiers()
+        report("Your civilization entered the ${next.label}! Towers, troops & production upgraded.", true)
+        return CommandResult.Ok
+    }
+
+    fun canBuildArkStage(): Pair<Boolean, String?> {
+        if (evolution.era != Era.CYBERPUNK) return false to "Reach the Cyberpunk Age to construct The Orbital Ark"
+        val next = EvolutionContent.nextArkStage(evolution.arkStage) ?: return false to "The Orbital Ark has launched!"
+        if (!base.res.canAfford(next.cost)) return false to "Need ${lootText(next.cost)}"
+        return true to null
+    }
+
+    fun buildArkStage(): CommandResult {
+        val next = EvolutionContent.nextArkStage(evolution.arkStage)
+            ?: return CommandResult.Rejected("The Orbital Ark has already launched")
+        val (ok, reason) = canBuildArkStage()
+        if (!ok) return CommandResult.Rejected(reason ?: "Cannot build Ark stage")
+        base.res.pay(next.cost)
+        evolution.arkStage = next.stage
+        applyModifiers()
+        if (evolution.arkLaunched) {
+            report("THE ORBITAL ARK LAUNCHED! Galaxy ${evolution.galaxy} conquered — new galaxies await!", true)
+        } else {
+            // Rival panics and bolsters forces when you construct an Ark stage.
+            if (!rival.vassal && rival.contact) {
+                base.pendingRivalUnits += 3 + next.stage
+            }
+            report("Orbital Ark Stage ${next.stage}/5 complete: ${next.name}!", true)
+        }
+        return CommandResult.Ok
+    }
+
+    /** Creates a fresh Evolution realm in Galaxy N+1 with permanent prestige bonus (+10% income per galaxy). */
+    fun createNextGalaxy(): Campaign = Campaign(
+        seed = seed xor (0x4F1BBCDCBFA54005L * (evolution.galaxy + 1)),
+        settings = settings,
+        initialGalaxy = evolution.galaxy + 1,
+    )
+
     // -------------------------------------------------------------- save / load
 
     fun toSave() = CampaignSave(
@@ -393,6 +465,7 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
         rival = rival,
         worldTime = worldTime,
         nextId = nextId,
+        evolution = evolution.copy(),
     )
 
     fun loadFrom(s: CampaignSave) {
@@ -408,6 +481,7 @@ class Campaign(val seed: Long, settings: CampaignSettings) {
         rival = s.rival
         worldTime = s.worldTime
         nextId = s.nextId
+        evolution = s.evolution.copy()
         applyModifiers()
     }
 }

@@ -42,15 +42,20 @@ class Structure(
     /** Permanent bonus from Glory perks. */
     var perkDamage = 1f
         internal set
+    /** Evolution Mode era & Orbital Ark multipliers (1.0f in standard battles). */
+    var eraDamageMult = 1f
+        internal set
+    var eraRangeMult = 1f
+        internal set
     val rank get() = Content.rankFor(xp)
     val cx get() = x + w / 2f
     val cy get() = y + h / 2f
     val towerDef get() = Content.tower(defId)
     val specProfile get() = specialization?.let { Content.specProfile(defId, it) }
     val towerDamage get() = towerDef.damage * Content.levelDamageMult(level) * Content.rankDamageMult(rank) *
-        (specProfile?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage
-    val towerRange get() = towerDef.range + Content.levelRangeBonus(level) + Content.rankRangeBonus(rank) +
-        (specProfile?.rangeBonus ?: 0f)
+        (specProfile?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage * eraDamageMult
+    val towerRange get() = (towerDef.range + Content.levelRangeBonus(level) + Content.rankRangeBonus(rank) +
+        (specProfile?.rangeBonus ?: 0f)) * eraRangeMult
     val towerFireRate get() = towerDef.fireRate * Content.levelRateMult(level) *
         (specProfile?.fireRateMult ?: 1f) * (1f + auraRate)
     val towerSplash get() = if (towerDef.splash > 0f) towerDef.splash + (specProfile?.splashBonus ?: 0f) else 0f
@@ -325,8 +330,24 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     /** Raider HP multiplier (difficulty, cleared camps) – set by the campaign. */
     var hpModifier = 1f
-    /** Resource production multiplier (game pace) – set by the campaign. */
+    /** Resource production multiplier (game pace & evolution era) – set by the campaign. */
     var productionMult = 1f
+    /** Current Evolution Mode era (always MEDIEVAL in campaign levels & quick play). */
+    var era: Era = Era.MEDIEVAL
+        private set
+    private var eraDamageMult = 1f
+    private var eraRangeMult = 1f
+
+    fun applyEvolution(newEra: Era, arkDefenseMult: Float = 1f) {
+        era = newEra
+        eraDamageMult = newEra.towerDmgMult * arkDefenseMult
+        eraRangeMult = newEra.towerRangeMult
+        for (s in structures.values) {
+            s.eraDamageMult = eraDamageMult
+            s.eraRangeMult = eraRangeMult
+        }
+        recomputeAuras()
+    }
     /** Rival soldiers that will join the next wave. */
     var pendingRivalUnits = 0
     /** Troops currently away on expeditions (count towards the army cap). */
@@ -468,6 +489,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     }
 
     private fun addStructure(s: Structure) {
+        s.eraDamageMult = eraDamageMult
+        s.eraRangeMult = eraRangeMult
         structures[s.id] = s
         for (yy in s.y until s.y + s.h) for (xx in s.x until s.x + s.w) {
             val i = idx(xx, yy)
@@ -1248,7 +1271,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 } else if (t.cooldown <= 0f) {
                     t.cooldown = 1f / t.def.attackRate
                     t.sinceAttack = 0f
-                    val dmg = t.def.damage * Content.rankDamageMult(t.rank)
+                    val dmg = t.def.damage * Content.rankDamageMult(t.rank) * era.troopPowerMult
                     if (ranged) {
                         projectiles += Projectile(
                             nextId++, t.id, "bowman", t.def.damageType, dmg, 0f, true, target.id,
