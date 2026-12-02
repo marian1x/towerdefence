@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,12 +85,7 @@ fun WorldMapScreen(c: GameController) {
             Box(Modifier.weight(1f).fillMaxHeight().padding(10.dp)) {
                 Column(Modifier.align(Alignment.TopStart)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MenuButton("← BASE") { c.openBase() }
-                        Text(
-                            "GALAXY ${GameController.roman(camp.evolution.galaxy)} · ${camp.evolution.era.shortLabel.uppercase()}",
-                            fontFamily = GameFont, fontSize = 18.sp, color = Color(0xFF000000L or camp.evolution.era.accentRgb.toLong()),
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(PanelBg).padding(horizontal = 11.dp, vertical = 5.dp),
-                        )
+                        MenuButton("BASE", icon = GameIcon.BACK) { c.openBase() }
                         val evoReady = camp.canAdvanceEra().first || camp.canBuildArkStage().first
                         NavButton(
                             if (camp.evolution.era == Era.CYBERPUNK) "ARK ${camp.evolution.arkStage}/5" else "EVOLVE",
@@ -101,7 +97,7 @@ fun WorldMapScreen(c: GameController) {
                     CameraControls(c)
                 }
                 Text(
-                    "Tap a region · drag to move · pinch in over your castle to return",
+                    "Drag to pan · pinch to zoom",
                     color = Color.White, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.BottomStart)
                         .clip(RoundedCornerShape(10.dp)).background(Color(0xB0101420)).padding(horizontal = 10.dp, vertical = 4.dp),
@@ -117,8 +113,11 @@ private fun SidePanel(c: GameController, camp: Campaign) {
     val hud = c.hud
     val evo = camp.evolution
     Column(
-        Modifier.width(280.dp).fillMaxHeight().background(Color(0xF01A1F2B)).padding(11.dp)
-            .verticalScroll(rememberScrollState()),
+        Modifier.width(264.dp).fillMaxHeight().padding(end = 9.dp, top = 9.dp, bottom = 9.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xF1273141), Color(0xF3121926))))
+            .border(1.dp, Color(0xFF4F5660), RoundedCornerShape(12.dp))
+            .verticalScroll(rememberScrollState()).padding(12.dp),
     ) {
         Text(hud.settings.lordName, fontFamily = GameFont, fontSize = 19.sp, color = Gold)
         Text(
@@ -133,11 +132,14 @@ private fun SidePanel(c: GameController, camp: Campaign) {
                 fontSize = 11.sp,
             )
         }
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            ResourceIcon(ResourceKind.GOLD, Modifier.size(14.dp)); Text("${hud.gold}", color = Color.White, fontSize = 13.sp)
-            ResourceIcon(ResourceKind.WOOD, Modifier.size(14.dp)); Text("${hud.wood}", color = Color.White, fontSize = 13.sp)
-            ResourceIcon(ResourceKind.STONE, Modifier.size(14.dp)); Text("${hud.stone}", color = Color.White, fontSize = 13.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(Color(0xB3111722)).padding(6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RealmResource(ResourceKind.GOLD, hud.gold)
+            RealmResource(ResourceKind.WOOD, hud.wood)
+            RealmResource(ResourceKind.STONE, hud.stone)
         }
         Text(
             "Army: ${hud.garrison.values.sum()} at home · ${hud.away} away · cap ${hud.armyCap}",
@@ -163,6 +165,14 @@ private fun SidePanel(c: GameController, camp: Campaign) {
                 Text("• $text", color = if (good) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun RealmResource(kind: ResourceKind, amount: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        ResourceIcon(kind, Modifier.size(13.dp))
+        Text(amount.toString(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -303,13 +313,21 @@ private fun MatchStatus(c: GameController) {
 
 @Composable
 private fun Legend() {
-    SectionLabel("Legend")
-    Text("🏰 Your capital  ·  🟥 Rival capital", color = TextDim, fontSize = 12.sp)
-    Text("🏙 Satellite City – tap explored land to found & upgrade", color = TextDim, fontSize = 12.sp)
-    Text("📦 Supply cache – free loot", color = TextDim, fontSize = 12.sp)
-    Text("⛺ Marauder camp – fight for loot; each cleared camp weakens raids", color = TextDim, fontSize = 12.sp)
-    Text("🏛 Ruins – guarded treasure", color = TextDim, fontSize = 12.sp)
-    Text("☁ Clouds hide unexplored land – send scouts to lift them", color = TextDim, fontSize = 12.sp)
+    SectionLabel("Map key")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LegendItem(GameIcon.CASTLE, GoldLight, "Capital and satellite cities")
+        LegendItem(GameIcon.SCROLL, Color(0xFFFFD34D), "Supply caches carry unguarded loot")
+        LegendItem(GameIcon.SWORDS, Color(0xFFFFB0A0), "Camps and ruins guard treasure")
+        LegendItem(GameIcon.COMPASS, Color(0xFFA8C1D5), "Send scouts into the mist to reveal more land")
+    }
+}
+
+@Composable
+private fun LegendItem(icon: GameIcon, color: Color, text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        VectorIcon(icon, color = color, size = 13.dp)
+        Text(text, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+    }
 }
 
 @Composable

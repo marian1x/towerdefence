@@ -65,6 +65,7 @@ import com.marian1x.agesofsiege.R
 import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.Achievements
 import com.marian1x.agesofsiege.core.Armor
+import com.marian1x.agesofsiege.core.BattleSetup
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.DailyChallenge
 import com.marian1x.agesofsiege.core.EnemyDef
@@ -85,7 +86,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private fun enemyPortraitRes(id: String): Int = when (id) {
+internal fun enemyPortraitRes(id: String): Int = when (id) {
     "outrider" -> R.drawable.ic_enemy_outrider
     "brute" -> R.drawable.ic_enemy_brute
     "warlord" -> R.drawable.ic_enemy_warlord
@@ -337,39 +338,93 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
     val record = profile.levels[level.id]
     var mode by remember(level.id) { mutableStateOf(LevelMode.NORMAL) }
     var inspectedEnemy by remember(level.id) { mutableStateOf<String?>(null) }
-    if (inspectedEnemy != null) {
-        BestiaryDialog(inspectedEnemy!!) { inspectedEnemy = null }
+    val enemy = inspectedEnemy
+    if (enemy != null) {
+        BestiaryDialog(enemy) { inspectedEnemy = null }
         return
     }
-    GameDialog("${level.id} · ${level.name}", width = 560, onClose = { c.hud.overlay = Overlay.NONE }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Stars(profile.stars(level.id), 20)
-            Spacer(Modifier.width(10.dp))
-            Text(Levels.chapters[level.chapter - 1].first, color = TextDim, fontSize = 13.sp)
-            Spacer(Modifier.weight(1f))
-            Chip(
-                text = if (level.roads) "Road Battle" else "Open Field",
-                color = PanelCardBg,
-                textColor = TextDim,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(level.intro, color = Color.White, fontSize = 14.sp)
-        if (level.unlocks.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color(0x30FFCA4F))
-                    .border(1.dp, Gold.copy(alpha = 0.55f), RoundedCornerShape(9.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                VectorIcon(GameIcon.CROWN, color = GoldLight, size = 15.dp)
-                Spacer(Modifier.width(7.dp))
-                Text("New: ${level.unlocks}", color = GoldLight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+
+    val accent = when (level.chapter) {
+        1 -> Color(0xFFB8DB91)
+        2 -> Color(0xFFA8D8F2)
+        else -> Color(0xFFFFAD91)
+    }
+    val setup = BattleSetup(level, mode, perks = profile.perks)
+    GameDialog(
+        "${level.id} · ${level.name}",
+        width = 560,
+        onClose = { c.hud.overlay = Overlay.NONE },
+        footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MenuButton("RANKING", Modifier.weight(1f), icon = GameIcon.TROPHY) {
+                    val board = if (mode == LevelMode.ENDLESS) "endless-${level.id}" else "level-${level.id}-${mode.name.lowercase()}"
+                    c.openLeaderboard(board, "${level.id} ${level.name} · ${mode.label}")
+                }
+                MenuButton("TO BATTLE", Modifier.weight(2f), primary = true, icon = GameIcon.SWORDS, enabled = profile.modeUnlocked(level, mode)) {
+                    c.startLevel(level, mode)
+                }
             }
+        },
+    ) {
+        val shape = RoundedCornerShape(11.dp)
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(
+                Brush.horizontalGradient(listOf(accent.copy(alpha = 0.19f), PanelCardBg)),
+            ).border(1.dp, accent.copy(alpha = 0.46f), shape).padding(horizontal = 10.dp, vertical = 7.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Stars(profile.stars(level.id), 16)
+                Text(Levels.chapters[level.chapter - 1].first, color = accent, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(if (level.roads) "Road battle" else "Open field", color = TextDim, fontSize = 11.sp)
+            }
+            Text(level.intro, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp)
+        }
+
+        SectionLabel("Mode")
+        val modes = listOf(LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (m in modes) {
+                val unlocked = profile.modeUnlocked(level, m)
+                val completed = (m == LevelMode.HEROIC && record?.heroic == true) || (m == LevelMode.IRON && record?.iron == true)
+                val selected = mode == m
+                Chip(
+                    text = m.label,
+                    color = if (selected) Gold else SteelBottom,
+                    textColor = if (selected) InkDark else if (unlocked) Color.White else TextDim,
+                    icon = when {
+                        !unlocked -> GameIcon.LOCK
+                        completed -> GameIcon.CHECK
+                        else -> null
+                    },
+                    accent = if (selected) Color(0xFFFFF2C2) else PanelBorderSoft,
+                ) { mode = m }
+            }
+        }
+        val modeText = when (mode) {
+            LevelMode.NORMAL -> when {
+                level.chapter == 1 -> "Win to unlock the next battle. Prevent leaks to earn all three stars."
+                level.spec.routes.size > 1 -> "Expect flanking raids in later waves. Win to unlock the next battle."
+                else -> "Later waves overlap. Win to unlock the next battle."
+            }
+            LevelMode.HEROIC -> "Tougher, faster raiders. Win for +2 Glory. Requires 3 stars."
+            LevelMode.IRON -> "One leak ends the battle. Win for +3 Glory. Requires 3 stars."
+            LevelMode.ENDLESS -> "Hold as long as you can. Best wave ${record?.endlessBest ?: 0}. Requires a win."
+            else -> ""
+        }
+        Text(modeText, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+
+        SectionLabel("Battle plan")
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            BriefingStat(GameIcon.SWORDS, if (mode == LevelMode.ENDLESS) "Endless waves" else "${level.waveCount} waves", accent, Modifier.weight(1f))
+            BriefingStat(GameIcon.COMPASS, "${level.spec.routes.size} gates", accent, Modifier.weight(1f))
+            BriefingStat(GameIcon.SHIELD, "${if (mode == LevelMode.IRON) 1 else level.keepHp + 4 * (profile.perks["stonework"] ?: 0)} HP",
+                accent, Modifier.weight(1f))
+        }
+        Text("${setup.startingGold} starting gold · 2 stars with at most ${level.twoStarLeaks} leaks",
+            color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp))
+        Text(level.tip, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        if (level.unlocks.isNotBlank()) {
+            Text("Unlocks ${level.unlocks}", color = GoldLight, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
         }
         SectionLabel("Raiders (tap for counters & stats)")
         for (id in level.enemyIds) {
@@ -408,57 +463,23 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
                 Text("INFO", color = GoldLight, fontFamily = GameFont, fontSize = 10.sp)
             }
         }
-        SectionLabel("Battle")
-        Text(
-            "${level.waveCount} waves · ${level.startGold} gold · Keep ${level.keepHp} HP · 3★ no leaks · 2★ up to ${level.twoStarLeaks} leaks",
-            color = Color.White, fontSize = 12.sp,
-        )
-        Text("Tip: ${level.tip}", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-        SectionLabel("Mode")
-        val modes = listOf(LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (m in modes) {
-                val open = profile.modeUnlocked(level, m)
-                val done = when (m) {
-                    LevelMode.HEROIC -> record?.heroic == true
-                    LevelMode.IRON -> record?.iron == true
-                    else -> false
-                }
-                val selected = mode == m
-                Chip(
-                    text = m.label,
-                    color = if (selected) Gold else SteelBottom,
-                    textColor = if (selected) InkDark else if (open) Color.White else TextDim,
-                    icon = when {
-                        !open -> GameIcon.LOCK
-                        done -> GameIcon.CHECK
-                        else -> null
-                    },
-                    accent = if (selected) Color(0xFFFFF2C2) else PanelBorderSoft,
-                ) { mode = m }
-            }
-        }
-        val modeText = when (mode) {
-            LevelMode.NORMAL -> "Win to unlock the next battle. Stars depend on how many raiders reach your Keep."
-            LevelMode.HEROIC -> "Raiders have 30% more health and move faster. Win for +2 Glory. Needs 3 stars."
-            LevelMode.IRON -> "The Keep has a single hit point: one leak and it falls. Win for +3 Glory. Needs 3 stars."
-            LevelMode.ENDLESS -> "The waves never stop. How long can you hold? Best: wave ${record?.endlessBest ?: 0}. Needs a win."
-            else -> ""
-        }
-        Text(modeText, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+
         val perks = profile.perks.values.sum()
         if (perks > 0) Text("War Council perks active ($perks)", color = GloryColor, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-        if ((record?.bestScore ?: 0) > 0) Text("Best score: ${record?.bestScore}", color = TextDim, fontSize = 12.sp)
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MenuButton("RANKING", Modifier.weight(1f), icon = GameIcon.TROPHY) {
-                val board = if (mode == LevelMode.ENDLESS) "endless-${level.id}" else "level-${level.id}-${mode.name.lowercase()}"
-                c.openLeaderboard(board, "${level.id} ${level.name} · ${mode.label}")
-            }
-            MenuButton("TO BATTLE", Modifier.weight(2f), primary = true, icon = GameIcon.SWORDS, enabled = profile.modeUnlocked(level, mode)) {
-                c.startLevel(level, mode)
-            }
-        }
+        if ((record?.bestScore ?: 0) > 0) Text("Best score ${record?.bestScore}", color = TextDim, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun BriefingStat(icon: GameIcon, text: String, accent: Color, modifier: Modifier) {
+    val shape = RoundedCornerShape(7.dp)
+    Row(
+        modifier.clip(shape).background(PanelCardBg).padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        VectorIcon(icon, color = accent, size = 14.dp)
+        Text(text, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp)
     }
 }
 

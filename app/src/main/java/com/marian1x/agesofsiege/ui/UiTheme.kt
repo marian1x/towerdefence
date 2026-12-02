@@ -10,7 +10,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,7 +65,6 @@ internal val PanelInnerHighlight = Color(0x28FFE7B8)
 internal val Gold = Color(0xFFFFCA4F)
 internal val GoldLight = Color(0xFFFFE594)
 internal val GoldDark = Color(0xFFAD7416)
-internal val Bronze = Color(0xFF9C7644)
 internal val Danger = Color(0xFFFF5E4D)
 internal val DangerDark = Color(0xFF7A1F1A)
 internal val Success = Color(0xFF6FE08A)
@@ -637,42 +635,19 @@ internal fun NavButton(
 /** Ornamental medieval title crest for the Main Menu. */
 @Composable
 internal fun GameTitleEmblem(modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp, 12.dp, 22.dp, 22.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFFC9443A), Color(0xFF7A1F1A))))
-                    .border(2.dp, GoldLight, RoundedCornerShape(12.dp, 12.dp, 22.dp, 22.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                VectorIcon(GameIcon.CASTLE, color = GoldLight, size = 24.dp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(
-                    "AGES OF SIEGE",
-                    fontFamily = GameFont,
-                    fontSize = 38.sp,
-                    color = GoldLight,
-                    style = TextStyle(shadow = Shadow(Color(0xDD000000), Offset(0f, 5f), 10f)),
-                )
-                Text(
-                    "DEFEND  ·  EXPLORE  ·  CONQUER",
-                    color = TextDim,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        val shape = RoundedCornerShape(9.dp, 9.dp, 17.dp, 17.dp)
         Box(
-            Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(Brush.horizontalGradient(listOf(Gold, Bronze.copy(alpha = 0.6f), Color.Transparent))),
+            Modifier.size(39.dp).clip(shape)
+                .background(Brush.verticalGradient(listOf(Color(0xFFC15445), Color(0xFF662F31))))
+                .border(1.5.dp, GoldLight, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            VectorIcon(GameIcon.CASTLE, color = GoldLight, size = 22.dp)
+        }
+        Text(
+            "Ages of Siege", fontFamily = GameFont, fontSize = 34.sp, lineHeight = 37.sp, color = GoldLight,
+            letterSpacing = 0.2.sp, style = TextStyle(shadow = TitleShadow),
         )
     }
 }

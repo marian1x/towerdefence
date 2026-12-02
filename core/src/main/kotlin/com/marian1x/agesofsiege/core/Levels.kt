@@ -38,7 +38,10 @@ enum class BattleModifier(val label: String, val description: String) {
 }
 
 /** One group of raiders inside a wave. */
-data class WaveGroup(val enemyId: String, val count: Int, val gate: Int, val gap: Float)
+data class WaveGroup(
+    val enemyId: String, val count: Int, val gate: Int, val gap: Float,
+    val startsAt: Float? = null,
+)
 
 /** A raider type joining a level's waves from [fromWave], with a share of the wave's strength. */
 data class RosterEntry(val enemyId: String, val fromWave: Int, val weight: Float)
@@ -120,6 +123,16 @@ data class BattleSetup(
 ) {
     fun has(m: BattleModifier) = m in modifiers
     fun perk(id: String) = perks[id] ?: 0
+
+    val startingGold: Int get() = (level.startGold * (1f + 0.08f * perk("war_chest")) *
+        (if (has(BattleModifier.LEAN)) 0.7f else 1f) * (if (players > 1) 0.75f else 1f)).toInt()
+
+    /** Preserve the curated tutorial and the shared Daily, Race, and Co-op rules. */
+    internal val campaignPressure: Int get() = when {
+        players != 1 || level.id == "1-1" -> 0
+        mode == LevelMode.NORMAL || mode == LevelMode.HEROIC || mode == LevelMode.IRON || mode == LevelMode.ENDLESS -> level.chapter
+        else -> 0
+    }
 }
 
 // ---------------------------------------------------------------------------------- map building
@@ -303,17 +316,35 @@ object LevelWaves {
         return out
     }
 
+    /** Later waves introduce overlapping flank pressure in the solo campaign. */
+    fun withCampaignPressure(level: LevelDef, w: Int, groups: List<WaveGroup>, pressure: Int): List<WaveGroup> {
+        val firstPacedWave = if (pressure == 1) 3 else 2
+        if (pressure == 0 || w < firstPacedWave) return groups
+        val paced = groups.map { it.copy(gap = it.gap * (1f - 0.06f * pressure)) }
+        if (pressure == 1 || w < (level.waveCount + 1) / 2 || (w % 2 != 0 && w != level.waveCount)) return paced
+        val enemy = level.roster.lastOrNull {
+            it.fromWave <= w && it.enemyId in setOf("outrider", "harpy", "shieldbearer", "brute", "ram")
+        }?.enemyId ?: "raider"
+        val firstGate = groups.firstOrNull()?.gate ?: 0
+        val gates = level.spec.routes.size
+        val gateOffset = if (gates > 2 && pressure == 3 && w % 4 == 0) 2 else 1
+        val sideGate = (firstGate + gateOffset) % gates
+        val count = if (threat(enemy) >= 8f) pressure - 1 else pressure
+        return paced + WaveGroup(enemy, count, sideGate, gap(enemy) * 0.85f, startsAt = 3.5f)
+    }
+
     fun spawns(groups: List<WaveGroup>): List<SpawnEntry> {
         val out = ArrayList<SpawnEntry>()
-        var t = 0f
+        var nextGroup = 0f
         for (gr in groups) {
+            var time = gr.startsAt ?: nextGroup
             repeat(gr.count) {
-                out += SpawnEntry(t, gr.enemyId, gr.gate)
-                t += gr.gap
+                out += SpawnEntry(time, gr.enemyId, gr.gate)
+                time += gr.gap
             }
-            t += 1.4f
+            if (gr.startsAt == null) nextGroup = time + 1.4f
         }
-        return out
+        return if (groups.any { it.startsAt != null }) out.sortedBy { it.time } else out
     }
 }
 

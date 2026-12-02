@@ -127,7 +127,8 @@ Etapa 4 (Play Store packaging & monetization) is intentionally deferred until de
 | 2.5.1 Dynamic Point Lights, Biome Water & Shadows | Pooled Filament `POINT` lights on Braziers, Frost Spires, burning Keep & explosions; biome-tinted water/lava/marsh shader; 2-cascade stable sun shadows; procedural micro-noise on `litMaterial`; ground shadow under flying raiders | ✅ |
 | 2.5.2 Blender Clean Ground & 3D Enemy Portraits | Rebuild `ground.glb` without baked dirt entrances + procedural biome gate entrances; render 3D enemy portraits (`ic_enemy_*.png`) for Bestiary & Briefings | ✅ |
 | 2.5.3 Ornate UI, Wave Banner, Map Badges & MVP | Ornate corner rivets/filigree on `Panel`; cinematic animated Wave Start / Boss announcement banner; floating 3D upgrade/specialize crown badges above towers; BuildCard live stat strip; MVP Tower + 3-star sparks in `ResultsDialog` | ✅ |
-| 2.5.4 Menu Overhaul & Smooth Transitions | Animated screen & dialog transitions; upgraded Main Menu (Commander badge, Next Battle subtitle on Campaign CTA, Bestiary/Perks shortcuts); enhanced Pause Menu (quick mute & Bestiary) & card-grouped Settings (with Replay Tutorial) | ✅ |
+| 2.5.4 Menu Overhaul & Smooth Transitions | Campaign preview with a raider portrait, clearer home shortcuts, compact Realm resources and map key, and fixed briefing actions | ✅ |
+| 2.5.5 Realm terrain & fog | Soft drifting clouds driven by an exploration mask, with animated reveals and blended coastal, forest and mountain colors | ✅ |
 
 ### Etapa 3 — Gameplay Polish & Retention
 | Task | Details | Status |
@@ -135,6 +136,7 @@ Etapa 4 (Play Store packaging & monetization) is intentionally deferred until de
 | 3.1 Interactive FTUE Tutorial | Guided interactive onboarding on Level 1-1 (highlight build card → tile → build Archer → call wave → Volley → upgrade), skippable and saved in `PlayerProfile` (`tutorialDone`) | ✅ |
 | 3.2 Distinct Tower Specializations | Upgraded `TowerSpecialization` in `:core` with per-tower `SpecProfile` branches (18 doctrines: Bodkin Arrows / Twin Volley / Siege Bolt / Greek Pot / Brittle Ice / Blizzard / Permafrost / Greek Fire / Inferno / Wildfire / Armor Shredder / Twin Crank, etc.) + unit tests | ✅ |
 | 3.3 Quick Bestiary / Enemy Info | Tappable enemy chips in wave preview (`WaveBanner`), tappable raider rows in `BriefingDialog`, and `FOES` button on Campaign Map opening `BestiaryDialog` with stats, armor/trait badges & recommended counters | ✅ |
+| 3.4 Solo Campaign tuning | Closer wave spacing, overlapping flank groups, tighter late-chapter income and stronger bosses. The tutorial, Daily, Race and Co-op keep their rules | ✅ |
 
 ### Etapa 4 — Google Play & Commercial Launch (deferred until after development & GitHub testing)
 | Task | Details | Status |

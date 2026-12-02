@@ -12,6 +12,7 @@ import com.marian1x.agesofsiege.engine.Model
 import com.marian1x.agesofsiege.engine.ModelLibrary
 import com.marian1x.agesofsiege.engine.Models
 import com.marian1x.agesofsiege.engine.Palette
+import com.marian1x.agesofsiege.engine.RealmMist
 import com.marian1x.agesofsiege.engine.Renderer3D
 import com.marian1x.agesofsiege.engine.V3
 import kotlin.math.atan2
@@ -60,11 +61,7 @@ class RealmView internal constructor(
     private val heights = FloatArray(gx * gz)
 
     private val owned = ArrayList<Pair<Int, Mesh>>() // static entities + meshes, freed on rebuild
-    private var fogEntity = 0
-    private var fogMesh: Mesh? = null
-    private var fogExplored = -1
-    private var fogTimer = 0f
-    private val fogMi = r3d.litInstance(0xFFFFFF)
+    private val mist = lazy { RealmMist(r3d, CELL) }
 
     private var pathEntity = 0
     private var pathMesh: Mesh? = null
@@ -167,7 +164,6 @@ class RealmView internal constructor(
         addStatic(buildTerrain(world), r3d.litInstance(0xFFFFFF), shadows = false)
         addStatic(buildScenery(camp), r3d.litInstance(0xFFFFFF), shadows = true)
         addStatic(buildWater(), r3d.waterMaterial.createInstance(), shadows = false, y = WATER_Y)
-        fogExplored = -1
     }
 
     private fun addStatic(b: MeshBuilder, mi: com.google.android.filament.MaterialInstance, shadows: Boolean, y: Float = 0f) {
@@ -184,8 +180,6 @@ class RealmView internal constructor(
             r3d.destroyMesh(m)
         }
         owned.clear()
-        if (fogEntity != 0) { r3d.destroyEntity(fogEntity); fogEntity = 0 }
-        fogMesh?.let { r3d.destroyMesh(it) }; fogMesh = null
         if (pathEntity != 0) { r3d.destroyEntity(pathEntity); pathEntity = 0 }
         pathMesh?.let { r3d.destroyMesh(it) }; pathMesh = null
         pathKey = ""
@@ -210,26 +204,37 @@ class RealmView internal constructor(
             val wz = (j.toFloat() / RES - MARGIN) * CELL
             val base = blend(wx, wz) { x, y -> cellBaseHeight(x, y, world) }
             val rough = blend(wx, wz) { x, y -> cellRoughness(x, y, world) }
-            val n = hash(i, j, 3) * 2f - 1f
-            heights[j * gx + i] = base + n * rough
+            val broad = blend(wx * 0.62f, wz * 0.62f) { x, y -> hash(x, y, 3) }
+            val grain = hash(i, j, 17)
+            heights[j * gx + i] = base + (2f * (broad * 0.82f + grain * 0.18f) - 1f) * rough
         }
     }
 
     private fun terrainColor(world: World, wx: Float, wz: Float, h: Float, ny: Float, i: Int, j: Int): Int {
-        val cx = floor(wx / CELL).toInt()
-        val cy = floor(wz / CELL).toInt()
-        val t = if (world.inBounds(cx, cy)) world.terrainAt(cx, cy) else Terrain.WATER
-        val base = when {
-            h < -0.3f -> 0xB8A878
-            h < 0.0f -> 0xE2D196
-            ny < 0.72f && t != Terrain.WATER -> if (h > 1.5f) 0xD9DDE3 else 0x8C877F
-            t == Terrain.MOUNTAIN -> if (h > 1.55f) 0xF0F3F6 else 0x9A958C
-            t == Terrain.HILLS -> 0xA7A866
-            t == Terrain.FOREST -> 0x5B8C43
-            t == Terrain.WATER -> 0xE2D196
-            else -> 0x86B95A
+        val x = wx / CELL - 0.5f
+        val y = wz / CELL - 0.5f
+        val ix = floor(x).toInt()
+        val iy = floor(y).toInt()
+        fun palette(cx: Int, cy: Int): Int = when {
+            !world.inBounds(cx, cy) -> 0xD4BD86
+            else -> when (world.terrainAt(cx, cy)) {
+                Terrain.WATER -> 0xD4BD86
+                Terrain.GRASS -> 0x86AB63
+                Terrain.FOREST -> 0x517E55
+                Terrain.HILLS -> 0xA7A574
+                Terrain.MOUNTAIN -> 0xAAA9A8
+            }
         }
-        return MeshBuilder.shade(base, 0.93f + hash(i, j, 9) * 0.12f)
+        val south = MeshBuilder.mix(palette(ix, iy), palette(ix + 1, iy), x - ix)
+        val north = MeshBuilder.mix(palette(ix, iy + 1), palette(ix + 1, iy + 1), x - ix)
+        val blended = MeshBuilder.mix(south, north, y - iy)
+        val slope = ((0.94f - ny) * 2.4f).coerceIn(0f, 0.88f)
+        val rocky = MeshBuilder.mix(blended, 0x938C83, slope)
+        val snow = ((h - 1.42f) / 0.52f).coerceIn(0f, 1f)
+        val high = MeshBuilder.mix(rocky, 0xE2E9EC, snow)
+        val sand = ((0.09f - h) / 0.32f).coerceIn(0f, 1f)
+        val coast = MeshBuilder.mix(high, 0xCCB983, sand)
+        return MeshBuilder.shade(coast, 0.97f + hash(i, j, 9) * 0.06f)
     }
 
     private fun buildTerrain(world: World): MeshBuilder {
@@ -331,7 +336,7 @@ class RealmView internal constructor(
         ensureBuilt(camp)
         time += dt
         val world = camp.world
-        updateFog(world, dt)
+        mist.value.update(world, dt)
         updateLandmarks(camp)
         updateArmies(camp, dt)
         updatePaths(camp)
@@ -340,7 +345,8 @@ class RealmView internal constructor(
             val cx = cellCenter(sel.first)
             val cz = cellCenter(sel.second)
             val pulse = 1f + 0.06f * sin(time * 5f)
-            r3d.setTransform(selEntity, cx, heightAt(cx, cz) + 0.08f, cz, scale = CELL * 0.62f * pulse)
+            val height = if (world.isExplored(sel.first, sel.second)) heightAt(cx, cz) else RealmMist.HEIGHT
+            r3d.setTransform(selEntity, cx, height + 0.08f, cz, scale = CELL * 0.62f * pulse)
         }
         val show = sel != null
         if (show && !selShown) r3d.realmScene.addEntity(selEntity)
@@ -348,53 +354,8 @@ class RealmView internal constructor(
         selShown = show
     }
 
-    /** Clouds over unexplored land; rebuilt (throttled) when exploration changes. */
-    private fun updateFog(world: World, dt: Float) {
-        fogTimer -= dt
-        val explored = world.explored.count { it }
-        if (explored == fogExplored || (fogExplored >= 0 && fogTimer > 0f)) return
-        fogExplored = explored
-        fogTimer = 1.2f
-        // A rolling "sea of clouds": one sheet whose height follows how unexplored the land below is.
-        // Over explored land it sinks under the terrain, so its edge forms a soft cloud bank.
-        val res = 2
-        val nx = World.W * res + 1
-        val nz = World.H * res + 1
-        val u = FloatArray(nx * nz)
-        val hy = FloatArray(nx * nz)
-        for (j in 0 until nz) for (i in 0 until nx) {
-            val wx = i.toFloat() / res * CELL
-            val wz = j.toFloat() / res * CELL
-            val v = blend(wx, wz) { x, y ->
-                val cx = x.coerceIn(0, World.W - 1)
-                val cy = y.coerceIn(0, World.H - 1)
-                if (world.isExplored(cx, cy)) 0f else 1f
-            }
-            u[j * nx + i] = v
-            val bump = (hash(i, j, 51) - 0.5f) * 0.5f + sin(i * 0.9f + j * 0.4f) * 0.18f
-            hy[j * nx + i] = if (v < 0.3f) -3f else 1.1f + (v - 0.3f) / 0.7f * 1.6f + bump * v
-        }
-        val b = MeshBuilder()
-        fun p(i: Int, j: Int) = V3(i.toFloat() / res * CELL, hy[j * nx + i], j.toFloat() / res * CELL)
-        for (j in 0 until nz - 1) for (i in 0 until nx - 1) {
-            val k00 = j * nx + i; val k10 = k00 + 1; val k01 = k00 + nx; val k11 = k01 + 1
-            if (u[k00] < 0.3f && u[k10] < 0.3f && u[k01] < 0.3f && u[k11] < 0.3f) continue
-            val shade = 0.94f + hash(i, j, 61) * 0.06f
-            val col = MeshBuilder.shade(0xF7F9FC, shade)
-            val a = p(i, j); val bb = p(i + 1, j); val c = p(i, j + 1); val d = p(i + 1, j + 1)
-            b.tri(a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z, col)
-            b.tri(a.x, a.y, a.z, d.x, d.y, d.z, bb.x, bb.y, bb.z, MeshBuilder.shade(col, 0.985f))
-        }
-        if (fogEntity != 0) r3d.destroyEntity(fogEntity)
-        fogMesh?.let { r3d.destroyMesh(it) }
-        fogEntity = 0
-        fogMesh = null
-        if (b.vertexCount == 0) return
-        val mesh = r3d.upload(b)
-        fogMesh = mesh
-        fogEntity = r3d.createRenderable(mesh, fogMi, shadows = false)
-        r3d.setTransform(fogEntity, 0f, 0f, 0f)
-        r3d.realmScene.addEntity(fogEntity)
+    internal fun destroy() {
+        if (mist.isInitialized()) mist.value.destroy()
     }
 
     private fun landmarkModel(kind: PoiKind) = when (kind) {

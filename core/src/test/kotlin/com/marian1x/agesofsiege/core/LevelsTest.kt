@@ -320,6 +320,26 @@ class LevelsTest {
         return g
     }
 
+    @Test
+    fun soloCampaignReinforcementsOverlapAndLeaveSharedModesUntouched() {
+        val level = Levels.get("3-6")!!
+        val wave = level.waveCount
+        val authored = level.waves[wave - 1]
+        val solo = battle(level.id).waveGroups(wave)!!
+        val reinforcements = solo.single { it.startsAt != null }
+        assertTrue(reinforcements.count > 0)
+        assertTrue(solo.first().gap < authored.first().gap)
+        if (level.spec.routes.size > 1) assertTrue(reinforcements.gate != solo.first().gate)
+        val spawns = LevelWaves.spawns(solo)
+        assertTrue(spawns.zipWithNext().all { (left, right) -> left.time <= right.time })
+        assertTrue(spawns.any { it.time == reinforcements.startsAt })
+        for (mode in listOf(LevelMode.DAILY, LevelMode.RACE, LevelMode.COOP)) {
+            assertEquals(authored, battle(level.id, mode).waveGroups(wave))
+        }
+        val tutorial = Levels.get("1-1")!!
+        assertEquals(tutorial.waves.last(), battle(tutorial.id).waveGroups(tutorial.waveCount))
+    }
+
     /**
      * Balance guard. The bot never mazes and never uses Tar, Militia or targeting, so it is a weak player:
      * it must still beat chapter 1 up to the boss, and the report shows where the difficulty curve sits.

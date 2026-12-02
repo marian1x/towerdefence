@@ -305,10 +305,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val playerCount: Int = (setup?.players ?: 1).coerceIn(1, 4)
 
     private fun startPurse() = MutableRes(
-        if (setup == null) Content.startResources else Cost(
-            gold = (setup.level.startGold * (1f + 0.08f * setup.perk("war_chest")) *
-                (if (setup.has(BattleModifier.LEAN)) 0.7f else 1f) * (if (playerCount > 1) 0.75f else 1f)).toInt(),
-        ),
+        if (setup == null) Content.startResources else Cost(gold = setup.startingGold),
     )
 
     /** Gold (and wood/stone in the realm) of each player. */
@@ -855,7 +852,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     /** Raider groups of wave [w]. */
     fun waveGroups(w: Int): List<WaveGroup>? {
         val l = level ?: return null
-        return if (w <= l.waveCount) l.waves[w - 1] else LevelWaves.endless(l, w)
+        val groups = if (w <= l.waveCount) l.waves[w - 1] else LevelWaves.endless(l, w)
+        return LevelWaves.withCampaignPressure(l, w, groups, setup?.campaignPressure ?: 0)
     }
 
     private fun startWave() {
@@ -920,7 +918,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     }
 
     private fun waveCleared() {
-        val reward = level?.waveReward(wave) ?: Content.waveReward(wave)
+        val reward = level?.let {
+            val pressure = setup?.campaignPressure ?: 0
+            val reduction = if (wave >= 3) (pressure - 1).coerceAtLeast(0) * 8 else 0
+            it.waveReward(wave) * (100 - reduction) / 100
+        } ?: Content.waveReward(wave)
         for ((p, purse) in purses.withIndex()) {
             purse.gold += reward
             stats.goldByPlayer[p] += reward
@@ -973,6 +975,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     private fun spawnHp(def: EnemyDef, w: Int): Float {
         val s = setup ?: return def.hp * Content.waveHpScale(w) * hpModifier
         var m = s.level.hpFor(w) * (1f + 0.55f * (playerCount - 1))
+        if (s.campaignPressure > 0 && w >= 3) {
+            if (def.boss) m *= 1f + 0.07f * s.campaignPressure
+            else m *= 1f + 0.03f * (s.campaignPressure - 1)
+        }
         if (s.mode == LevelMode.HEROIC) m *= 1.3f
         if (s.has(BattleModifier.ARMORED)) m *= 1.25f
         return def.hp * m
@@ -985,7 +991,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     /** Levels pay more per kill: gold is the only income there. */
     private val bountyMult: Float = if (setup == null) 1f else
-        1.35f * (1f + 0.08f * setup.perk("plunder")) * (if (setup.has(BattleModifier.GOLD_RUSH)) 1.5f else 1f) *
+        (1.35f - 0.06f * (setup.campaignPressure - 1).coerceAtLeast(0)) *
+            (1f + 0.08f * setup.perk("plunder")) * (if (setup.has(BattleModifier.GOLD_RUSH)) 1.5f else 1f) *
             (1f + 0.5f * (setup.players.coerceIn(1, 4) - 1))
 
     /** Just outside the map edge next to a gate, so raiders "march in". */

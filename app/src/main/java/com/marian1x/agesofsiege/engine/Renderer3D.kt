@@ -445,7 +445,7 @@ class Renderer3D(context: Context) {
         for (i in fromSlot.coerceAtLeast(0) until pointLights.size) clearPointLight(i)
     }
 
-    private fun compile(builder: MaterialBuilder): Material {
+    internal fun compile(builder: MaterialBuilder): Material {
         val pkg = builder
             .platform(MaterialBuilder.Platform.MOBILE)
             .targetApi(MaterialBuilder.TargetApi.OPENGL)

@@ -1097,6 +1097,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         stop()
         mp?.close()
         audio.release()
+        realm.destroy()
         models.destroy()
         r3d.destroy()
     }
