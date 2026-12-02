@@ -1,6 +1,7 @@
 package com.marian1x.agesofsiege.game
 
 import android.content.Context
+import android.util.AtomicFile
 import android.util.Log
 import android.view.Choreographer
 import androidx.compose.runtime.getValue
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.marian1x.agesofsiege.core.Ability
+import com.marian1x.agesofsiege.core.ArcadeMode
 import com.marian1x.agesofsiege.core.BaseGame
 import com.marian1x.agesofsiege.core.BattleResult
 import com.marian1x.agesofsiege.core.BattleSetup
@@ -38,6 +40,7 @@ import com.marian1x.agesofsiege.core.SaveData
 import com.marian1x.agesofsiege.core.Structure
 import com.marian1x.agesofsiege.core.StructureKind
 import com.marian1x.agesofsiege.core.TowerSpecialization
+import com.marian1x.agesofsiege.game.EraVisuals.Companion.structureKit
 import com.marian1x.agesofsiege.engine.BattleArt
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.MeshBuilder
@@ -49,6 +52,7 @@ import com.marian1x.agesofsiege.engine.Renderer3D
 import com.marian1x.agesofsiege.engine.TowerArt
 import com.marian1x.agesofsiege.net.Leaderboards
 import java.io.File
+import java.io.FileNotFoundException
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -117,7 +121,7 @@ data class WaveBannerNotice(val id: Long, val title: String, val subtitle: Strin
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -161,6 +165,7 @@ class HudState {
     var mode by mutableStateOf<InputMode>(InputMode.Normal)
     var buildPreview by mutableStateOf<BuildPreview?>(null)
     var selected by mutableStateOf<SelectedInfo?>(null)
+    var nearbyStructures by mutableStateOf<List<Int>>(emptyList())
     var preview by mutableStateOf<List<Pair<String, Int>>>(emptyList())
     val toasts = mutableStateListOf<Toast>()
 
@@ -245,11 +250,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     val mapCampaign: Campaign by lazy { Campaign(CAMPAIGN_MAP_SEED, CampaignSettings()).also { prepareCampaignMap(it) } }
 
     private val meshCache = HashMap<String, Mesh>()
+    private val meshBounds = HashMap<String, FloatArray>()
     private val ringMeshCached by lazy { mesh("ring") { Models.ringMesh(this) } }
     private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, ringMeshCached)
+    internal val arcade = ArcadeStage(r3d, fx, audio) { round ->
+        val record = profile.recordArcade(round.mode, round.score, today())
+        if (record.newBest || record.glory > 0) saveProfile()
+        ArcadeResult(round.score, round.bestChain, round.boostCount, record.best, record.newBest, record.glory)
+    }
     private val lighting = LightingController(r3d)
     private val cam = CameraController(r3d)
-    val realm = RealmView(r3d, models)
+    private val eraVisuals = EraVisuals(r3d, models)
+    val realm = RealmView(r3d, models, eraVisuals)
     private val villagers = Villagers(r3d, models)
     private var smokeTimer = 0f
 
@@ -257,7 +269,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val worldModels = ArrayList<Model>()
     private var waterEntity = 0
 
-    private class Piece(val root: Int, val top: Float, val model: Model? = null)
+    private class Piece(val root: Int, val bounds: FloatArray, val model: Model? = null) {
+        val top get() = bounds[4]
+    }
 
     private class StructureVisual(
         val base: Piece,
@@ -298,6 +312,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     private class TroopVisual(val model: Model, val scale: Float) {
+        var era: Era? = null
+        var kit = 0
+        var vehicle = false
         var animTime = Random.nextFloat() * 2f
         var yaw = 0f
         var x = 0f
@@ -387,19 +404,28 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     // ------------------------------------------------------------ campaign battles
 
-    private val profileFile get() = File(context.filesDir, "profile.json")
+    private val profileFile get() = AtomicFile(File(context.filesDir, "profile.json"))
 
     private fun loadProfile(): PlayerProfile = try {
-        val f = File(context.filesDir, "profile.json")
-        if (f.exists()) PlayerProfile.fromJson(f.readText()) else PlayerProfile()
+        PlayerProfile.fromJson(profileFile.readFully().decodeToString())
+    } catch (_: FileNotFoundException) {
+        PlayerProfile()
     } catch (t: Throwable) {
         Log.w("AgesOfSiege", "Could not load profile", t)
         PlayerProfile()
     }
 
     fun saveProfile() {
+        val file = profileFile
         try {
-            profileFile.writeText(profile.toJson())
+            val stream = file.startWrite()
+            try {
+                stream.write(profile.toJson().encodeToByteArray())
+                file.finishWrite(stream)
+            } catch (t: Throwable) {
+                file.failWrite(stream)
+                throw t
+            }
         } catch (t: Throwable) {
             Log.w("AgesOfSiege", "Profile save failed", t)
         }
@@ -1229,6 +1255,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         refreshHud()
     }
 
+    fun startArcade(mode: ArcadeMode) {
+        if (hud.screen != Screen.MENU || hud.overlay != Overlay.ARCADE || inMatch || battle != null) return
+        cam.syncView(Screen.MENU, campaign, null)
+        arcade.start(mode)
+    }
+
+    fun backFromArcade() {
+        if (arcade.run != null) arcade.stop() else hud.overlay = Overlay.NONE
+    }
+
     fun toMainMenu() {
         save()
         hud.overlay = Overlay.NONE
@@ -1266,7 +1302,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun modelPiece(name: String, batch: Int): Piece {
         val model = models.acquire(name, batch)
-        return Piece(model.root, models.bounds(name)?.get(4) ?: 1f, model)
+        return Piece(model.root, checkNotNull(models.bounds(name)), model)
     }
 
     private fun meshPiece(
@@ -1277,7 +1313,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val geometry = mesh(key, build)
         val entity = r3d.createRenderable(geometry, mi)
         r3d.scene.addEntity(entity)
-        return Piece(entity, geometry.box.center[1] + geometry.box.halfExtent[1])
+        val bounds = meshBounds.getOrPut(key) {
+            val center = geometry.box.center
+            val extent = geometry.box.halfExtent
+            FloatArray(6) { i ->
+                if (i < 3) center[i] - extent[i] else center[i - 3] + extent[i - 3]
+            }
+        }
+        return Piece(entity, bounds)
     }
 
     private fun release(piece: Piece) {
@@ -1307,17 +1350,25 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         val trim = if (s.kind == StructureKind.TOWER && battle != null) profile.towerTier(s.defId) else 0
         val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
-        val hasEraDetail = visualEra != Era.MEDIEVAL && (s.kind == StructureKind.TOWER || s.kind == StructureKind.KEEP)
+        val hasEraDetail = visualEra != Era.MEDIEVAL
+        if (hasEraDetail && s.kind != StructureKind.TOWER) base.model?.let { eraVisuals.tint(it, visualEra) }
         // Co-op: a ring in the builder's colour around every tower and wall.
         val ring = if (battle?.coop != null && (s.kind == StructureKind.TOWER || s.kind == StructureKind.WALL)) CoopInfo.COLORS[s.owner.coerceIn(0, 3)] else null
         val detail = if (ring != null || hasEraDetail || (s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0))) {
             val detailMi = if (trim > 0 || s.level >= 4 || hasEraDetail) metalTowerMaterial else towerMaterial
-            meshPiece("tower-detail-${s.kind}-${s.level}-${s.specialization}-$trim-$ring-$visualEra", detailMi) {
+            meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
                     TowerArt.upgradeDetail(this, s.level, s.specialization)
                     if (trim > 0) BattleArt.gildedTrim(this, trim)
                 }
-                if (hasEraDetail) TowerArt.eraDetail(this, visualEra, s.kind == StructureKind.KEEP)
+                if (hasEraDetail) {
+                    if (s.kind == StructureKind.TOWER || s.kind == StructureKind.KEEP) {
+                        TowerArt.eraDetail(this, visualEra, s.kind == StructureKind.KEEP)
+                    }
+                    if (s.kind != StructureKind.TOWER) {
+                        push { structureKit(visualEra, s.defId, s.w, s.h, base.top) }
+                    }
+                }
                 if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)
             }
         } else null
@@ -1506,7 +1557,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         structureVisuals.clear()
         for (v in enemyVisuals.values) models.release(v.model)
         enemyVisuals.clear()
-        for (v in troopVisuals.values) models.release(v.model)
+        for (v in troopVisuals.values) {
+            models.release(v.model)
+            if (v.kit != 0) r3d.destroyEntity(v.kit)
+        }
         troopVisuals.clear()
         for (c in corpses) models.release(c.model)
         corpses.clear()
@@ -1543,6 +1597,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
         mp?.tick(dt)
         party?.tick(dt)
+        if (hud.overlay == Overlay.ARCADE && arcade.run != null) {
+            audio.music.intensity = 0f
+            arcade.finishFrame(dt, prefs.cameraShake)
+            r3d.render(frameTimeNanos)
+            return
+        }
         val b = battle
         val co = b?.coop
         var timeScale = (if (inMatch) 1 else hud.speed).toFloat()
@@ -1736,19 +1796,20 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun shakeOffset(): Float =
         if (shake > 0f && prefs.cameraShake) sin(game.time * 90f) * shake * 0.12f else 0f
 
-    private fun troopModelName(defId: String) = when (defId) {
-        "bowman" -> "archer_crew"
-        "knight" -> "warlord"
-        else -> "swordsman"
-    }
-
     private fun syncTroops(alpha: Float, dt: Float) {
+        val era = if (battle == null) campaign.evolution.era else Era.MEDIEVAL
         val alive = HashSet<Int>()
         for (t in game.troops) {
             if (!t.alive) continue
             alive += t.id
             val v = troopVisuals.getOrPut(t.id) {
-                TroopVisual(models.acquire(troopModelName(t.def.id), 8), TROOP_SCALE).also { it.yaw = t.heading }
+                TroopVisual(models.acquire(eraVisuals.troopModel(t.def.id), 8), TROOP_SCALE).also { it.yaw = t.heading }
+            }
+            if (v.era != era) {
+                if (v.kit != 0) r3d.destroyEntity(v.kit)
+                v.kit = eraVisuals.equip(v.model, era)
+                v.vehicle = eraVisuals.isVehicle(v.model, era)
+                v.era = era
             }
             v.x = t.prevX + (t.x - t.prevX) * alpha
             v.z = t.prevY + (t.y - t.prevY) * alpha
@@ -1757,6 +1818,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             while (dy < -Math.PI) dy += (2 * Math.PI).toFloat()
             v.yaw += dy * min(1f, dt * 10f)
             v.animTime += dt
+            if (v.kit != 0) {
+                val lift = if (v.vehicle && era == Era.CYBERPUNK) 0.075f * sin(v.animTime * 6f) else 0f
+                r3d.setTransform(v.kit, v.x, lift, v.z, yaw = v.yaw, scale = v.scale)
+            }
+            if (v.vehicle) {
+                r3d.setTransform(v.model.root, v.x, -40f, v.z, scale = 0f)
+                continue
+            }
             r3d.setTransform(v.model.root, v.x, 0f, v.z, yaw = v.yaw, scale = v.scale)
             when {
                 t.sinceAttack < 0.5f && t.def.id == "bowman" -> v.model.animate("holding-both-shoot", t.sinceAttack, loop = false)
@@ -1769,7 +1838,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         while (it.hasNext()) {
             val (id, v) = it.next()
             if (id !in alive) {
-                if (id in troopDiedIds) corpses += Corpse(v.model, v.x, v.z, v.yaw, v.scale) else models.release(v.model)
+                if (v.kit != 0) r3d.destroyEntity(v.kit)
+                if (id in troopDiedIds && !v.vehicle) {
+                    corpses += Corpse(v.model, v.x, v.z, v.yaw, v.scale)
+                } else models.release(v.model)
                 troopDiedIds.remove(id)
                 it.remove()
             }
@@ -2057,7 +2129,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             selectionFor = sel?.id ?: -1
             if (sel != null) {
                 selectionModel = models.acquire("selection", 1).also {
-                    r3d.setTransform(it.root, sel.cx, 0.048f, sel.cy, scale = sel.w * 1.15f)
+                    r3d.setTransform(it.root, sel.cx, 0.060f, sel.cy, scale = sel.w * 1.04f)
                 }
                 structureVisuals[sel.id]?.pop = 1f
             }
@@ -2594,6 +2666,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             skipIntro()
             return
         }
+        if (hud.mode == InputMode.Normal) {
+            selectFromTap(sx, sy)
+            refreshHud()
+            return
+        }
         val p = r3d.screenToGround(sx, sy) ?: return
         val tx = floor(p[0]).toInt()
         val ty = floor(p[2]).toInt()
@@ -2624,11 +2701,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 } else handleEvents(game.drainEvents())
                 hud.mode = InputMode.Normal
             }
-            InputMode.Normal -> {
-                val picked = pickStructure(sx, sy)
-                if (picked != null) audio.play("select", 0.5f)
-                hud.selected = picked?.let { info(it) }
-            }
+            InputMode.Normal -> Unit
         }
         refreshHud()
     }
@@ -2649,73 +2722,98 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.realmSel = if (cell == hud.realmSel) null else cell
     }
 
-    /**
-     * Picks the structure under the finger.
-     * 1. Exact: cast a ray from the camera and take the first building box it hits (box = footprint x model height),
-     *    so tapping the roof of a tall tower selects that tower, not the tile behind it.
-     * 2. Forgiving: if nothing was hit, take the building whose on-screen center is closest, within a finger's width.
-     *    Walls are skipped here so a near-miss never grabs a wall segment instead of the tower beside it.
-     */
-    private fun pickStructure(sx: Float, sy: Float): Structure? {
-        val ray = r3d.screenRay(sx, sy)
-        var best: Structure? = null
-        var bestT = Float.MAX_VALUE
-        for (s in game.structures.values) {
-            val t = rayHitStructure(ray, s) ?: continue
-            if (t < bestT) {
-                bestT = t
-                best = s
-            }
-        }
-        if (best != null) return best
+    private data class TapCandidate(val id: Int, val hit: Float, val distance: Float)
 
-        val maxPx = 28f * density
-        var bestD = maxPx * maxPx
-        val pos = FloatArray(2)
-        for (s in game.structures.values) {
-            if (s.kind == StructureKind.WALL) continue
-            if (!r3d.worldToScreen(s.cx, structureTop(s) * 0.5f, s.cy, pos)) continue
-            val dx = pos[0] - sx
-            val dy = pos[1] - sy
-            val d = dx * dx + dy * dy
-            if (d < bestD) {
-                bestD = d
-                best = s
+    private fun selectFromTap(sx: Float, sy: Float) {
+        val ray = r3d.screenRay(sx, sy)
+        val maxDistance = 32f * density
+        val position = FloatArray(2)
+        val candidates = ArrayList<TapCandidate>()
+        for (structure in game.structures.values) {
+            val visual = structureVisuals[structure.id] ?: continue
+            val baseHit = rayHitPiece(ray, visual.base, structure.cx, 0f, structure.cy)
+            val headHit = visual.head?.let {
+                val scale = if (visual.crew) 0.5f else 1f
+                rayHitPiece(ray, it, structure.cx, visual.headY, structure.cy, structure.aim, scale)
+            } ?: Float.POSITIVE_INFINITY
+            val hit = min(baseHit, headHit)
+            var distance = Float.POSITIVE_INFINITY
+            if (structure.kind != StructureKind.WALL &&
+                r3d.worldToScreen(structure.cx, structureTop(structure) * 0.5f, structure.cy, position)
+            ) {
+                val dx = sx - position[0]
+                val dy = sy - position[1]
+                distance = dx * dx + dy * dy
+            }
+            if (hit.isFinite() || distance <= maxDistance * maxDistance) {
+                candidates += TapCandidate(structure.id, hit, distance)
             }
         }
-        return best
+        candidates.sortWith(compareBy(TapCandidate::hit, TapCandidate::distance, TapCandidate::id))
+        hud.nearbyStructures = candidates.map { it.id }
+        val selected = candidates.firstOrNull()?.let { game.structures[it.id] }
+        hud.selected = selected?.let(::info)
+        if (selected != null) audio.play("select", 0.5f)
     }
 
-    /** Height of a structure's clickable box: the model's top, or the crew / weapon on top of a tower. */
+    fun selectNextNearby() {
+        val selected = hud.selected ?: return
+        val ids = hud.nearbyStructures.filter(game.structures::containsKey)
+        val index = ids.indexOf(selected.id)
+        hud.nearbyStructures = ids
+        if (ids.size < 2 || index < 0) return
+        val next = game.structures[ids[(index + 1) % ids.size]] ?: return
+        hud.selected = info(next)
+        audio.play("select", 0.5f)
+    }
+
+    /** Height of the visible base or the crew / weapon mounted above it. */
     private fun structureTop(s: Structure): Float {
         val visual = structureVisuals[s.id] ?: return 1f
         val headTop = visual.head?.let { visual.headY + it.top * if (visual.crew) 0.5f else 1f } ?: 0f
         return max(visual.base.top, headTop).coerceAtLeast(0.3f)
     }
 
-    /** Ray vs. the structure's box (slab test). Returns the hit distance along the ray, or null. */
-    private fun rayHitStructure(ray: FloatArray, s: Structure): Float? {
-        val hx = s.w * 0.5f * 0.94f
-        val hz = s.h * 0.5f * 0.94f
-        val lo = floatArrayOf(s.cx - hx, 0f, s.cy - hz)
-        val hi = floatArrayOf(s.cx + hx, structureTop(s), s.cy + hz)
-        var tMin = 0f
-        var tMax = Float.MAX_VALUE
-        for (k in 0..2) {
-            val o = ray[k]
-            val d = ray[3 + k]
-            if (kotlin.math.abs(d) < 1e-6f) {
-                if (o < lo[k] || o > hi[k]) return null
-            } else {
-                var t0 = (lo[k] - o) / d
-                var t1 = (hi[k] - o) / d
-                if (t0 > t1) { val tmp = t0; t0 = t1; t1 = tmp }
-                tMin = max(tMin, t0)
-                tMax = min(tMax, t1)
-                if (tMin > tMax) return null
+    /** Test one visible piece in local space so a narrow roof or turret leaves room to select its neighbor. */
+    private fun rayHitPiece(
+        ray: FloatArray,
+        piece: Piece,
+        x: Float,
+        y: Float,
+        z: Float,
+        yaw: Float = 0f,
+        scale: Float = 1f,
+    ): Float {
+        val ox = ray[0] - x
+        val oz = ray[2] - z
+        val c = cos(yaw)
+        val s = sin(yaw)
+        var near = 0f
+        var far = Float.POSITIVE_INFINITY
+        for (axis in 0..2) {
+            val origin = when (axis) {
+                0 -> c * ox - s * oz
+                1 -> ray[1] - y
+                else -> s * ox + c * oz
             }
+            val direction = when (axis) {
+                0 -> c * ray[3] - s * ray[5]
+                1 -> ray[4]
+                else -> s * ray[3] + c * ray[5]
+            }
+            val lower = piece.bounds[axis] * scale
+            val upper = piece.bounds[axis + 3] * scale
+            if (kotlin.math.abs(direction) < 1e-6f) {
+                if (origin < lower || origin > upper) return Float.POSITIVE_INFINITY
+                continue
+            }
+            val a = (lower - origin) / direction
+            val b = (upper - origin) / direction
+            near = max(near, min(a, b))
+            far = min(far, max(a, b))
+            if (near > far) return Float.POSITIVE_INFINITY
         }
-        return tMin
+        return near
     }
 
     // ------------------------------------------------------------ camera & realm view (delegated to CameraController)

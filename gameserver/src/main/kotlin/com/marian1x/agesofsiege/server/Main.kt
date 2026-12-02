@@ -30,7 +30,11 @@ fun main() {
     val dir = File(System.getenv("STATE_DIRECTORY") ?: System.getenv("AOS_DATA") ?: ".")
     val players = PlayerStore(File(dir, "players.json"))
     val loop = Executors.newSingleThreadScheduledExecutor { Thread(it, "game-loop") }
-    val hub = Hub(players)
+    val season = System.getenv("AOS_SEASON_ALPHA_ID")?.takeIf { it.isNotBlank() }?.let { id ->
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,48}"))) { "Invalid AOS_SEASON_ALPHA_ID" }
+        SeasonService(SeasonStore(dir.toPath().resolve("season-$id"), id))
+    }
+    val hub = Hub(players, season = season)
     loop.scheduleAtFixedRate({ safe { hub.tick() } }, Lockstep.TURN_MS, Lockstep.TURN_MS, TimeUnit.MILLISECONDS)
     loop.scheduleAtFixedRate({ safe { hub.housekeeping() } }, 2, 2, TimeUnit.SECONDS)
     loop.scheduleAtFixedRate({ safe { players.saveIfDirty() } }, 30, 30, TimeUnit.SECONDS)

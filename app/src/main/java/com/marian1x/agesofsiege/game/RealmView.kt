@@ -1,6 +1,7 @@
 package com.marian1x.agesofsiege.game
 
 import com.marian1x.agesofsiege.core.Campaign
+import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.Expedition
 import com.marian1x.agesofsiege.core.PoiKind
 import com.marian1x.agesofsiege.core.Terrain
@@ -25,7 +26,11 @@ import kotlin.random.Random
  * The zoomed-out 3D realm: low-poly terrain generated from [World], forests, fog-of-war clouds,
  * landmarks for points of interest, both capitals and marching armies. Lives in [Renderer3D.realmScene].
  */
-class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
+class RealmView internal constructor(
+    private val r3d: Renderer3D,
+    private val models: ModelLibrary,
+    private val eraVisuals: EraVisuals,
+) {
     companion object {
         /** World units per realm cell. */
         const val CELL = 2f
@@ -69,12 +74,18 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
     private val poiModels = HashMap<Int, Model>()
     private val colonyModels = HashMap<Int, Model>()
     private val colonyRings = HashMap<Int, Int>()
+    private val colonySkylines = HashMap<Int, Int>()
+    private var landmarkEra: Era? = null
+    private var homeSkyline = 0
     private val colonyRingMesh by lazy { r3d.upload(MeshBuilder().apply { Models.ringMesh(this) }) }
     private val capitalModels = HashMap<Int, Model>()
     private var homeModel: Model? = null
     private var allyModel: Model? = null
 
     private class Army(val models: List<Model>) {
+        val kits = IntArray(models.size)
+        val vehicles = BooleanArray(models.size)
+        var era: Era? = null
         var t = Random.nextFloat() * 2f
     }
     private val armies = HashMap<Int, Army>()
@@ -188,7 +199,8 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
         capitalModels.clear()
         homeModel?.let { models.release(it) }; homeModel = null
         allyModel?.let { models.release(it) }; allyModel = null
-        for (a in armies.values) a.models.forEach { models.release(it) }
+        clearSkylines()
+        for (a in armies.values) releaseArmy(a)
         armies.clear()
     }
 
@@ -401,6 +413,19 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
                 r3d.setTransform(it.root, cx, heightAt(cx, cz), cz, scale = 1.05f)
             }
         }
+        val era = camp.evolution.era
+        if (landmarkEra != era) {
+            clearSkylines()
+            landmarkEra = era
+            homeModel?.let { eraVisuals.tint(it, era) }
+            homeSkyline = eraVisuals.skyline(era, r3d.realmScene)
+            if (homeSkyline != 0) {
+                val x = cellCenter(world.home.first)
+                val z = cellCenter(world.home.second)
+                r3d.setTransform(homeSkyline, x, heightAt(x, z), z, scale = 1.05f)
+            }
+            for (model in colonyModels.values) eraVisuals.tint(model, era)
+        }
         val ally = world.allyHome
         if (ally != null && allyModel == null) {
             allyModel = models.acquire("keep", 1, r3d.realmScene).also {
@@ -447,9 +472,14 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
             val y = heightAt(cx, cz)
             val scale = 0.62f + 0.06f * col.level
             val m = colonyModels.getOrPut(col.id) {
-                models.acquire("keep", 6, r3d.realmScene)
+                models.acquire("keep", 6, r3d.realmScene).also { eraVisuals.tint(it, era) }
             }
-            r3d.setTransform(m.root, cx, y, cz, yaw = hash(col.id, 13) * 6.28f, scale = scale)
+            val yaw = hash(col.id, 13) * 6.28f
+            r3d.setTransform(m.root, cx, y, cz, yaw = yaw, scale = scale)
+            if (era != Era.MEDIEVAL) {
+                val skyline = colonySkylines.getOrPut(col.id) { eraVisuals.skyline(era, r3d.realmScene) }
+                r3d.setTransform(skyline, cx, y, cz, yaw = yaw, scale = scale)
+            }
             val ring = colonyRings.getOrPut(col.id) {
                 val mi = r3d.litInstance(col.focus.accentRgb, r3d.glowMaterial)
                 r3d.createRenderable(colonyRingMesh, mi, shadows = false).also { r3d.realmScene.addEntity(it) }
@@ -463,6 +493,7 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
                 models.release(m)
                 cIt.remove()
                 colonyRings.remove(id)?.let { r3d.destroyEntity(it) }
+                colonySkylines.remove(id)?.let { r3d.destroyEntity(it) }
             }
         }
     }
@@ -479,20 +510,37 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
         return floatArrayOf(x, z)
     }
 
-    private fun soldierModel(defId: String) = when (defId) {
-        "bowman" -> "archer_crew"
-        "knight" -> "warlord"
-        else -> "swordsman"
+    private fun clearSkylines() {
+        if (homeSkyline != 0) r3d.destroyEntity(homeSkyline)
+        homeSkyline = 0
+        colonySkylines.values.forEach(r3d::destroyEntity)
+        colonySkylines.clear()
+        landmarkEra = null
+    }
+
+    private fun releaseArmy(army: Army) {
+        for (kit in army.kits) if (kit != 0) r3d.destroyEntity(kit)
+        army.models.forEach(models::release)
     }
 
     private fun updateArmies(camp: Campaign, dt: Float) {
         val alive = HashSet<Int>()
         for (e in camp.expeditions) {
             alive += e.id
+            val enemy = camp.mp?.isOpponent(e.owner) == true
+            val era = if (enemy) Era.MEDIEVAL else camp.evolution.era
             val army = armies.getOrPut(e.id) {
-                val enemy = camp.mp?.isOpponent(e.owner) == true
-                val defs = e.troops.take(3).map { if (enemy) "rival" else soldierModel(it.defId) }.ifEmpty { listOf(if (enemy) "rival" else "swordsman") }
+                val defs = e.troops.take(3).map { if (enemy) "rival" else eraVisuals.troopModel(it.defId) }
+                    .ifEmpty { listOf(if (enemy) "rival" else "swordsman") }
                 Army(defs.map { models.acquire(it, 4, r3d.realmScene) })
+            }
+            if (army.era != era) {
+                army.models.forEachIndexed { index, model ->
+                    if (army.kits[index] != 0) r3d.destroyEntity(army.kits[index])
+                    army.kits[index] = eraVisuals.equip(model, era, r3d.realmScene)
+                    army.vehicles[index] = eraVisuals.isVehicle(model, era)
+                }
+                army.era = era
             }
             army.t += dt
             val here = pathPoint(e, e.progress)
@@ -509,8 +557,10 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
             val hidden = view?.isOpponent(e.owner) == true &&
                 !camp.world.isExplored(hereCell % World.W, hereCell / World.W)
             army.models.forEachIndexed { k, m ->
+                val kit = army.kits[k]
                 if (hidden) {
-                    r3d.setTransform(m.root, here[0], -20f, here[1])
+                    r3d.setTransform(m.root, here[0], -20f, here[1], scale = 0f)
+                    if (kit != 0) r3d.setTransform(kit, here[0], -20f, here[1], scale = 0f)
                     return@forEachIndexed
                 }
                 // Small column: leader in front, two followers behind and to the sides.
@@ -518,15 +568,21 @@ class RealmView(private val r3d: Renderer3D, private val models: ModelLibrary) {
                 val side = when (k) { 1 -> -0.3f; 2 -> 0.3f; else -> 0f }
                 val x = here[0] - dx * back + dz * side
                 val z = here[1] - dz * back - dx * side
-                r3d.setTransform(m.root, x, heightAt(x, z), z, yaw = yaw, scale = 0.85f)
-                m.animate(if (moving) "walk" else "idle", army.t + k * 0.21f)
+                val height = heightAt(x, z)
+                if (kit != 0) r3d.setTransform(kit, x, height, z, yaw = yaw, scale = 0.85f)
+                if (army.vehicles[k]) {
+                    r3d.setTransform(m.root, x, -20f, z, scale = 0f)
+                } else {
+                    r3d.setTransform(m.root, x, height, z, yaw = yaw, scale = 0.85f)
+                    m.animate(if (moving) "walk" else "idle", army.t + k * 0.21f)
+                }
             }
         }
         val it = armies.entries.iterator()
         while (it.hasNext()) {
             val (id, a) = it.next()
             if (id !in alive) {
-                a.models.forEach { models.release(it) }
+                releaseArmy(a)
                 it.remove()
             }
         }

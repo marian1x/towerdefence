@@ -339,11 +339,10 @@ fun MainMenu(c: GameController) {
             }
 
             Spacer(Modifier.height(8.dp))
-            MenuButton(
-                text = "PLAY WITH FRIENDS",
-                modifier = Modifier.fillMaxWidth(),
-                icon = GameIcon.USERS,
-            ) { c.hud.overlay = Overlay.MULTIPLAYER }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MenuButton("ARCADE", Modifier.weight(1f), icon = GameIcon.FLAME) { c.hud.overlay = Overlay.ARCADE }
+                MenuButton("PLAY WITH FRIENDS", Modifier.weight(1.45f), icon = GameIcon.USERS) { c.hud.overlay = Overlay.MULTIPLAYER }
+            }
 
             if (updateWaiting || AppUpdater.availableRelease != null) {
                 Spacer(Modifier.height(12.dp))

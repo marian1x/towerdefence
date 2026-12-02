@@ -742,7 +742,7 @@ class Renderer3D(context: Context) {
         val aspect = width.toFloat() / height.coerceAtLeast(1)
         val nx = 2f * sx / width - 1f
         val ny = 1f - 2f * sy / height
-        rayBuf[0] = e[0]; rayBuf[1] = e[1]; rayBuf[2] = e[2]
+        rayBuf[0] = e[0] + shake; rayBuf[1] = e[1]; rayBuf[2] = e[2]
         rayBuf[3] = f[0] + r[0] * nx * tanHalf * aspect + u[0] * ny * tanHalf
         rayBuf[4] = f[1] + r[1] * nx * tanHalf * aspect + u[1] * ny * tanHalf
         rayBuf[5] = f[2] + r[2] * nx * tanHalf * aspect + u[2] * ny * tanHalf
@@ -766,7 +766,7 @@ class Renderer3D(context: Context) {
     fun worldToScreen(x: Float, y: Float, z: Float, out: FloatArray): Boolean {
         val b = if (basisValid) basisBuf else basis()
         val e = b[0]; val f = b[1]; val r = b[2]; val u = b[3]
-        val vx = x - e[0]; val vy = y - e[1]; val vz = z - e[2]
+        val vx = x - (e[0] + shake); val vy = y - e[1]; val vz = z - e[2]
         val depth = vx * f[0] + vy * f[1] + vz * f[2]
         if (depth <= 0.1f) return false
         val tanHalf = tanHalfCache

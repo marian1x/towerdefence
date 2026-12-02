@@ -354,24 +354,28 @@ object EvolutionContent {
         Era.MEDIEVAL -> Content.unit(defId).name
         Era.GUNPOWDER -> when (defId) {
             "militia" -> "Musketeer"
+            "swordsman" -> "Pike Guard"
             "bowman" -> "Sharpshooter"
             "knight" -> "Dragoon"
             else -> Content.unit(defId).name
         }
         Era.INDUSTRIAL -> when (defId) {
             "militia" -> "Rifleman"
+            "swordsman" -> "Trench Infantry"
             "bowman" -> "Marksman"
             "knight" -> "Armored Landship"
             else -> Content.unit(defId).name
         }
         Era.MODERN -> when (defId) {
             "militia" -> "Spec Ops"
+            "swordsman" -> "Assault Infantry"
             "bowman" -> "Drone Operator"
             "knight" -> "Battle Tank"
             else -> Content.unit(defId).name
         }
         Era.CYBERPUNK -> when (defId) {
             "militia" -> "Cyber Trooper"
+            "swordsman" -> "Cyber Vanguard"
             "bowman" -> "Plasma Sniper"
             "knight" -> "Hover Mech"
             else -> Content.unit(defId).name

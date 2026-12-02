@@ -51,6 +51,71 @@ class EvolutionTest {
     }
 
     @Test
+    fun existingRecruitsDealMoreDamageInEveryEra() {
+        val eraMultipliers = listOf(1f, 1.25f, 1.55f, 1.95f, 2.5f)
+        for (def in Content.units) {
+            val camp = readyToAdvance()
+            val base = camp.base
+            assertEquals(CommandResult.Ok, base.execute(Command.Recruit(def.id)))
+            val troop = base.troops.single()
+            troop.xp = Content.rankXp[1]
+            val rank = troop.rank
+            val enemyDef = Content.enemy("raider")
+            val baseHit = def.damage * Content.rankDamageMult(rank) *
+                Content.damageMultiplier(def.damageType, enemyDef.armor)
+            val names = mutableSetOf<String>()
+
+            for ((index, era) in Era.entries.withIndex()) {
+                if (index > 0) assertEquals(CommandResult.Ok, camp.advanceEra())
+                assertEquals(era, base.era)
+                assertTrue(names.add(EvolutionContent.unitName(era, def.id)))
+                assertEquals(troop.id, base.troops.single().id)
+                assertEquals(rank, troop.rank)
+                assertEquals(def.hp, troop.hp, 0.001f)
+
+                val enemy = Enemy(-1, enemyDef, troop.x - 0.3f, troop.y, 1000f, 0f)
+                enemy.attackCd = 10f
+                base.enemies.add(enemy)
+                troop.cooldown = 0f
+                repeat(5) { base.step() }
+
+                assertEquals("${def.id} in $era", baseHit * eraMultipliers[index], enemy.maxHp - enemy.hp, 0.001f)
+                base.enemies.clear()
+            }
+        }
+    }
+
+    @Test
+    fun sameExpeditionTakesLessDamageInEachLaterEra() {
+        var previousHp = 0.0
+        for ((index, era) in Era.entries.withIndex()) {
+            val camp = readyToAdvance()
+            repeat(index) { assertEquals(CommandResult.Ok, camp.advanceEra()) }
+            assertEquals(era, camp.evolution.era)
+            for (def in Content.units) {
+                assertEquals(CommandResult.Ok, camp.base.execute(Command.Recruit(def.id)))
+            }
+            val expedition = camp.base.takeTroops(Content.units.associate { it.id to 1 }).toMutableList()
+            assertEquals(Content.units.size, expedition.size)
+            assertTrue(camp.battle(expedition, defense = 20f).first)
+            val survivingHp = expedition.sumOf { it.hp.toDouble() }
+            assertTrue("Expected lower expedition losses in $era", survivingHp > previousHp)
+            previousHp = survivingHp
+        }
+    }
+
+    private fun readyToAdvance(): Campaign {
+        val camp = Campaign(42L, CampaignSettings())
+        camp.base.res.add(Cost(100_000, 100_000, 100_000))
+        val barracksTile = (2 until 14).asSequence().flatMap { y -> (2 until 18).asSequence().map { x -> x to y } }
+            .first { (x, y) -> camp.base.canPlace("barracks", x, y) == null }
+        assertEquals(CommandResult.Ok, camp.base.execute(Command.Place("barracks", barracksTile.first, barracksTile.second)))
+        placeStructures(camp, 16)
+        camp.base.loadFrom(camp.base.toSave().copy(wave = 16))
+        return camp
+    }
+
+    @Test
     fun orbitalArkBuildsToStage5AndLaunchesNextGalaxy() {
         val camp = Campaign(99L, CampaignSettings())
         camp.base.res.add(Cost(500_000, 500_000, 500_000))

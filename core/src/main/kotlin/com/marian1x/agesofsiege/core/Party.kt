@@ -86,7 +86,11 @@ data class GameHello(
 ) : NetMsg()
 
 @Serializable @SerialName("gWelcome")
-data class GameWelcome(val playerId: String, val realmSupported: Boolean = false) : NetMsg()
+data class GameWelcome(
+    val playerId: String,
+    val realmSupported: Boolean = false,
+    val seasonAlpha: Boolean = false,
+) : NetMsg()
 
 @Serializable @SerialName("pCreate")
 data class PartyCreate(val levelId: String = "", val realmFormat: RealmFormat? = null) : NetMsg()

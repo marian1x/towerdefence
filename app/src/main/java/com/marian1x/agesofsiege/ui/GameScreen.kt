@@ -33,6 +33,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -74,6 +75,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -106,6 +108,7 @@ fun GameScreen(c: GameController) {
     val hud = c.hud
     BackHandler(enabled = hud.screen != Screen.MENU || hud.overlay != Overlay.NONE) {
         when {
+            hud.overlay == Overlay.ARCADE -> c.backFromArcade()
             hud.overlay == Overlay.RESULTS -> c.leaveBattle()
             hud.overlay == Overlay.LEADERBOARD -> hud.overlay = if (c.battle?.finished == true) Overlay.RESULTS else Overlay.NONE
             hud.overlay == Overlay.SETTINGS || hud.overlay == Overlay.NEW_GAME || hud.overlay == Overlay.CONFIRM_RESTART ->
@@ -149,7 +152,7 @@ fun GameScreen(c: GameController) {
                     }
                 }
                 Screen.WORLD -> WorldMapScreen(c)
-                Screen.MENU -> MainMenu(c)
+                Screen.MENU -> if (c.arcade.run == null) MainMenu(c)
                 Screen.CAMPAIGN -> CampaignMapScreen(c)
             }
         }
@@ -169,6 +172,7 @@ fun GameScreen(c: GameController) {
             Overlay.LEADERBOARD -> LeaderboardDialog(c)
             Overlay.BESTIARY -> BestiaryDialog(hud.bestiaryEnemyId ?: "raider") { hud.overlay = Overlay.NONE }
             Overlay.EVOLUTION -> EvolutionDialog(c)
+            Overlay.ARCADE -> ArcadeScreen(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen != Screen.MENU) {
@@ -216,6 +220,8 @@ private fun WorldOverlay(c: GameController) {
         }
     }
     val pos = remember { FloatArray(2) }
+    val prevPt = remember { FloatArray(2) }
+    val markerPath = remember { Path() }
     Canvas(Modifier.fillMaxSize()) {
         val tick = c.frame.intValue // redraw every frame
         val r = c.r3d
@@ -227,7 +233,6 @@ private fun WorldOverlay(c: GameController) {
         val buildingWall = (c.hud.mode as? InputMode.Build)?.defId == "wall"
         if ((g.phase == Phase.PREP || buildingWall) && !c.hud.intro) {
             val paths = c.activeGatePaths()
-            val prevPt = FloatArray(2)
             val animPhase = (tick * 0.045f) % 1f
             for (path in paths) {
                 var hasPrev = false
@@ -255,7 +260,7 @@ private fun WorldOverlay(c: GameController) {
 
         // Active gate indicators during PREP phase (pulsing arrows pointing toward incoming wave gates).
         if (g.phase == Phase.PREP && !c.hud.intro) {
-            val activeGates = if (g.level != null) g.gates.indices.toList() else (0 until minOf(g.gates.size, Content.gatesFor(g.wave))).toList()
+            val activeGates = if (g.level != null) g.gates.indices else 0 until minOf(g.gates.size, Content.gatesFor(g.wave))
             val pulse = 0.75f + 0.25f * sin(tick * 0.1f)
             val margin = 38.dp.toPx()
             val badgeR = 13.dp.toPx()
@@ -273,12 +278,19 @@ private fun WorldOverlay(c: GameController) {
                     val tip = Offset(cx + cos(ang) * (radius + 8.dp.toPx()), cy + sin(ang) * (radius + 8.dp.toPx()))
                     val l = Offset(cx + cos(ang + 0.55f) * radius, cy + sin(ang + 0.55f) * radius)
                     val rr = Offset(cx + cos(ang - 0.55f) * radius, cy + sin(ang - 0.55f) * radius)
-                    val tri = Path().apply { moveTo(tip.x, tip.y); lineTo(l.x, l.y); lineTo(rr.x, rr.y); close() }
+                    val tri = markerPath.apply {
+                        rewind()
+                        moveTo(tip.x, tip.y)
+                        lineTo(l.x, l.y)
+                        lineTo(rr.x, rr.y)
+                        close()
+                    }
                     drawPath(tri, GoldLight)
                 }
                 // Small skull/sword diamond inside badge.
                 val d = radius * 0.44f
-                val dia = Path().apply {
+                val dia = markerPath.apply {
+                    rewind()
                     moveTo(cx, cy - d); lineTo(cx + d, cy); lineTo(cx, cy + d); lineTo(cx - d, cy); close()
                 }
                 drawPath(dia, GoldLight)
@@ -364,7 +376,8 @@ private fun WorldOverlay(c: GameController) {
                 drawCircle(GoldLight, cr, Offset(pos[0], cy), style = Stroke(1.6.dp.toPx()))
                 val cw = cr * 0.62f
                 val ch = cr * 0.48f
-                val crown = Path().apply {
+                val crown = markerPath.apply {
+                    rewind()
                     moveTo(pos[0] - cw, cy + ch * 0.65f)
                     lineTo(pos[0] - cw, cy - ch * 0.35f)
                     lineTo(pos[0] - cw * 0.38f, cy + ch * 0.1f)
@@ -384,7 +397,8 @@ private fun WorldOverlay(c: GameController) {
                     val ur = 5.5.dp.toPx()
                     drawCircle(Color(0xDD11281B), ur, Offset(ux, uy))
                     drawCircle(Success, ur, Offset(ux, uy), style = Stroke(1.2.dp.toPx()))
-                    val arrow = Path().apply {
+                    val arrow = markerPath.apply {
+                        rewind()
                         moveTo(ux - ur * 0.42f, uy + ur * 0.18f)
                         lineTo(ux, uy - ur * 0.36f)
                         lineTo(ux + ur * 0.42f, uy + ur * 0.18f)
@@ -959,7 +973,7 @@ private fun BuildCard(
     Column(
         Modifier
             .scale(pulseScale)
-            .width(68.dp)
+            .width(96.dp)
             .clip(shape)
             .background(if (selected || tutorialPulse) GoldDark else SteelLedge)
             .padding(bottom = 2.dp)
@@ -973,11 +987,15 @@ private fun BuildCard(
     ) {
         BuildIcon(id, Modifier.size(34.dp))
         Text(
-            nameOf(id, era).replace(" Tower", "").replace("Stone ", ""),
+            nameOf(id, era),
             color = if (selected) GoldLight else if (affordable) Color.White else TextDim,
             fontSize = 10.sp,
+            lineHeight = 12.sp,
             fontFamily = GameFont,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         CostRow(cost, affordable, fontSize = 9)
     }
@@ -985,11 +1003,29 @@ private fun BuildCard(
 
 @Composable
 internal fun CostRow(cost: Cost, affordable: Boolean, fontSize: Int = 10) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        val col = if (affordable) GoldLight else Danger.copy(alpha = 0.95f)
-        if (cost.gold > 0) { ResourceIcon(ResourceKind.GOLD, Modifier.size(9.dp)); Text("${cost.gold}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
-        if (cost.wood > 0) { ResourceIcon(ResourceKind.WOOD, Modifier.size(9.dp)); Text("${cost.wood}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
-        if (cost.stone > 0) { ResourceIcon(ResourceKind.STONE, Modifier.size(9.dp)); Text("${cost.stone}", color = col, fontWeight = FontWeight.Bold, fontSize = fontSize.sp) }
+    val color = if (affordable) GoldLight else Danger.copy(alpha = 0.95f)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (cost.gold > 0) CostAmount(ResourceKind.GOLD, cost.gold, color, fontSize)
+        if (cost.wood > 0) CostAmount(ResourceKind.WOOD, cost.wood, color, fontSize)
+        if (cost.stone > 0) CostAmount(ResourceKind.STONE, cost.stone, color, fontSize)
+    }
+}
+
+@Composable
+private fun CostAmount(kind: ResourceKind, amount: Int, color: Color, fontSize: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        ResourceIcon(kind, Modifier.size(9.dp))
+        Text(
+            amount.toString(),
+            color = color,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSize.sp,
+            lineHeight = (fontSize + 2).sp,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1029,6 +1065,11 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                 ) {
                     VectorIcon(GameIcon.CLOSE, color = TextDim, size = 11.dp)
                 }
+            }
+            val nearby = c.hud.nearbyStructures
+            if (nearby.size > 1 && s.id in nearby) {
+                Spacer(Modifier.height(4.dp))
+                NavButton("NEXT NEARBY", icon = GameIcon.SWORDS) { c.selectNextNearby() }
             }
             if (s.maxLevel > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {

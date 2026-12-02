@@ -27,6 +27,8 @@ import com.marian1x.agesofsiege.core.PartyStart
 import com.marian1x.agesofsiege.core.PartyState
 import com.marian1x.agesofsiege.core.PlayerResult
 import com.marian1x.agesofsiege.core.RealmFormat
+import com.marian1x.agesofsiege.core.SeasonRead
+import com.marian1x.agesofsiege.core.SeasonUpgrade
 import com.marian1x.agesofsiege.core.SlotCommand
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -41,7 +43,11 @@ interface Client {
  * All game-server state. Not thread-safe: every call happens on one thread (the server's game loop).
  * [now] is injectable so tests can control time.
  */
-class Hub(private val players: PlayerStore, private val now: () -> Long = System::currentTimeMillis) {
+class Hub(
+    private val players: PlayerStore,
+    private val season: SeasonService? = null,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
     private val random = SecureRandom()
 
     private class Session(val client: Client) {
@@ -49,6 +55,7 @@ class Hub(private val players: PlayerStore, private val now: () -> Long = System
         var name = ""
         var lastHeard = 0L
         var realmSupported = false
+        var seasonOwner: String? = null
     }
 
     class Member(val playerId: String, var name: String, var slot: Int) {
@@ -129,6 +136,10 @@ class Hub(private val players: PlayerStore, private val now: () -> Long = System
         val me = party?.members?.firstOrNull { it.playerId == id }
         when (msg) {
             is NetMsg.Ping -> Unit
+            is SeasonRead, is SeasonUpgrade -> {
+                val owner = s.seasonOwner ?: return
+                season?.request(owner, msg as? SeasonUpgrade, client::send)
+            }
             is PartyCreate -> {
                 if (msg.realmFormat != null && !s.realmSupported) return client.send(GameInfo("Update the app to play Realm", true))
                 if (msg.realmFormat == null && Levels.get(msg.levelId) == null) {
@@ -192,7 +203,8 @@ class Hub(private val players: PlayerStore, private val now: () -> Long = System
         }
         if (msg.token.length !in 16..128) return s.client.close("token")
         val name = msg.name.trim().filter { it >= ' ' }.take(18).ifBlank { "Commander" }
-        val id = players.idFor(hash(msg.token), name)
+        val owner = hash(msg.token)
+        val id = players.idFor(owner, name)
         val party = partyOf[id]
         if (party?.realmFormat != null && !msg.realmSupported) {
             s.client.send(GameInfo("Update the app to rejoin your Realm party", true))
@@ -208,7 +220,8 @@ class Hub(private val players: PlayerStore, private val now: () -> Long = System
         }
         s.playerId = id
         s.name = name
-        s.client.send(GameWelcome(id, realmSupported = true))
+        s.seasonOwner = owner
+        s.client.send(GameWelcome(id, realmSupported = true, seasonAlpha = season != null))
         val m = party?.members?.firstOrNull { it.playerId == id && !it.left }
         if (party != null && m != null) {
             m.name = name

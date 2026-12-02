@@ -72,6 +72,8 @@ data class RecordOutcome(
     val firstWin: Boolean,
 )
 
+data class ArcadeRecord(val best: Int, val newBest: Boolean, val glory: Int)
+
 @Serializable
 class PlayerProfile(
     val version: Int = 1,
@@ -96,6 +98,8 @@ class PlayerProfile(
     val towerKills: MutableMap<String, Int> = mutableMapOf(),
     /** True once the player completed or skipped the Level 1-1 interactive tutorial. */
     var tutorialDone: Boolean = false,
+    val arcadeBest: MutableMap<String, Int> = mutableMapOf(),
+    var lastArcadeRewardDay: Long = -1,
 ) {
     val needsTutorial: Boolean get() = !tutorialDone && battlesWon == 0
     fun record(id: String) = levels.getOrPut(id) { LevelRecord() }
@@ -106,6 +110,18 @@ class PlayerProfile(
         get() = levels.values.sumOf { it.stars + (if (it.heroic) 2 else 0) + (if (it.iron) 3 else 0) } + bonusGlory
     val glorySpent: Int get() = perks.entries.sumOf { (id, lvl) -> Perks.all.firstOrNull { it.id == id }?.cost?.times(lvl) ?: 0 }
     val glory: Int get() = gloryEarned - glorySpent
+
+    fun recordArcade(mode: ArcadeMode, score: Int, day: Long): ArcadeRecord {
+        val previous = arcadeBest[mode.recordKey] ?: 0
+        val newBest = score > previous
+        if (newBest) arcadeBest[mode.recordKey] = score
+        val glory = if (score > 0 && day > lastArcadeRewardDay) 1 else 0
+        if (glory > 0) {
+            lastArcadeRewardDay = day
+            bonusGlory += glory
+        }
+        return ArcadeRecord(maxOf(score, previous), newBest, glory)
+    }
 
     fun perk(id: String) = perks[id] ?: 0
 

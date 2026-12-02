@@ -27,8 +27,13 @@ import com.marian1x.agesofsiege.core.PartyStart
 import com.marian1x.agesofsiege.core.PartyState
 import com.marian1x.agesofsiege.core.RealmFormat
 import com.marian1x.agesofsiege.core.RealmStart
+import com.marian1x.agesofsiege.core.SeasonCity
+import com.marian1x.agesofsiege.core.SeasonRead
+import com.marian1x.agesofsiege.core.SeasonUnavailable
+import com.marian1x.agesofsiege.core.SeasonUpgrade
 import com.marian1x.agesofsiege.net.Connection
 import com.marian1x.agesofsiege.net.GameServerAccess
+import java.util.UUID
 
 /**
  * This phone's link to the game server on the Pi: a party of up to 4 friends and their co-op battles.
@@ -46,6 +51,15 @@ class PartySession(private val c: GameController, private val context: Context, 
 
     var realmSupported by mutableStateOf(false)
         private set
+
+    var seasonAlpha by mutableStateOf(false)
+        private set
+    var seasonCity by mutableStateOf<SeasonCity?>(null)
+        private set
+    var seasonIssue by mutableStateOf<String?>(null)
+        private set
+    private var pendingSeasonUpgrade by mutableStateOf<SeasonUpgrade?>(null)
+    val seasonUpgradePending get() = pendingSeasonUpgrade != null
 
     private val main = Handler(Looper.getMainLooper())
     private var link: Connection? = null
@@ -106,8 +120,24 @@ class PartySession(private val c: GameController, private val context: Context, 
                 state = State.ONLINE
                 status = "Connected"
                 realmSupported = msg.realmSupported
+                seasonAlpha = msg.seasonAlpha
+                if (seasonAlpha) {
+                    pendingSeasonUpgrade?.let(conn::send)
+                } else {
+                    pendingSeasonUpgrade = null
+                    seasonCity = null
+                }
                 retryDelay = 1500L
                 if (leaving) conn.send(PartyLeave)
+            }
+            is SeasonCity -> {
+                seasonCity = msg
+                seasonIssue = msg.error
+                if (msg.requestId == pendingSeasonUpgrade?.requestId) pendingSeasonUpgrade = null
+            }
+            is SeasonUnavailable -> {
+                seasonIssue = msg.reason
+                if (msg.requestId == pendingSeasonUpgrade?.requestId) pendingSeasonUpgrade = null
             }
             is PartyState -> {
                 if (leaving && msg.party != null) return
@@ -154,6 +184,20 @@ class PartySession(private val c: GameController, private val context: Context, 
         }
         conn.send(msg)
         return true
+    }
+
+    fun refreshSeason() {
+        if (seasonAlpha && online) link?.send(SeasonRead)
+    }
+
+    fun upgradeSeasonWorkshop() {
+        val city = seasonCity ?: return
+        val conn = link ?: return
+        if (!online || !seasonAlpha || pendingSeasonUpgrade != null) return
+        val request = SeasonUpgrade(city.seasonId, city.level, UUID.randomUUID().toString())
+        pendingSeasonUpgrade = request
+        seasonIssue = null
+        conn.send(request)
     }
 
     fun create(levelId: String, format: RealmFormat? = null) = send(PartyCreate(levelId, format))
