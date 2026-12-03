@@ -161,6 +161,22 @@ class World(val seed: Long) {
 
     // -------------------------------------------------------------- pathfinding
 
+    internal fun reachableFrom(x: Int, y: Int): Set<Int> {
+        val reached = linkedSetOf(idx(x, y))
+        val queue = ArrayDeque(reached)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (k in FlowField.DX.indices) {
+                val nx = current % W + FlowField.DX[k]
+                val ny = current / W + FlowField.DY[k]
+                if (inBounds(nx, ny) && terrainAt(nx, ny).passable && reached.add(idx(nx, ny))) {
+                    queue.addLast(idx(nx, ny))
+                }
+            }
+        }
+        return reached
+    }
+
     /** A* over passable cells (8 directions). Returns cell indices from start to goal, or null. */
     fun path(sx: Int, sy: Int, gx: Int, gy: Int): List<Int>? {
         if (!inBounds(gx, gy) || !terrain[idx(gx, gy)].passable) return null

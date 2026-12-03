@@ -25,7 +25,6 @@ import com.marian1x.agesofsiege.R
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.Overlay
-import com.marian1x.agesofsiege.game.Screen
 
 internal fun unitIcon(id: String) = when (id) {
     "bowman" -> R.drawable.ic_unit_bowman
@@ -36,16 +35,23 @@ internal fun unitIcon(id: String) = when (id) {
 @Composable
 fun ArmyPanel(c: GameController) {
     val hud = c.hud
-    val total = hud.garrison.values.sum() + hud.away
-    GameDialog("Army", width = 560, onClose = { hud.overlay = Overlay.NONE }) {
-        Text(
-            "$total / ${hud.armyCap} soldiers" + (if (hud.away > 0) " · ${hud.away} on expedition" else ""),
-            color = Color.White, fontSize = 15.sp,
-        )
-        Text(
-            "Soldiers at home guard the Keep and fight raiders. Send them from the World map to explore, raid camps and invade your rival.",
-            color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp),
-        )
+    val slots = (hud.armyCap - hud.armyTotal).coerceAtLeast(0)
+    GameDialog("Army", width = 560, onClose = { hud.overlay = Overlay.NONE }, footer = {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("${hud.armyTotal} / ${hud.armyCap} troops total", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp, lineHeight = 19.sp)
+                Text(
+                    "${hud.readyTroops} at base · ${hud.away} deployed · $slots open slots",
+                    color = TextDim, fontSize = 12.sp, lineHeight = 15.sp,
+                )
+            }
+            MenuButton("REALM", icon = GameIcon.COMPASS, onClick = c::openRealm)
+        }
+    }) {
         if (!hud.hasBarracks) {
             Spacer(Modifier.height(10.dp))
             Row(
@@ -61,7 +67,8 @@ fun ArmyPanel(c: GameController) {
         }
         Spacer(Modifier.height(10.dp))
         for (u in Content.units) {
-            val owned = hud.garrison[u.id] ?: 0
+            val atBase = hud.garrison[u.id] ?: 0
+            val deployed = hud.awayRoster[u.id] ?: 0
             val affordable = hud.gold >= u.cost.gold && hud.wood >= u.cost.wood && hud.stone >= u.cost.stone
             val unitTitle = com.marian1x.agesofsiege.core.EvolutionContent.unitName(hud.era, u.id)
             val effDmg = (u.damage * hud.era.troopPowerMult).toInt()
@@ -74,20 +81,20 @@ fun ArmyPanel(c: GameController) {
                 Image(painterResource(unitIcon(u.id)), unitTitle, Modifier.size(64.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(unitTitle, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
-                        Spacer(Modifier.width(8.dp))
-                        Text("×$owned at home", color = Gold, fontSize = 13.sp)
-                    }
-                    Text(u.description, color = TextDim, fontSize = 12.sp)
+                    Text(unitTitle, fontFamily = GameFont, fontSize = 18.sp, lineHeight = 22.sp, color = Color.White)
+                    Text(
+                        "${atBase + deployed} total · $atBase at base · $deployed deployed",
+                        color = Gold, fontSize = 13.sp, lineHeight = 17.sp,
+                    )
+                    Text(u.description, color = TextDim, fontSize = 12.sp, lineHeight = 15.sp)
                     Text(
                         "HP ${u.hp.toInt()} · DMG $effDmg · ${if (u.range > 1.5f) "ranged" else "melee"} · power $effPower",
-                        color = Color.White, fontSize = 12.sp,
+                        color = Color.White, fontSize = 12.sp, lineHeight = 15.sp,
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     MenuButton(
-                        "RECRUIT", enabled = hud.hasBarracks && affordable && total < hud.armyCap,
+                        "RECRUIT", enabled = hud.hasBarracks && affordable && slots > 0,
                         primary = true,
                     ) { c.recruit(u.id) }
                     Spacer(Modifier.height(4.dp))
@@ -95,13 +102,6 @@ fun ArmyPanel(c: GameController) {
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MenuButton("CLOSE", Modifier.weight(1f)) { hud.overlay = Overlay.NONE }
-            MenuButton("WORLD MAP", Modifier.weight(1f), primary = true) {
-                hud.overlay = Overlay.NONE
-                hud.screen = Screen.WORLD
-            }
-        }
+
     }
 }

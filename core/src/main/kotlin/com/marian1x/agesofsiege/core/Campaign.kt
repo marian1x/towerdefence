@@ -4,7 +4,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 
 @Serializable
 data class CampaignSettings(
@@ -43,14 +42,17 @@ data class Rival(
     var raidTimer: Float = 0f,
     var defeats: Int = 0,
     var vassal: Boolean = false,
-)
+    val frontier: RivalFrontier = RivalFrontier(),
+) {
+    val era: Era get() = frontier.age ?: EvolutionContent.rivalEraFor(defense)
+}
 
 @Serializable
 data class PoiState(val id: Int, val cleared: Boolean, val power: Float, val loot: Cost)
 
 @Serializable
 data class CampaignSave(
-    val version: Int = 4,
+    val version: Int = 5,
     val seed: Long,
     val settings: CampaignSettings,
     val base: SaveData,
@@ -61,6 +63,7 @@ data class CampaignSave(
     val worldTime: Float,
     val nextId: Int,
     val evolution: EvolutionState = EvolutionState(),
+    val pendingRivalUnits: Int = 0,
 ) {
     fun toJson(): String = json.encodeToString(serializer(), this)
 
@@ -80,8 +83,9 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         private set
     val base = BaseGame(seed)
     val world = World(seed xor 0x5DEECE66DL)
+    internal val rivalReachable by lazy { world.reachableFrom(world.rivalHome.first, world.rivalHome.second) }
     val expeditions = ArrayList<Expedition>()
-    var rival = Rival(name = RIVAL_NAMES[((seed ushr 3) % RIVAL_NAMES.size).toInt()])
+    var rival = Rival(name = RIVAL_NAMES[((seed ushr 3) % RIVAL_NAMES.size).toInt()], frontier = RivalFrontier(age = Era.MEDIEVAL))
         private set
     var evolution = EvolutionState(galaxy = initialGalaxy.coerceAtLeast(1))
         private set
@@ -89,12 +93,14 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         private set
     private var nextId = 1
     private val rng = Rng(seed * 31 + 7)
+    var armory = ArmoryBonuses()
+        private set
 
     companion object {
         val RIVAL_NAMES = listOf("Baron Grimwald", "Lady Morwen", "Count Varek", "Duke Halvard", "Queen Sabeth")
         /** World cells per second for marching troops at Standard pace. */
         const val MARCH_SPEED = 0.45f
-        /** Seconds of play (Standard pace, Normal difficulty) before the rival's scouts reach your lands. */
+        /** Contact timing used by phone-hosted multiplayer. */
         const val CONTACT_SECONDS = 30f * 60f
         const val RIVAL_RAID_INTERVAL = 6f * 60f
         const val TRIBUTE_PER_SEC = 0.35f
@@ -104,27 +110,26 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         applyModifiers()
     }
 
-    val distanceToRival: Float
-        get() {
-            val dx = (world.rivalHome.first - world.home.first).toFloat()
-            val dy = (world.rivalHome.second - world.home.second).toFloat()
-            return sqrt(dx * dx + dy * dy)
-        }
-
     fun updateSettings(s: CampaignSettings) {
         settings = s
         applyModifiers()
     }
 
     private fun applyModifiers() {
-        val clearedCamps = world.pois.count { it.kind == PoiKind.CAMP && it.cleared }
-        evolution.outposts = world.pois.count { (it.kind == PoiKind.CAMP || it.kind == PoiKind.RUINS) && it.cleared }
+        val clearedCamps = world.pois.count { it.kind == PoiKind.CAMP && it.cleared && !rivalControls(it.id) }
+        evolution.outposts = world.pois.count {
+            (it.kind == PoiKind.CAMP || it.kind == PoiKind.RUINS) && it.cleared && !rivalControls(it.id)
+        }
         base.hpModifier = settings.difficulty.raidHp * max(0.7f, 1f - 0.03f * clearedCamps)
-        base.applyEvolution(evolution.era, evolution.extraDefenseMult)
+        val bonuses = if (mp == null) armory else ArmoryBonuses()
+        base.applyEvolution(evolution.era, evolution.extraDefenseMult * bonuses.towerDamage)
+        base.upgradeKeep(evolution.keepLevel, bonuses.keepHp)
+        base.armoryTroopDamage = bonuses.troopPower
         base.colonyArmyBonus = evolution.colonyArmyCapBonus
         base.productionMult = settings.pace.mult * evolution.totalIncomeMult
         val mySlot = mp?.mySlot ?: 0
-        base.awayTroops = expeditions.sumOf { if (it.owner == mySlot) it.troops.size else 0 }
+        base.awayRoster = expeditions.asSequence().filter { it.owner == mySlot }.flatMap { it.troops.asSequence() }
+            .groupingBy { it.defId }.eachCount()
     }
 
     // -------------------------------------------------------------- simulation
@@ -143,7 +148,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
             base.res.addScaled(EvolutionContent.colonyPerMinute(col.focus, col.level), externalMult)
         }
         stepExpeditions(dt)
-        stepRival(dt)
+        RivalStrategy.step(this, dt)
     }
 
     // -------------------------------------------------------------- multiplayer
@@ -225,7 +230,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         return base.takeTroops(counts) to null
     }
 
-    private fun report(text: String, good: Boolean) {
+    internal fun report(text: String, good: Boolean) {
         base.events += GameEvent.Report(text, good)
     }
 
@@ -261,6 +266,20 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
 
     private fun arrive(e: Expedition) {
         val poi = world.pois.firstOrNull { it.id == e.targetPoi } ?: return
+        if (rivalControls(poi.id) && !rival.vassal) {
+            val (won, lost) = battle(e.troops, rivalBaseDefense(poi.id))
+            if (won) {
+                val name = rivalBaseName(poi.id)
+                rival.frontier.captured.remove(poi.id)
+                rival.frontier.bases.remove(poi.id)
+                e.loot = e.loot + Cost(75, 35, 30)
+                report("$name captured! Lost $lost soldiers.", true)
+            } else {
+                report("Assault on ${rivalBaseName(poi.id)} failed. Lost $lost soldiers.", false)
+            }
+            applyModifiers()
+            return
+        }
         if (poi.cleared && poi.kind != PoiKind.RIVAL_CAPITAL) {
             report("${poi.kind.label} was already empty. Marching home.", false)
             return
@@ -292,6 +311,9 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
                     e.loot = e.loot + Cost(plunder.toInt(), 40, 40)
                     if (rival.defeats >= 3 && !rival.vassal) {
                         rival.vassal = true
+                        rival.frontier.expedition = null
+                        rival.frontier.raid = null
+                        base.pendingRivalUnits = 0
                         report("${rival.name} bends the knee and becomes your vassal! Tribute will flow to you.", true)
                     } else {
                         report("You stormed ${rival.name}'s capital (victory ${rival.defeats}/3)! Lost $lost soldiers.", true)
@@ -307,7 +329,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
     /** Auto-resolved battle. Mutates [troops] (wounds and deaths). Returns (won, soldiers lost). */
     fun battle(troops: MutableList<TroopData>, defense: Float): Pair<Boolean, Int> {
         val attack = troops.sumOf { Content.troopPower(it).toDouble() }.toFloat() *
-            evolution.era.troopPowerMult * evolution.colonyTroopPowerMult
+            evolution.era.troopPowerMult * evolution.colonyTroopPowerMult * armory.troopPower
         val ratio = attack / max(1f, defense) * rng.range(0.85f, 1.15f)
         val won = ratio >= 1f
         val lossFraction = if (won) min(0.8f, 0.4f / ratio) else (1f - 0.3f * ratio).coerceIn(0.5f, 1f)
@@ -328,34 +350,29 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         return won to (before - troops.size)
     }
 
-    private fun stepRival(dt: Float) {
-        val growth = settings.difficulty.rivalGrowth
-        if (rival.vassal) {
-            base.res.gold += TRIBUTE_PER_SEC * dt
-            return
-        }
-        rival.defense += 0.07f * growth * dt
-        rival.army += 0.05f * growth * dt
-        rival.gold += 0.4f * growth * dt
-        world.rivalPoi().power = rival.defense
-        if (!rival.contact) {
-            rival.explored = min(distanceToRival, 3f + (distanceToRival - 3f) * worldTime * growth / CONTACT_SECONDS)
-            if (rival.explored >= distanceToRival - 4f) {
-                rival.contact = true
-                rival.raidTimer = RIVAL_RAID_INTERVAL
-                world.reveal(world.rivalHome.first, world.rivalHome.second, 2)
-                report("${rival.name}'s scouts have found your lands! Expect attacks.", false)
-            }
-        } else {
-            rival.raidTimer -= dt
-            if (rival.raidTimer <= 0f) {
-                rival.raidTimer = RIVAL_RAID_INTERVAL
-                val units = (rival.army / 22f).toInt().coerceIn(2, 14)
-                rival.army *= 0.55f
-                base.pendingRivalUnits += units
-                report("${rival.name} is sending $units soldiers with the next Marauder wave!", false)
-            }
-        }
+    fun rivalControls(poiId: Int): Boolean = mp == null && poiId in rival.frontier.captured
+
+    fun rivalBaseName(poiId: Int): String =
+        if (poiId in rival.frontier.bases) EvolutionContent.nextColonyName(poiId, seed xor 37L) else "Rival outpost"
+
+    fun rivalBaseDefense(poiId: Int): Float =
+        75f + 36f * rival.era.index + 40f * (rival.frontier.bases[poiId] ?: 0)
+
+    fun setArmory(bonuses: ArmoryBonuses) {
+        if (mp != null || armory == bonuses) return
+        armory = bonuses
+        applyModifiers()
+    }
+
+    fun upgradeKeep(): CommandResult {
+        if (mp != null) return CommandResult.Rejected("Keep upgrades are available in Offline Evolution")
+        val cost = EvolutionContent.keepUpgradeCost(evolution.keepLevel) ?: return CommandResult.Rejected("Keep is fully upgraded")
+        if (!base.res.canAfford(cost)) return CommandResult.Rejected("Need ${lootText(cost)}")
+        base.res.pay(cost)
+        evolution.keepLevel++
+        applyModifiers()
+        report("Keep upgraded to Level ${evolution.keepLevel}.", true)
+        return CommandResult.Ok
     }
 
     // -------------------------------------------------------------- commands
@@ -363,6 +380,10 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
     fun sendExpedition(counts: Map<String, Int>, poiId: Int): CommandResult {
         val poi = world.pois.firstOrNull { it.id == poiId } ?: return CommandResult.Rejected("Unknown target")
         if (!world.isExplored(poi.x, poi.y)) return CommandResult.Rejected("Explore the area first")
+        if ((rivalControls(poi.id) || poi.kind == PoiKind.RIVAL_CAPITAL) && rival.vassal) {
+            return CommandResult.Rejected("Your vassal holds this site")
+        }
+        if (poi.cleared && !rivalControls(poi.id)) return CommandResult.Rejected("This site is already clear")
         val total = counts.values.sum()
         if (total <= 0) return CommandResult.Rejected("Choose at least one soldier")
         val garrison = base.garrison()
@@ -417,18 +438,8 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         if (!ok) return CommandResult.Rejected(reason ?: "Cannot advance era")
         base.res.pay(next.unlockCost)
         evolution.era = next
-        // Rival AI rubber-bands into the new Era so late-game competition stays engaging.
-        if (mp == null && !rival.vassal) {
-            rival.defense = max(rival.defense + 35f, EvolutionContent.rivalEraDefenseFloor(next))
-            rival.army += 20f + 15f * next.index
-            world.rivalPoi().power = rival.defense
-            if (rival.contact) {
-                base.pendingRivalUnits += 2 + next.index * 2
-            }
-        }
         applyModifiers()
-        val rivalNote = if (mp == null && !rival.vassal) " ${rival.name} is also arming up!" else ""
-        report("Your civilization entered the ${next.label}! Towers, troops & production upgraded.$rivalNote", true)
+        report("Your civilization entered the ${next.label}! Towers, troops & production upgraded.", true)
         return CommandResult.Ok
     }
 
@@ -450,9 +461,8 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         if (evolution.arkLaunched) {
             report("THE ORBITAL ARK LAUNCHED! Galaxy ${evolution.galaxy} conquered — new galaxies await!", true)
         } else {
-            // Rival panics and bolsters forces when you construct an Ark stage.
-            if (!rival.vassal && rival.contact) {
-                base.pendingRivalUnits += 3 + next.stage
+            if (mp == null && !rival.vassal && rival.contact) {
+                rival.raidTimer = min(rival.raidTimer, 30f - 3f * next.stage)
             }
             report("Orbital Ark Stage ${next.stage}/5 complete: ${next.name}!", true)
         }
@@ -473,6 +483,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         if (world.allyHome?.let { it.first == x && it.second == y } == true) return false to "Ally capital is here"
         if (colonyAt(x, y) != null) return false to "A city is already founded here"
         val poi = world.poiAt(x, y)
+        if (poi != null && rivalControls(poi.id)) return false to "This site belongs to the rival"
         if (poi != null && (!poi.cleared || poi.kind == PoiKind.RIVAL_CAPITAL)) {
             return false to "Clear this ${poi.kind.label.lowercase()} first"
         }
@@ -533,10 +544,11 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         explored = world.explored.joinToString("") { if (it) "1" else "0" },
         pois = world.pois.map { PoiState(it.id, it.cleared, it.power, it.loot) },
         expeditions = expeditions.toList(),
-        rival = rival,
+        rival = rival.copy(frontier = rival.frontier.snapshot()),
         worldTime = worldTime,
         nextId = nextId,
         evolution = evolution.deepCopy(),
+        pendingRivalUnits = base.pendingRivalUnits,
     )
 
     fun loadFrom(s: CampaignSave) {
@@ -549,7 +561,9 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         }
         expeditions.clear()
         expeditions += s.expeditions
-        rival = s.rival
+        rival = s.rival.copy(frontier = s.rival.frontier.snapshot())
+        rival.frontier.age = rival.era
+        base.pendingRivalUnits = s.pendingRivalUnits
         worldTime = s.worldTime
         nextId = s.nextId
         evolution = s.evolution.deepCopy()

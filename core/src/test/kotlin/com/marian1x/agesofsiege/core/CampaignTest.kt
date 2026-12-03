@@ -33,6 +33,32 @@ class CampaignTest {
     }
 
     @Test
+    fun deployedRosterUsesRecruitmentSlotsAndSurvivesReload() {
+        val c = richCampaign()
+        buildBarracks(c)
+        repeat(c.base.armyCap() - 2) {
+            assertEquals(CommandResult.Ok, c.base.execute(Command.Recruit("swordsman")))
+        }
+        assertEquals(CommandResult.Ok, c.base.execute(Command.Recruit("bowman")))
+        val (homeX, homeY) = c.world.home
+        assertEquals(CommandResult.Ok, c.sendScouts(mapOf("swordsman" to 3, "bowman" to 1), homeX + 2, homeY))
+        assertEquals(mapOf("swordsman" to 3, "bowman" to 1), c.base.awayRoster)
+        assertEquals(c.base.armyCap() - 1, c.base.garrison().values.sum() + c.base.awayTroops)
+
+        assertEquals(CommandResult.Ok, c.base.execute(Command.Recruit("bowman")))
+        assertEquals(mapOf("swordsman" to 3, "bowman" to 1), c.base.awayRoster)
+        assertEquals(1, c.base.garrison()["bowman"])
+        assertTrue(c.base.execute(Command.Recruit("bowman")) is CommandResult.Rejected)
+
+        val restored = Campaign(c.seed, c.settings).also { it.loadFrom(CampaignSave.fromJson(c.toSave().toJson())) }
+        assertEquals(c.base.awayRoster, restored.base.awayRoster)
+        repeat(30 * 15) { restored.step() }
+        assertTrue(restored.base.awayRoster.isEmpty())
+        assertEquals(2, restored.base.garrison()["bowman"])
+        assertEquals(restored.base.armyCap(), restored.base.soldierCount())
+    }
+
+    @Test
     fun capitalsAreConnectedAndWorldIsDeterministic() {
         val a = World(99)
         val b = World(99)

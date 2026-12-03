@@ -240,6 +240,7 @@ fun MainMenu(c: GameController) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            MenuButton("ARMORY · ${c.profile.crownCoins}", icon = GameIcon.CROWN, onClick = c::openArmory)
             val shape = RoundedCornerShape(10.dp)
             Row(
                 Modifier.clip(shape).background(GloryBg).border(1.dp, GloryColor.copy(alpha = 0.44f), shape)

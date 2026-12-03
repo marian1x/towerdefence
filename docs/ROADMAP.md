@@ -1,5 +1,7 @@
 # Roadmap & status
 
+[Handover pentru lansare](HANDOVER.md) — stadiul buildului, verificări și priorități.
+
 Living plan for Ages of Siege. Update the status column whenever something ships so work can continue on another day.
 Approved by the user on 2026-11-28 (see "Decisions" below). The Raspberry Pi game server is the next multiplayer milestone on the way to **Evolution mode**.
 
@@ -99,6 +101,8 @@ Long-term competitive multiplayer mode combining **Travian-style persistent worl
 | **Audit Pass 3 — Era 3D Projectiles, VFX & Enemies (build-19)** | Era-specific 3D projectiles & glowing trails (arrows → cannonballs/musket balls → shells → guided rockets → neon lasers/plasma), era-tinted raiders & drones in Evolution Mode, Cyberpunk night-neon atmosphere polish, and Era-advance camera/FX celebration | ✅ |
 | **Audit Pass 4 — Incremental `GameController` Refactor (build-19)** | Extract focused subsystems (`LightingController`, `CameraController`) out of `GameController.kt` (~3,100 lines) to reduce complexity without breaking gameplay | ✅ |
 | **Evo Phase 3 — Time-Killer Offline Mini-Games** | Three Filament games with chain blasts, swipe streaks, boost cores, pause/resume, Fever, ruleset-scoped local bests and one Glory on the first scored finish each UTC day | 🟡 Implemented, playtest balancing pending |
+| **Campaign stories and Royal Armory** | A victory chapter after each mission with a lead into the next. Campaign stars fund skins and capped Offline Evolution upgrades for towers, troops and the Keep. | 🟡 Implemented, playtest pending |
+| **Offline Evolution rival strategy** | The rival earns research independently, sends scouting parties, claims camps, builds forward bases and marches from them to raid. The Keep manages local upgrades, eras and the Ark. | 🟡 Implemented, balance playtest pending |
 | **Evo Phase 4 — Online Evolution Persistent Server** | Opt-in server workshop alpha with persistent capped income and an idempotent scheduled upgrade. Next milestone is authoritative offline raid resolution, then replay, alliances and seasonal Orbital Ark | 🟡 Economy alpha implemented, staging pending |
 
 ## Commercial polish & visual overhaul (approved 2026-12-01)

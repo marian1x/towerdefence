@@ -1,6 +1,7 @@
 package com.marian1x.agesofsiege.game
 
 import com.google.android.filament.Scene
+import com.marian1x.agesofsiege.core.ArmorySkin
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.MeshBuilder
@@ -10,7 +11,7 @@ import com.marian1x.agesofsiege.engine.Renderer3D
 
 /** Shares equipment and architecture meshes between the base and realm scenes. */
 internal class EraVisuals(private val renderer: Renderer3D, private val models: ModelLibrary) {
-    private data class KitKey(val era: Era, val modelName: String)
+    private data class KitKey(val era: Era, val modelName: String, val accent: Int)
     private val kits = HashMap<KitKey, Mesh>()
     private val skylines = HashMap<Era, Mesh>()
 
@@ -20,11 +21,16 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
         else -> "swordsman"
     }
 
-    fun equip(model: Model, era: Era, scene: Scene = renderer.scene): Int {
-        tint(model, era)
-        if (era == Era.MEDIEVAL) return 0
-        val mesh = kits.getOrPut(KitKey(era, model.name)) {
-            renderer.upload(MeshBuilder().apply { troopKit(era, model.name) })
+    fun equip(model: Model, era: Era, scene: Scene = renderer.scene, skin: ArmorySkin? = null): Int {
+        tint(model, era, skin)
+        if (era == Era.MEDIEVAL && skin == null) return 0
+        val accent = skin?.color ?: era.accentRgb
+        val mesh = kits.getOrPut(KitKey(era, model.name, accent)) {
+            renderer.upload(MeshBuilder().apply {
+                if (era == Era.MEDIEVAL) {
+                    box(-0.15f, 0.49f, -0.22f, 0.15f, 0.61f, 0.24f, accent)
+                } else troopKit(era, model.name, accent)
+            })
         }
         return add(mesh, scene)
     }
@@ -47,7 +53,13 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
     private fun add(mesh: Mesh, scene: Scene): Int =
         renderer.createRenderable(mesh, renderer.defaultLit, shadows = false).also { scene.addEntity(it) }
 
-    fun tint(model: Model, era: Era) {
+    fun tint(model: Model, era: Era, skin: ArmorySkin? = null) {
+        if (skin != null) {
+            val color = skin.color
+            models.setTint(model, 0.52f + (color shr 16 and 255) / 390f,
+                0.52f + (color shr 8 and 255) / 390f, 0.52f + (color and 255) / 390f)
+            return
+        }
         when (era) {
             Era.MEDIEVAL -> models.setTint(model, 1f, 1f, 1f)
             Era.GUNPOWDER -> models.setTint(model, 1.06f, 0.84f, 0.71f)
@@ -59,12 +71,11 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
 
     fun isVehicle(model: Model, era: Era) = model.name == "warlord" && era.index >= Era.INDUSTRIAL.index
 
-    private fun MeshBuilder.troopKit(era: Era, modelName: String) {
+    private fun MeshBuilder.troopKit(era: Era, modelName: String, accent: Int) {
         if (modelName == "warlord" && era.index >= Era.INDUSTRIAL.index) {
-            vehicleKit(era)
+            vehicleKit(era, accent)
             return
         }
-        val accent = era.accentRgb
         val heavy = modelName == "warlord"
         val ranged = modelName == "archer_crew"
         val width = if (heavy) 0.45f else 0.34f
@@ -109,9 +120,8 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
         }
     }
 
-    private fun MeshBuilder.vehicleKit(era: Era) {
+    private fun MeshBuilder.vehicleKit(era: Era, accent: Int) {
         val hull = if (era == Era.CYBERPUNK) 0x38456F else if (era == Era.MODERN) 0x59644E else 0x6A6261
-        val accent = era.accentRgb
         val hover = era == Era.CYBERPUNK
         for (side in listOf(-1f, 1f)) push {
             translate(side * 0.39f, 0f, 0f)

@@ -109,6 +109,7 @@ fun GameScreen(c: GameController) {
     BackHandler(enabled = hud.screen != Screen.MENU || hud.overlay != Overlay.NONE) {
         when {
             hud.overlay == Overlay.ARCADE -> c.backFromArcade()
+            hud.overlay == Overlay.ARMORY -> c.closeArmory()
             hud.overlay == Overlay.RESULTS -> c.leaveBattle()
             hud.overlay == Overlay.LEADERBOARD -> hud.overlay = if (c.battle?.finished == true) Overlay.RESULTS else Overlay.NONE
             hud.overlay == Overlay.SETTINGS || hud.overlay == Overlay.NEW_GAME || hud.overlay == Overlay.CONFIRM_RESTART ->
@@ -173,6 +174,7 @@ fun GameScreen(c: GameController) {
             Overlay.BESTIARY -> BestiaryDialog(hud.bestiaryEnemyId ?: "raider") { hud.overlay = Overlay.NONE }
             Overlay.EVOLUTION -> EvolutionDialog(c)
             Overlay.ARCADE -> ArcadeScreen(c)
+            Overlay.ARMORY -> ArmoryDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen != Screen.MENU) {
@@ -514,11 +516,11 @@ private fun Hud(c: GameController) {
             if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val evoReady = c.campaign.canAdvanceEra().first || c.campaign.canBuildArkStage().first
                 NavButton(
-                    if (hud.era == Era.CYBERPUNK) "ARK ${hud.arkStage}/5" else hud.era.shortLabel.uppercase(),
-                    icon = GameIcon.CROWN,
+                    if (hud.era == Era.CYBERPUNK) "KEEP · ARK ${hud.arkStage}/5" else "KEEP · LV.${c.campaign.evolution.keepLevel}",
+                    icon = GameIcon.CASTLE,
                     highlight = evoReady,
-                ) { hud.overlay = Overlay.EVOLUTION }
-                NavButton("ARMY ${hud.garrison.values.sum() + hud.away}/${hud.armyCap}", icon = GameIcon.SWORDS) { hud.overlay = Overlay.ARMY }
+                ) { c.openKeep() }
+                NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SWORDS) { hud.overlay = Overlay.ARMY }
                 NavButton(
                     if (hud.expeditionCount > 0) "REALM •${hud.expeditionCount}" else "REALM",
                     icon = GameIcon.COMPASS,
@@ -879,9 +881,9 @@ private fun TutorialBanner(step: TutorialStep, onSkip: () -> Unit, modifier: Mod
 @Composable
 internal fun CameraControls(c: GameController) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        RoundButton(icon = GameIcon.ROTATE_LEFT, onClick = { c.onRotate(45f) }, actionLabel = "Rotate view left", size = 32.dp)
+        RoundButton(icon = GameIcon.ROTATE_LEFT, onClick = { c.onRotate(clockwiseDegrees = -45f) }, actionLabel = "Rotate view left", size = 32.dp)
         RoundButton("N", onClick = c::resetCameraRotation, highlight = !c.cameraRotated, actionLabel = "Reset view to north", size = 32.dp)
-        RoundButton(icon = GameIcon.ROTATE_RIGHT, onClick = { c.onRotate(-45f) }, actionLabel = "Rotate view right", size = 32.dp)
+        RoundButton(icon = GameIcon.ROTATE_RIGHT, onClick = { c.onRotate(clockwiseDegrees = 45f) }, actionLabel = "Rotate view right", size = 32.dp)
     }
 }
 
@@ -1151,6 +1153,10 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                         }
                     }
                 }
+            }
+            if (s.kind == StructureKind.KEEP && c.canOpenKeep) {
+                Spacer(Modifier.height(7.dp))
+                NavButton("MANAGE KEEP", icon = GameIcon.CASTLE, highlight = true) { c.openKeep() }
             }
             if (s.kind != StructureKind.KEEP && s.mine) {
                 Spacer(Modifier.height(7.dp))

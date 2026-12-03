@@ -14,8 +14,8 @@ import kotlin.math.sqrt
 internal class CamRig(var x: Float, var z: Float, var dist: Float, var yaw: Float)
 
 /**
- * Owns camera rigs (base diorama vs. 3D realm), pan/glide momentum, pinch zoom + overscroll
- * transitions, rotation easing, battle intro flight, and Era-advance celebration framing.
+ * Owns the base and Realm camera rigs, pinch zoom, pan momentum, rotation easing,
+ * battle intro flight, and Era-advance celebration framing.
  */
 internal class CameraController(private val r3d: Renderer3D) {
     val baseRig = CamRig(14f, 8.6f, 26f, 0f)
@@ -143,7 +143,7 @@ internal class CameraController(private val r3d: Renderer3D) {
             zoomTo = to.dist.coerceIn(30f, RealmView.MAX_DIST)
         } else {
             r3d.camDistance = MAX_ZOOM
-            zoomTo = to.dist.coerceIn(MIN_ZOOM, MAX_ZOOM - 4f)
+            zoomTo = to.dist.coerceIn(MIN_ZOOM, MAX_ZOOM)
         }
         r3d.camTargetX = to.x
         r3d.camTargetZ = to.z
@@ -171,7 +171,6 @@ internal class CameraController(private val r3d: Renderer3D) {
         screen: Screen,
         campaign: Campaign,
         onOpenBase: () -> Unit,
-        onOpenRealm: () -> Unit,
     ) {
         zoomTo = null
         eraPulse = 0f
@@ -185,14 +184,12 @@ internal class CameraController(private val r3d: Renderer3D) {
             if (zoomOverscroll > 2.5f) onOpenBase()
         } else {
             r3d.camDistance = want.coerceIn(MIN_ZOOM, MAX_ZOOM)
-            zoomOverscroll = if (want > MAX_ZOOM) zoomOverscroll + (want - MAX_ZOOM) else 0f
-            if (zoomOverscroll > 5f) onOpenRealm()
         }
         applyZoomPitch()
     }
 
-    fun onRotate(degrees: Float) {
-        gameYaw = (gameYaw - degrees + 360f) % 360f
+    fun onRotate(clockwiseDegrees: Float) {
+        gameYaw = (gameYaw + clockwiseDegrees + 360f) % 360f
         panVelX = 0f
         panVelZ = 0f
     }
@@ -240,6 +237,6 @@ internal class CameraController(private val r3d: Renderer3D) {
 
     companion object {
         const val MIN_ZOOM = 6f
-        const val MAX_ZOOM = 34f
+        const val MAX_ZOOM = 42f
     }
 }

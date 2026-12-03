@@ -202,7 +202,7 @@ class EvolutionTest {
     }
 
     @Test
-    fun economyStaysBoundedAndRivalRubberBandsOnEraAdvance() {
+    fun economyStaysBoundedAndRivalProgressIsIndependent() {
         // 1) Additive income multiplier prevents multiplicative late-game snowball.
         val maxEvo = EvolutionState(
             era = Era.CYBERPUNK,
@@ -233,12 +233,14 @@ class EvolutionTest {
         // Keep (8/min) + Lv.1 Resource Colony (22/min) = 30 gold/min -> ~5 gold in 10 seconds.
         assertTrue("Expected ~5 gold in 10s, got $goldGained", goldGained in 3.5f..7.5f)
 
-        // 4) Rival defense surges into the new Era when player advances.
+        // Player era advances no longer give the rival free troops or defense.
         placeStructures(camp, 16)
         camp.base.loadFrom(camp.base.toSave().copy(wave = 16))
         camp.base.res.add(Cost(50_000, 50_000, 50_000))
-        assertEquals(CommandResult.Ok, camp.advanceEra()) // Gunpowder
-        assertTrue(camp.rival.defense >= EvolutionContent.rivalEraDefenseFloor(Era.GUNPOWDER))
-        assertEquals(Era.GUNPOWDER, EvolutionContent.rivalEraFor(camp.rival.defense))
+        val defense = camp.rival.defense
+        assertEquals(CommandResult.Ok, camp.advanceEra())
+        assertEquals(Era.GUNPOWDER, camp.evolution.era)
+        assertEquals(Era.MEDIEVAL, camp.rival.era)
+        assertEquals(defense, camp.rival.defense, 0.001f)
     }
 }

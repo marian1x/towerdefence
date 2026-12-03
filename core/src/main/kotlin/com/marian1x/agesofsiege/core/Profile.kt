@@ -70,6 +70,7 @@ data class RecordOutcome(
     val quests: List<QuestState>,
     val newBest: Boolean,
     val firstWin: Boolean,
+    val coinsGained: Int = 0,
 )
 
 data class ArcadeRecord(val best: Int, val newBest: Boolean, val glory: Int)
@@ -100,6 +101,10 @@ class PlayerProfile(
     var tutorialDone: Boolean = false,
     val arcadeBest: MutableMap<String, Int> = mutableMapOf(),
     var lastArcadeRewardDay: Long = -1,
+    var crownCoinsSpent: Int = 0,
+    val armoryRanks: MutableMap<String, Int> = mutableMapOf(),
+    val ownedSkins: MutableSet<String> = mutableSetOf(),
+    val equippedSkins: MutableMap<String, String> = mutableMapOf(),
 ) {
     val needsTutorial: Boolean get() = !tutorialDone && battlesWon == 0
     fun record(id: String) = levels.getOrPut(id) { LevelRecord() }
@@ -121,6 +126,47 @@ class PlayerProfile(
             bonusGlory += glory
         }
         return ArcadeRecord(maxOf(score, previous), newBest, glory)
+    }
+
+    /** Derive earnings from recorded stars so existing saves receive their campaign rewards. */
+    val crownCoins: Int
+        get() = (Levels.all.sumOf { level ->
+            val stars = stars(level.id).coerceIn(0, 3)
+            if (stars == 0) 0 else 100 + 20 * stars
+        } - crownCoinsSpent).coerceAtLeast(0)
+
+    fun armoryRank(upgrade: ArmoryUpgrade): Int = (armoryRanks[upgrade.name] ?: 0).coerceIn(0, 3)
+
+    fun armoryBonuses() = ArmoryBonuses(
+        armoryRank(ArmoryUpgrade.SIEGECRAFT), armoryRank(ArmoryUpgrade.DRILL), armoryRank(ArmoryUpgrade.MASONRY),
+    )
+
+    fun skin(slot: ArmorySlot): ArmorySkin? = ArmorySkin.entries.firstOrNull {
+        it.slot == slot && it.name == equippedSkins[slot.name] && it.name in ownedSkins
+    }
+
+    fun buyArmoryUpgrade(upgrade: ArmoryUpgrade): Boolean {
+        val rank = armoryRank(upgrade)
+        val cost = upgrade.nextCost(rank) ?: return false
+        if (crownCoins < cost) return false
+        crownCoinsSpent += cost
+        armoryRanks[upgrade.name] = rank + 1
+        return true
+    }
+
+    fun selectSkin(slot: ArmorySlot, skin: ArmorySkin?): Boolean {
+        if (skin == null) {
+            equippedSkins.remove(slot.name)
+            return true
+        }
+        if (skin.slot != slot) return false
+        if (skin.name !in ownedSkins) {
+            if (crownCoins < skin.cost) return false
+            crownCoinsSpent += skin.cost
+            ownedSkins += skin.name
+        }
+        equippedSkins[slot.name] = skin.name
+        return true
     }
 
     fun perk(id: String) = perks[id] ?: 0
@@ -200,9 +246,10 @@ class PlayerProfile(
     fun recordBattle(r: BattleResult, towerKillsThisBattle: Map<String, Int> = emptyMap()): RecordOutcome {
         refreshQuests(r.day)
         val gloryBefore = gloryEarned
+        val coinsBefore = if (r.mode == LevelMode.NORMAL && r.won) crownCoins else null
         val rec = record(r.levelId)
         rec.plays++
-        val firstWin = r.won && rec.wins == 0 && r.mode == LevelMode.NORMAL
+        val firstWin = r.won && rec.stars == 0 && r.mode == LevelMode.NORMAL
         var newStars = 0
         var newBest = false
         when (r.mode) {
@@ -264,7 +311,8 @@ class PlayerProfile(
             achievements += a.id
             bonusGlory += a.glory
         }
-        return RecordOutcome(newStars, gloryEarned - gloryBefore, unlocked, finished, newBest, firstWin)
+        val coinsGained = coinsBefore?.let { crownCoins - it } ?: 0
+        return RecordOutcome(newStars, gloryEarned - gloryBefore, unlocked, finished, newBest, firstWin, coinsGained)
     }
 
     fun toJson(): String = json.encodeToString(serializer(), this)

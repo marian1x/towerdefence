@@ -1,6 +1,10 @@
 package com.marian1x.agesofsiege.game
 
+import com.marian1x.agesofsiege.core.ArmorySkin
+import com.marian1x.agesofsiege.core.ArmorySlot
 import com.marian1x.agesofsiege.core.Campaign
+import com.marian1x.agesofsiege.core.PlayerProfile
+import com.marian1x.agesofsiege.core.RivalMarch
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.Expedition
 import com.marian1x.agesofsiege.core.PoiKind
@@ -31,6 +35,7 @@ class RealmView internal constructor(
     private val r3d: Renderer3D,
     private val models: ModelLibrary,
     private val eraVisuals: EraVisuals,
+    private val profile: PlayerProfile,
 ) {
     companion object {
         /** World units per realm cell. */
@@ -73,6 +78,8 @@ class RealmView internal constructor(
     private val colonyRings = HashMap<Int, Int>()
     private val colonySkylines = HashMap<Int, Int>()
     private var landmarkEra: Era? = null
+    private var homeSkin: ArmorySkin? = null
+    private var homeLevel = 0
     private var homeSkyline = 0
     private val colonyRingMesh by lazy { r3d.upload(MeshBuilder().apply { Models.ringMesh(this) }) }
     private val capitalModels = HashMap<Int, Model>()
@@ -83,6 +90,7 @@ class RealmView internal constructor(
         val kits = IntArray(models.size)
         val vehicles = BooleanArray(models.size)
         var era: Era? = null
+        var skin: ArmorySkin? = null
         var t = Random.nextFloat() * 2f
     }
     private val armies = HashMap<Int, Army>()
@@ -367,25 +375,26 @@ class RealmView internal constructor(
 
     private fun updateLandmarks(camp: Campaign) {
         val world = camp.world
-        if (homeModel == null) {
-            homeModel = models.acquire("keep", 1, r3d.realmScene).also {
-                val cx = cellCenter(world.home.first)
-                val cz = cellCenter(world.home.second)
-                r3d.setTransform(it.root, cx, heightAt(cx, cz), cz, scale = 1.05f)
-            }
-        }
         val era = camp.evolution.era
-        if (landmarkEra != era) {
-            clearSkylines()
-            landmarkEra = era
-            homeModel?.let { eraVisuals.tint(it, era) }
-            homeSkyline = eraVisuals.skyline(era, r3d.realmScene)
-            if (homeSkyline != 0) {
-                val x = cellCenter(world.home.first)
-                val z = cellCenter(world.home.second)
-                r3d.setTransform(homeSkyline, x, heightAt(x, z), z, scale = 1.05f)
+        val skin = profile.skin(ArmorySlot.KEEP)
+        val level = camp.evolution.keepLevel
+        val existing = homeModel
+        val home = existing ?: models.acquire("keep", 1, r3d.realmScene).also { homeModel = it }
+        if (existing == null || landmarkEra != era || homeSkin != skin || homeLevel != level) {
+            val x = cellCenter(world.home.first)
+            val z = cellCenter(world.home.second)
+            val scale = 1.05f + 0.07f * (level - 1)
+            eraVisuals.tint(home, era, skin)
+            r3d.setTransform(home.root, x, heightAt(x, z), z, scale = scale)
+            homeSkin = skin
+            homeLevel = level
+            if (landmarkEra != era || existing == null) {
+                clearSkylines()
+                landmarkEra = era
+                homeSkyline = eraVisuals.skyline(era, r3d.realmScene)
+                for (model in colonyModels.values) eraVisuals.tint(model, era)
             }
-            for (model in colonyModels.values) eraVisuals.tint(model, era)
+            if (homeSkyline != 0) r3d.setTransform(homeSkyline, x, heightAt(x, z), z, scale = scale)
         }
         val ally = world.allyHome
         if (ally != null && allyModel == null) {
@@ -408,20 +417,29 @@ class RealmView internal constructor(
             }
         }
         for (p in world.pois) {
+            val enemy = camp.rivalControls(p.id)
             val visible = (world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact)) &&
-                !(p.cleared && (p.kind == PoiKind.CACHE || p.kind == PoiKind.CAMP))
-            val m = poiModels[p.id]
-            if (visible && m == null) {
-                val (name, scale) = landmarkModel(p.kind)
-                poiModels[p.id] = models.acquire(name, 4, r3d.realmScene).also {
-                    val cx = cellCenter(p.x)
-                    val cz = cellCenter(p.y)
-                    val yaw = if (p.kind == PoiKind.RIVAL_CAPITAL) Math.PI.toFloat() * 0.5f else hash(p.id, 7) * 6.28f
-                    r3d.setTransform(it.root, cx, heightAt(cx, cz), cz, yaw = yaw, scale = scale)
-                }
-            } else if (!visible && m != null) {
-                models.release(m)
+                (enemy || !(p.cleared && (p.kind == PoiKind.CACHE || p.kind == PoiKind.CAMP)))
+            val name = if (enemy) "realm_rival_castle" else landmarkModel(p.kind).first
+            val previous = poiModels[p.id]
+            if (previous != null && (!visible || previous.name != name)) {
+                models.release(previous)
                 poiModels.remove(p.id)
+            }
+            if (!visible) continue
+            val created = p.id !in poiModels
+            val model = poiModels.getOrPut(p.id) { models.acquire(name, 4, r3d.realmScene) }
+            val hostileCapital = p.kind == PoiKind.RIVAL_CAPITAL && view == null
+            if (created || enemy || hostileCapital) {
+                val cx = cellCenter(p.x)
+                val cz = cellCenter(p.y)
+                val yaw = if (p.kind == PoiKind.RIVAL_CAPITAL) Math.PI.toFloat() * 0.5f else hash(p.id, 7) * 6.28f
+                val scale = when {
+                    enemy -> 0.65f + 0.11f * (camp.rival.frontier.bases[p.id] ?: 0)
+                    hostileCapital -> 1.05f + 0.10f * camp.rival.era.index
+                    else -> landmarkModel(p.kind).second
+                }
+                r3d.setTransform(model.root, cx, heightAt(cx, cz), cz, yaw = yaw, scale = scale)
             }
         }
         // Render player-founded Satellite Cities / Colonies with focus-colored base rings.
@@ -460,12 +478,14 @@ class RealmView internal constructor(
     }
 
     /** Point along an expedition's path in world units. */
-    private fun pathPoint(e: Expedition, progress: Float): FloatArray {
-        val i0 = progress.toInt().coerceIn(0, e.path.size - 1)
-        val i1 = (i0 + 1).coerceAtMost(e.path.size - 1)
+    private fun pathPoint(e: Expedition, progress: Float): FloatArray = pathPoint(e.path, progress)
+
+    private fun pathPoint(route: List<Int>, progress: Float): FloatArray {
+        val i0 = progress.toInt().coerceIn(0, route.lastIndex)
+        val i1 = (i0 + 1).coerceAtMost(route.lastIndex)
         val f = (progress - i0).coerceIn(0f, 1f)
-        val a = e.path[i0]
-        val b = e.path[i1]
+        val a = route[i0]
+        val b = route[i1]
         val x = cellCenter(a % World.W) * (1 - f) + cellCenter(b % World.W) * f
         val z = cellCenter(a / World.W) * (1 - f) + cellCenter(b / World.W) * f
         return floatArrayOf(x, z)
@@ -495,49 +515,15 @@ class RealmView internal constructor(
                     .ifEmpty { listOf(if (enemy) "rival" else "swordsman") }
                 Army(defs.map { models.acquire(it, 4, r3d.realmScene) })
             }
-            if (army.era != era) {
-                army.models.forEachIndexed { index, model ->
-                    if (army.kits[index] != 0) r3d.destroyEntity(army.kits[index])
-                    army.kits[index] = eraVisuals.equip(model, era, r3d.realmScene)
-                    army.vehicles[index] = eraVisuals.isVehicle(model, era)
-                }
-                army.era = era
-            }
-            army.t += dt
-            val here = pathPoint(e, e.progress)
-            val ahead = pathPoint(e, min(e.path.size - 1f, e.progress + 0.3f))
-            var dx = ahead[0] - here[0]
-            var dz = ahead[1] - here[1]
-            val len = sqrt(dx * dx + dz * dz)
-            val moving = len > 1e-3f
-            if (moving) { dx /= len; dz /= len } else { dx = 0f; dz = 1f }
-            val yaw = atan2(dx, dz)
-            // Enemy armies stay hidden under your fog of war.
-            val view = camp.mp
-            val hereCell = e.path[e.progress.toInt().coerceIn(0, e.path.size - 1)]
-            val hidden = view?.isOpponent(e.owner) == true &&
-                !camp.world.isExplored(hereCell % World.W, hereCell / World.W)
-            army.models.forEachIndexed { k, m ->
-                val kit = army.kits[k]
-                if (hidden) {
-                    r3d.setTransform(m.root, here[0], -20f, here[1], scale = 0f)
-                    if (kit != 0) r3d.setTransform(kit, here[0], -20f, here[1], scale = 0f)
-                    return@forEachIndexed
-                }
-                // Small column: leader in front, two followers behind and to the sides.
-                val back = if (k == 0) 0f else 0.45f
-                val side = when (k) { 1 -> -0.3f; 2 -> 0.3f; else -> 0f }
-                val x = here[0] - dx * back + dz * side
-                val z = here[1] - dz * back - dx * side
-                val height = heightAt(x, z)
-                if (kit != 0) r3d.setTransform(kit, x, height, z, yaw = yaw, scale = 0.85f)
-                if (army.vehicles[k]) {
-                    r3d.setTransform(m.root, x, -20f, z, scale = 0f)
-                } else {
-                    r3d.setTransform(m.root, x, height, z, yaw = yaw, scale = 0.85f)
-                    m.animate(if (moving) "walk" else "idle", army.t + k * 0.21f)
-                }
-            }
+            val skin = if (enemy) null else profile.skin(ArmorySlot.TROOPS)
+            equipArmy(army, era, skin)
+            val hereCell = e.path[e.progress.toInt().coerceIn(0, e.path.lastIndex)]
+            val hidden = enemy && !camp.world.isExplored(hereCell % World.W, hereCell / World.W)
+            positionArmy(army, e.path, e.progress, dt, hidden)
+        }
+        if (camp.mp == null) {
+            updateRivalMarch(camp, camp.rival.frontier.expedition, -1, dt, alive)
+            updateRivalMarch(camp, camp.rival.frontier.raid, -2, dt, alive)
         }
         val it = armies.entries.iterator()
         while (it.hasNext()) {
@@ -545,6 +531,61 @@ class RealmView internal constructor(
             if (id !in alive) {
                 releaseArmy(a)
                 it.remove()
+            }
+        }
+    }
+
+    private fun equipArmy(army: Army, era: Era, skin: ArmorySkin?) {
+        if (army.era == era && army.skin == skin) return
+        army.models.forEachIndexed { index, model ->
+            if (army.kits[index] != 0) r3d.destroyEntity(army.kits[index])
+            army.kits[index] = eraVisuals.equip(model, era, r3d.realmScene, skin)
+            army.vehicles[index] = eraVisuals.isVehicle(model, era)
+        }
+        army.era = era
+        army.skin = skin
+    }
+
+    private fun updateRivalMarch(camp: Campaign, march: RivalMarch?, id: Int, dt: Float, alive: MutableSet<Int>) {
+        if (march == null || !camp.world.isExplored(march.cell % World.W, march.cell / World.W)) return
+        alive += id
+        val army = armies.getOrPut(id) {
+            Army(List(if (id == -2) 3 else 1) { models.acquire("rival", 4, r3d.realmScene) })
+        }
+        val modelEra = camp.rival.era
+        equipArmy(army, modelEra, null)
+        positionArmy(army, march.route, march.progress, dt, false)
+    }
+
+    private fun positionArmy(army: Army, route: List<Int>, progress: Float, dt: Float, hidden: Boolean) {
+        army.t += dt
+        val here = pathPoint(route, progress)
+        val ahead = pathPoint(route, min(route.lastIndex.toFloat(), progress + 0.3f))
+        var dx = ahead[0] - here[0]
+        var dz = ahead[1] - here[1]
+        val len = sqrt(dx * dx + dz * dz)
+        val moving = len > 1e-3f
+        if (moving) { dx /= len; dz /= len } else { dx = 0f; dz = 1f }
+        val yaw = atan2(dx, dz)
+        army.models.forEachIndexed { k, m ->
+            val kit = army.kits[k]
+            if (hidden) {
+                r3d.setTransform(m.root, here[0], -20f, here[1], scale = 0f)
+                if (kit != 0) r3d.setTransform(kit, here[0], -20f, here[1], scale = 0f)
+                return@forEachIndexed
+            }
+            // Small column: leader in front, two followers behind and to the sides.
+            val back = if (k == 0) 0f else 0.45f
+            val side = when (k) { 1 -> -0.3f; 2 -> 0.3f; else -> 0f }
+            val x = here[0] - dx * back + dz * side
+            val z = here[1] - dz * back - dx * side
+            val height = heightAt(x, z)
+            if (kit != 0) r3d.setTransform(kit, x, height, z, yaw = yaw, scale = 0.85f)
+            if (army.vehicles[k]) {
+                r3d.setTransform(m.root, x, -20f, z, scale = 0f)
+            } else {
+                r3d.setTransform(m.root, x, height, z, yaw = yaw, scale = 0.85f)
+                m.animate(if (moving) "walk" else "idle", army.t + k * 0.21f)
             }
         }
     }
@@ -592,6 +633,11 @@ class RealmView internal constructor(
         val cx = cellCenter(x)
         val cz = cellCenter(y)
         return floatArrayOf(cx, heightAt(cx, cz) + lift, cz)
+    }
+
+    fun rivalMarchAnchor(march: RivalMarch): FloatArray {
+        val p = pathPoint(march.route, march.progress)
+        return floatArrayOf(p[0], heightAt(p[0], p[1]) + 1.2f, p[1])
     }
 
     /** Current world position of an army (for labels). */

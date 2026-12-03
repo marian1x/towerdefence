@@ -347,10 +347,18 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     }
     /** Extra army cap provided by founded Realm colonies. */
     var colonyArmyBonus = 0
+    internal var armoryTroopDamage = 1f
     /** Rival soldiers that will join the next wave. */
     var pendingRivalUnits = 0
-    /** Troops currently away on expeditions (count towards the army cap). */
-    var awayTroops = 0
+    /** Permanent soldiers on expeditions, by unit type. */
+    var awayRoster: Map<String, Int> = emptyMap()
+    val awayTroops: Int get() = awayRoster.values.sum()
+
+    fun addAwayTroops(troops: Iterable<TroopData>) {
+        val updated = awayRoster.toMutableMap()
+        for (troop in troops) updated[troop.defId] = (updated[troop.defId] ?: 0) + 1
+        awayRoster = updated
+    }
 
     // Multiplayer assaults: enemy soldiers sent by another player, spawned outside the wave cycle.
     private class AssaultSpawn(var delay: Float, val gate: Int, val assaultId: Int, val enemyId: String, val hp: Float)
@@ -364,8 +372,9 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     /** Entry gates on the map edge (tile coordinates). */
     val gates: List<Pair<Int, Int>> = level?.map?.gates ?: listOf(0 to 3, 0 to 12, 12 to 0)
 
-    val keepMaxHp: Int = when {
-        setup == null -> Content.KEEP_MAX_HP
+    private var keepHpBonus = 0
+    val keepMaxHp: Int get() = when {
+        setup == null -> Content.KEEP_MAX_HP + keepHpBonus
         setup.mode == LevelMode.IRON -> 1
         else -> ((setup.level.keepHp + 4 * setup.perk("stonework")) * (if (setup.has(BattleModifier.FRAGILE)) 0.5f else 1f)).toInt().coerceAtLeast(1)
     }
@@ -840,10 +849,18 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (phase == Phase.ACTIVE && spawnQueue.isEmpty() && enemies.none { it.assaultId == 0 }) waveCleared()
     }
 
+    internal fun upgradeKeep(level: Int, armoryHp: Int) {
+        if (setup != null) return
+        val previousMax = keepMaxHp
+        keep.level = level
+        keepHpBonus = (level - 1) * 5 + armoryHp
+        if (keepHp > 0) keepHp = (keepHp + keepMaxHp - previousMax).coerceIn(1, keepMaxHp)
+    }
+
     private fun produce() {
         if (goldOnly) return // levels: gold only comes from battle
         val perSec = 1f / 60f * DT * productionMult
-        res.addScaled(Content.keepProduction, perSec)
+        res.addScaled(Content.keepProduction, perSec * (1f + 0.20f * (keep.level - 1)))
         for (s in structures.values) if (s.kind == StructureKind.BUILDING) {
             res.addScaled(Content.building(s.defId).produces, perSec * Content.levelProductionMult(s.level))
         }
@@ -1280,7 +1297,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 } else if (t.cooldown <= 0f) {
                     t.cooldown = 1f / t.def.attackRate
                     t.sinceAttack = 0f
-                    val dmg = t.def.damage * Content.rankDamageMult(t.rank) * era.troopPowerMult
+                    val dmg = t.def.damage * Content.rankDamageMult(t.rank) * era.troopPowerMult * armoryTroopDamage
                     if (ranged) {
                         projectiles += Projectile(
                             nextId++, t.id, "bowman", t.def.damageType, dmg, 0f, true, target.id,

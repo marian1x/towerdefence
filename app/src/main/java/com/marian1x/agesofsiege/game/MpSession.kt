@@ -429,7 +429,7 @@ class MpSession private constructor(
             is NetMsg.Snapshot -> {
                 camp.applySnapshot(msg)
                 if (server != null) realmPlayers = msg.players
-                camp.base.awayTroops += pending.values.sumOf { (it.message as? NetMsg.SendArmy)?.troops?.size ?: 0 }
+                camp.base.addAwayTroops(pending.values.flatMap { (it.message as? NetMsg.SendArmy)?.troops.orEmpty() })
             }
             is NetMsg.ArmyHome -> {
                 camp.base.returnTroops(msg.troops)
@@ -507,7 +507,7 @@ class MpSession private constructor(
         if (!running) return "Wait for your friend to reconnect"
         val (troops, err) = c.campaign.takeArmy(counts)
         if (troops == null) return err
-        c.campaign.base.awayTroops += troops.size
+        c.campaign.base.addAwayTroops(troops)
         toRealm(NetMsg.SendArmy(mySlot, troops, poiId, cellX, cellY, targetPlayer))
         return null
     }

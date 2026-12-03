@@ -12,6 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.ArcadeMode
+import com.marian1x.agesofsiege.core.ArmorySkin
+import com.marian1x.agesofsiege.core.ArmorySlot
+import com.marian1x.agesofsiege.core.ArmoryUpgrade
 import com.marian1x.agesofsiege.core.BaseGame
 import com.marian1x.agesofsiege.core.BattleResult
 import com.marian1x.agesofsiege.core.BattleSetup
@@ -121,7 +124,7 @@ data class WaveBannerNotice(val id: Long, val title: String, val subtitle: Strin
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -173,7 +176,10 @@ class HudState {
     var overlay by mutableStateOf(Overlay.NONE)
     var garrison by mutableStateOf<Map<String, Int>>(emptyMap())
     var armyCap by mutableIntStateOf(0)
-    var away by mutableIntStateOf(0)
+    var awayRoster by mutableStateOf<Map<String, Int>>(emptyMap())
+    val readyTroops get() = garrison.values.sum()
+    val away get() = awayRoster.values.sum()
+    val armyTotal get() = readyTroops + away
     var hasBarracks by mutableStateOf(false)
     var settings by mutableStateOf(CampaignSettings())
     var expeditionCount by mutableIntStateOf(0)
@@ -187,6 +193,7 @@ class HudState {
     var outposts by mutableIntStateOf(0)
     var colonyCount by mutableIntStateOf(0)
     var evolutionVersion by mutableIntStateOf(0)
+    var realmSecond by mutableIntStateOf(0)
 
     // Campaign battles.
     var inBattle by mutableStateOf(false)
@@ -239,6 +246,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         private set
     /** Campaign progress (stars, Glory, quests...). */
     val profile: PlayerProfile = loadProfile()
+    private var armoryBack = Overlay.NONE
     /** The level battle being fought, or null for the realm base. */
     var battle: LevelBattle? = null
         private set
@@ -261,7 +269,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val lighting = LightingController(r3d)
     private val cam = CameraController(r3d)
     private val eraVisuals = EraVisuals(r3d, models)
-    val realm = RealmView(r3d, models, eraVisuals)
+    val realm = RealmView(r3d, models, eraVisuals, profile)
     private val villagers = Villagers(r3d, models)
     private var smokeTimer = 0f
 
@@ -313,6 +321,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private class TroopVisual(val model: Model, val scale: Float) {
         var era: Era? = null
+        var skin: ArmorySkin? = null
         var kit = 0
         var vehicle = false
         var animTime = Random.nextFloat() * 2f
@@ -585,7 +594,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val b = battle ?: return
         val next = Levels.next(b.level.id)
         if (next == null || !profile.isUnlocked(next)) return openCampaign()
-        startLevel(next, LevelMode.NORMAL)
+        openCampaign()
+        openBriefing(next)
     }
 
     /** Leaves the battle (to the campaign map, or the menu after a Daily/Race, or back to the party). */
@@ -696,6 +706,56 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         } else {
             audio.play("upgrade")
             saveProfile()
+        }
+    }
+
+    fun openArmory() {
+        armoryBack = hud.overlay
+        hud.overlay = Overlay.ARMORY
+    }
+
+    fun closeArmory() {
+        hud.overlay = armoryBack
+        armoryBack = Overlay.NONE
+    }
+
+    fun buyArmoryUpgrade(upgrade: ArmoryUpgrade) {
+        if (!profile.buyArmoryUpgrade(upgrade)) return
+        campaign.setArmory(profile.armoryBonuses())
+        audio.play("upgrade")
+        saveProfile()
+        hud.evolutionVersion++
+        refreshHud()
+    }
+
+    fun equipArmorySkin(slot: ArmorySlot, skin: ArmorySkin?) {
+        if (!profile.selectSkin(slot, skin)) return
+        audio.play("upgrade")
+        if (slot != ArmorySlot.TROOPS) {
+            structureVisuals.values.forEach(::releaseStructureVisual)
+            structureVisuals.clear()
+        }
+        saveProfile()
+    }
+
+    val canOpenKeep: Boolean get() = battle == null && campaign.mp == null &&
+        (hud.screen == Screen.GAME || hud.screen == Screen.WORLD)
+
+    fun openKeep() {
+        if (battle == null && (hud.screen == Screen.GAME || hud.screen == Screen.WORLD)) hud.overlay = Overlay.EVOLUTION
+    }
+
+    fun upgradeKeep() {
+        if (!canOpenKeep) return
+        when (val result = campaign.upgradeKeep()) {
+            is CommandResult.Rejected -> toastLocked(result.reason)
+            CommandResult.Ok -> {
+                audio.play("upgrade")
+                handleEvents(campaign.base.drainEvents())
+                hud.evolutionVersion++
+                refreshHud()
+                save()
+            }
         }
     }
 
@@ -1105,29 +1165,37 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val saveFile get() = File(context.filesDir, "base_save.json")
 
     private fun loadOrNew(): Campaign {
-        val f = File(context.filesDir, "base_save.json")
-        if (f.exists()) {
-            try {
-                val text = f.readText()
-                return if (text.contains("\"base\"")) {
-                    val data = CampaignSave.fromJson(text)
-                    Campaign(data.seed, data.settings).also { it.loadFrom(data) }
-                } else {
-                    // Save from version 0.1 (base only): keep the base, start a fresh world around it.
-                    val data = SaveData.fromJson(text)
-                    Campaign(data.seed, CampaignSettings()).also { it.base.loadFrom(data) }
-                }
-            } catch (t: Throwable) {
-                Log.w("AgesOfSiege", "Could not load save, starting fresh", t)
+        try {
+            val text = AtomicFile(saveFile).readFully().decodeToString()
+            return if (text.contains("\"base\"")) {
+                val data = CampaignSave.fromJson(text)
+                Campaign(data.seed, data.settings).also { it.loadFrom(data) }
+            } else {
+                // Save from version 0.1 (base only): keep the base, start a fresh world around it.
+                val data = SaveData.fromJson(text)
+                Campaign(data.seed, CampaignSettings()).also { it.base.loadFrom(data) }
             }
+        } catch (_: FileNotFoundException) {
+            // No saved realm yet.
+        } catch (t: Throwable) {
+            Log.w("AgesOfSiege", "Could not load save, starting fresh", t)
         }
         return Campaign(System.currentTimeMillis() and 0xffffff, CampaignSettings())
     }
 
     fun save() {
         if (campaign.mp != null) return // matches are not saved over the single-player game
+        val file = AtomicFile(saveFile)
         try {
-            saveFile.writeText(campaign.toSave().toJson())
+            val contents = campaign.toSave().toJson().encodeToByteArray()
+            val stream = file.startWrite()
+            try {
+                stream.write(contents)
+                file.finishWrite(stream)
+            } catch (t: Throwable) {
+                file.failWrite(stream)
+                throw t
+            }
         } catch (t: Throwable) {
             Log.w("AgesOfSiege", "Save failed", t)
         }
@@ -1352,12 +1420,22 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val trim = if (s.kind == StructureKind.TOWER && battle != null) profile.towerTier(s.defId) else 0
         val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
         val hasEraDetail = visualEra != Era.MEDIEVAL
-        if (hasEraDetail && s.kind != StructureKind.TOWER) base.model?.let { eraVisuals.tint(it, visualEra) }
+        val isKeep = s.kind == StructureKind.KEEP
+        val skin = when (s.kind) {
+            StructureKind.KEEP -> profile.skin(ArmorySlot.KEEP)
+            StructureKind.TOWER -> profile.skin(ArmorySlot.TOWERS)
+            else -> null
+        }
+        if (s.kind != StructureKind.TOWER && (hasEraDetail || skin != null)) {
+            base.model?.let { eraVisuals.tint(it, visualEra, skin) }
+        }
         // Co-op: a ring in the builder's colour around every tower and wall.
         val ring = if (battle?.coop != null && (s.kind == StructureKind.TOWER || s.kind == StructureKind.WALL)) CoopInfo.COLORS[s.owner.coerceIn(0, 3)] else null
-        val detail = if (ring != null || hasEraDetail || (s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0))) {
+        val towerTrim = s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0)
+        val keepTrim = isKeep && s.level > 1
+        val detail = if (ring != null || hasEraDetail || skin != null || towerTrim || keepTrim) {
             val detailMi = if (trim > 0 || s.level >= 4 || hasEraDetail) metalTowerMaterial else towerMaterial
-            meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra", detailMi) {
+            meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra-$skin", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
                     TowerArt.upgradeDetail(this, s.level, s.specialization)
                     if (trim > 0) BattleArt.gildedTrim(this, trim)
@@ -1368,6 +1446,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     }
                     if (s.kind != StructureKind.TOWER) {
                         push { structureKit(visualEra, s.defId, s.w, s.h, base.top) }
+                    }
+                }
+                if (skin != null) {
+                    if (isKeep) ring(0.90f, 1.10f, 0.12f, 24, skin.color)
+                    else prism(12, 0.46f, 0.44f, 0.12f, 0.24f, skin.color, skin.color)
+                }
+                if (keepTrim) {
+                    for (x in listOf(-0.88f, 0.88f)) for (z in listOf(-0.88f, 0.88f)) push {
+                        translate(x, 0f, z)
+                        prism(6, 0.17f, 0.13f, 0.04f, 0.48f + 0.22f * s.level, Palette.STONE_DARK, skin?.color ?: visualEra.accentRgb)
                     }
                 }
                 if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)
@@ -1411,6 +1499,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     // ------------------------------------------------------------ static world
 
     private fun buildWorld() {
+        if (battle == null) campaign.setArmory(profile.armoryBonuses())
         for (m in worldModels) models.release(m)
         worldModels.clear()
         val g = game
@@ -1799,6 +1888,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun syncTroops(alpha: Float, dt: Float) {
         val era = if (battle == null) campaign.evolution.era else Era.MEDIEVAL
+        val skin = profile.skin(ArmorySlot.TROOPS)
         val alive = HashSet<Int>()
         for (t in game.troops) {
             if (!t.alive) continue
@@ -1806,11 +1896,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val v = troopVisuals.getOrPut(t.id) {
                 TroopVisual(models.acquire(eraVisuals.troopModel(t.def.id), 8), TROOP_SCALE).also { it.yaw = t.heading }
             }
-            if (v.era != era) {
+            if (v.era != era || v.skin != skin) {
                 if (v.kit != 0) r3d.destroyEntity(v.kit)
-                v.kit = eraVisuals.equip(v.model, era)
+                v.kit = eraVisuals.equip(v.model, era, skin = skin)
                 v.vehicle = eraVisuals.isVehicle(v.model, era)
                 v.era = era
+                v.skin = skin
             }
             v.x = t.prevX + (t.x - t.prevX) * alpha
             v.z = t.prevY + (t.y - t.prevY) * alpha
@@ -2483,6 +2574,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun refreshHud() {
         val g = game
+        if (hud.screen == Screen.WORLD) hud.realmSecond = campaign.worldTime.toInt()
         val purse = g.purse(mySlot)
         hud.gold = purse.gold.toInt()
         hud.wood = purse.wood.toInt()
@@ -2516,7 +2608,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.selected = hud.selected?.let { sel -> g.structures[sel.id]?.let { info(it) } }
         hud.garrison = g.garrison()
         hud.armyCap = g.armyCap()
-        hud.away = g.awayTroops
+        hud.awayRoster = g.awayRoster
         hud.hasBarracks = g.structures.values.any { it.defId == "barracks" }
         hud.settings = campaign.settings
         hud.expeditionCount = campaign.expeditions.size
@@ -2559,7 +2651,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val stats: String
         when (s.kind) {
             StructureKind.KEEP -> {
-                name = "The Keep"; maxLevel = 1
+                name = "The Keep"; maxLevel = if (canOpenKeep) EvolutionContent.MAX_KEEP_LEVEL else 1
                 stats = "HP ${game.keepHp}/${game.keepMaxHp}" + if (game.goldOnly) " · ${game.leaks} raiders got in" else " · produces gold, wood, stone"
             }
             StructureKind.TOWER -> {
@@ -2836,10 +2928,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** Moves the realm camera to a cell (e.g. a report or a landmark). */
     fun focusRealmCell(x: Int, y: Int) = cam.focusRealmCell(x, y)
 
-    fun onZoom(factor: Float) = cam.onZoom(factor, hud.screen, campaign, ::openBase, ::openRealm)
+    fun onZoom(factor: Float) = cam.onZoom(factor, hud.screen, campaign, ::openBase)
 
-    /** Two-finger twist rotates the view around the point you're looking at. */
-    fun onRotate(degrees: Float) = cam.onRotate(degrees)
+    /** Rotates the map around the camera target using screen-space angles. */
+    fun onRotate(clockwiseDegrees: Float) = cam.onRotate(clockwiseDegrees)
 
     /** Back to the default north-up view. */
     fun resetCameraRotation() = cam.resetRotation()

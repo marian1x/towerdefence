@@ -66,6 +66,7 @@ import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.Achievements
 import com.marian1x.agesofsiege.core.Armor
 import com.marian1x.agesofsiege.core.BattleSetup
+import com.marian1x.agesofsiege.core.CampaignStory
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.DailyChallenge
 import com.marian1x.agesofsiege.core.EnemyDef
@@ -377,7 +378,17 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
                 Text(Levels.chapters[level.chapter - 1].first, color = accent, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text(if (level.roads) "Road battle" else "Open field", color = TextDim, fontSize = 11.sp)
             }
+            CampaignStory.before(level.id)?.let {
+                Text(it, color = GoldLight, fontSize = 13.sp, lineHeight = 17.sp)
+            }
             Text(level.intro, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp)
+        }
+        val story = CampaignStory.after(level.id)
+        if (story != null && profile.stars(level.id) > 0) {
+            var showStory by remember(level.id) { mutableStateOf(false) }
+            Spacer(Modifier.height(5.dp))
+            MenuButton(if (showStory) "HIDE STORY" else "REPLAY VICTORY STORY", icon = GameIcon.SCROLL) { showStory = !showStory }
+            if (showStory) StoryCard(story, Levels.next(level.id) == null)
         }
 
         SectionLabel("Mode")
@@ -507,8 +518,31 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
         s.won -> "VICTORY!"
         else -> "THE KEEP HAS FALLEN"
     }
-    GameDialog(title, width = 490) {
+    GameDialog(title, width = 490, footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (s.race == null && s.mode != LevelMode.COOP) {
+                    MenuButton("RETRY", Modifier.weight(1f), primary = !s.won || (s.stars < 3 && !s.hasNext)) { c.retryBattle() }
+                }
+                if (s.hasNext) MenuButton("CONTINUE", Modifier.weight(1f), primary = true, icon = GameIcon.CHEVRON_RIGHT) { c.nextLevel() }
+                val back = when {
+                    s.mode == LevelMode.COOP -> "BACK TO PARTY"
+                    s.race != null || s.mode == LevelMode.DAILY -> "DONE"
+                    else -> "MAP"
+                }
+                MenuButton(back, Modifier.weight(1f), primary = s.mode == LevelMode.COOP) { c.leaveBattle() }
+            }
+    }) {
         Text("${s.levelId} · ${s.levelName} · ${s.mode.label}", color = TextDim, fontSize = 13.sp)
+        if (s.won && s.mode == LevelMode.NORMAL) {
+            CampaignStory.after(s.levelId)?.let { story ->
+                Spacer(Modifier.height(6.dp))
+                val next = Levels.next(s.levelId)
+                StoryCard(story, next == null)
+                if (next != null && !s.hasNext) {
+                    Text("Earn ${Levels.chapterStarGate(next.chapter)} total stars to open ${next.name}.", color = GoldLight, fontSize = 12.sp)
+                }
+            }
+        }
         if (s.mode != LevelMode.ENDLESS && s.won) {
             val sparklePhase by rememberInfiniteTransition(label = "victorySpark").animateFloat(
                 0f, 1f,
@@ -557,6 +591,7 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
             else -> "${s.leaks} raiders got through. Allow at most ${s.twoStarLeaks} for 2 stars."
         }
         Text(leakText, color = Color.White, fontSize = 14.sp)
+
         if (s.mvpTowerName != null && s.mvpTowerKills > 0) {
             Spacer(Modifier.height(8.dp))
             Row(
@@ -587,6 +622,9 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
         }
         val r = s.record
         if (r != null) {
+            if (r.coinsGained > 0) {
+                Text("+${r.coinsGained} Crown Coins · Spend in the Royal Armory", color = GoldLight, fontSize = 13.sp)
+            }
             if (r.gloryGained > 0) {
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -631,19 +669,7 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
         if (s.board != null && !Leaderboards.available(LocalContext.current)) {
             Text("Add a friends lobby to compare scores with friends.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (s.race == null && s.mode != LevelMode.COOP) {
-                MenuButton("RETRY", Modifier.weight(1f), primary = !s.won || (s.stars < 3 && !s.hasNext)) { c.retryBattle() }
-            }
-            if (s.hasNext) MenuButton("NEXT", Modifier.weight(1f), primary = true, icon = GameIcon.CHEVRON_RIGHT) { c.nextLevel() }
-            val back = when {
-                s.mode == LevelMode.COOP -> "BACK TO PARTY"
-                s.race != null || s.mode == LevelMode.DAILY -> "DONE"
-                else -> "MAP"
-            }
-            MenuButton(back, Modifier.weight(1f), primary = s.mode == LevelMode.COOP) { c.leaveBattle() }
-        }
+
         if (s.board != null) {
             Spacer(Modifier.height(8.dp))
             MenuButton("FRIENDS RANKING", Modifier.fillMaxWidth(), icon = GameIcon.TROPHY) { c.openLeaderboard(s.board, "${s.levelName} · ${s.mode.label}") }

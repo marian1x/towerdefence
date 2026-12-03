@@ -39,7 +39,7 @@ fun EvolutionDialog(c: GameController) {
     val eraAccent = Color(0xFF000000L or currentEra.accentRgb.toLong())
 
     GameDialog(
-        title = "Evolution · Galaxy ${GameController.roman(evo.galaxy)}",
+        title = "The Keep · Galaxy ${GameController.roman(evo.galaxy)}",
         width = 560,
         onClose = { hud.overlay = Overlay.NONE },
     ) {
@@ -58,7 +58,7 @@ fun EvolutionDialog(c: GameController) {
                 Text(currentEra.tagline, color = TextDim, fontSize = 11.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("OFFLINE · PAUSES WHEN CLOSED", color = Success, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                if (camp.mp == null) Text("OFFLINE · PAUSES WHEN CLOSED", color = Success, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "Outposts: ${evo.outposts} · Prestige +${(evo.galaxy - 1) * 10}%",
                     color = GoldLight,
@@ -69,6 +69,27 @@ fun EvolutionDialog(c: GameController) {
         }
 
         Spacer(Modifier.height(8.dp))
+
+        if (c.canOpenKeep) {
+            val keepCost = EvolutionContent.keepUpgradeCost(evo.keepLevel)
+            SectionLabel("Keep Level ${evo.keepLevel}/${EvolutionContent.MAX_KEEP_LEVEL}")
+            Text("HP ${hud.keepHp}/${hud.keepMax} · Keep production ${100 + (evo.keepLevel - 1) * 20}%", color = GoldLight, fontSize = 13.sp)
+            if (keepCost != null) {
+                val affordable = camp.base.res.canAfford(keepCost)
+                Text("Next level adds 5 HP and 20% of base Keep production.", color = TextDim, fontSize = 12.sp)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MenuButton("UPGRADE KEEP", enabled = affordable, icon = GameIcon.CASTLE, onClick = c::upgradeKeep)
+                    CostRow(keepCost, affordable)
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+            MenuButton("ROYAL ARMORY", icon = GameIcon.CROWN, onClick = c::openArmory)
+        }
+        SectionLabel("Civilization")
 
         // 5-Era Timeline strip.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -105,10 +126,52 @@ fun EvolutionDialog(c: GameController) {
         // Current Era empire multipliers.
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            EraStatPill("TOWER DMG", "${(evo.totalTowerDmgMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("TOWER DMG", "${(evo.totalTowerDmgMult * camp.armory.towerDamage * 100).toInt()}%", eraAccent, Modifier.weight(1f))
             EraStatPill("RANGE", "${(currentEra.towerRangeMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
-            EraStatPill("ARMY", "${(currentEra.troopPowerMult * evo.colonyTroopPowerMult * 100).toInt()}%", eraAccent, Modifier.weight(1f))
+            EraStatPill("ARMY", "${(currentEra.troopPowerMult * evo.colonyTroopPowerMult * camp.armory.troopPower * 100).toInt()}%", eraAccent, Modifier.weight(1f))
             EraStatPill("INCOME", "${(evo.totalIncomeMult * 100).toInt()}%", GoldLight, Modifier.weight(1f))
+        }
+
+        if (nextEra != null) {
+            val (canAdv, reason) = camp.canAdvanceEra()
+            val nextAccent = Color(0xFF000000L or nextEra.accentRgb.toLong())
+            val built = camp.builtStructureCount()
+            SectionLabel("Next Era")
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PanelCardBg)
+                    .border(1.dp, if (canAdv) nextAccent else PanelBorderSoft, RoundedCornerShape(12.dp))
+                    .padding(11.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(nextEra.label, color = nextAccent, fontFamily = GameFont, fontSize = 17.sp)
+                        Text(nextEra.tagline, color = TextDim, fontSize = 11.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Wave ${camp.base.wave}/${nextEra.minWave} · Structures $built/${nextEra.minStructures}",
+                            color = if (camp.base.wave >= nextEra.minWave && built >= nextEra.minStructures) Success else Color(0xFFFFC59A),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        CostRow(nextEra.unlockCost, camp.base.res.canAfford(nextEra.unlockCost), fontSize = 11)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    MenuButton(
+                        text = "EVOLVE",
+                        primary = canAdv,
+                        enabled = canAdv,
+                        icon = GameIcon.CROWN,
+                    ) { c.advanceEra() }
+                }
+                if (!canAdv && reason != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(reason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                }
+            }
         }
 
         // Satellite Cities / Multi-City Empire overview.
@@ -158,55 +221,12 @@ fun EvolutionDialog(c: GameController) {
                             MenuButton("LV.${col.level + 1}", primary = canUp, enabled = canUp) { c.upgradeColony(col.id) }
                             Spacer(Modifier.width(4.dp))
                         }
-                        MenuButton("MAP") {
+                        MenuButton("REALM") {
                             hud.realmSel = col.x to col.y
                             c.openRealm()
                             c.focusRealmCell(col.x, col.y)
                         }
                     }
-                }
-            }
-        }
-
-        // Next Era advancement card.
-        if (nextEra != null) {
-            val (canAdv, reason) = camp.canAdvanceEra()
-            val nextAccent = Color(0xFF000000L or nextEra.accentRgb.toLong())
-            val built = camp.builtStructureCount()
-            SectionLabel("Next Era")
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PanelCardBg)
-                    .border(1.dp, if (canAdv) nextAccent else PanelBorderSoft, RoundedCornerShape(12.dp))
-                    .padding(11.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(nextEra.label, color = nextAccent, fontFamily = GameFont, fontSize = 17.sp)
-                        Text(nextEra.tagline, color = TextDim, fontSize = 11.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Wave ${camp.base.wave}/${nextEra.minWave} · Structures $built/${nextEra.minStructures}",
-                            color = if (camp.base.wave >= nextEra.minWave && built >= nextEra.minStructures) Success else Color(0xFFFFC59A),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        CostRow(nextEra.unlockCost, camp.base.res.canAfford(nextEra.unlockCost), fontSize = 11)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    MenuButton(
-                        text = "EVOLVE",
-                        primary = canAdv,
-                        enabled = canAdv,
-                        icon = GameIcon.CROWN,
-                    ) { c.advanceEra() }
-                }
-                if (!canAdv && reason != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(reason, color = Color(0xFFFFB070), fontSize = 10.sp)
                 }
             }
         }
