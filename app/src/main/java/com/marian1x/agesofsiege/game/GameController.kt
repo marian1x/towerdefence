@@ -359,6 +359,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         var x = 0f
         var z = 0f
         var tintedEra: Era? = null
+        // Base (era) tint and the short white flash when hit.
+        var tr = 1f
+        var tg = 1f
+        var tb = 1f
+        var flashing = false
     }
 
     private class TroopVisual(val model: Model, val scale: Float) {
@@ -433,6 +438,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val foliageMi = r3d.litInstance(0xFFFFFF, r3d.foliageMaterial).also { it.setParameter("wind", 1f) }
     private val emberMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
     private val iceMi = r3d.litInstance(0xFFFFFF, r3d.crystalMaterial)
+    private val clothMi = r3d.litInstance(0xFFFFFF, r3d.clothMaterial)
+    private val bannerMesh by lazy { r3d.upload(MeshBuilder().apply { BattleArt.bannerCloth(this, 0x2F5FB8, Palette.GOLD) }) }
+    private val marks = GroundMarks(r3d)
+    /** Dust kicked up by marching raiders (snow on frozen maps). */
+    private var dustColor = 0xB89A6E
     private var arkPulseTimer = 0f
     private var weatherTimer = 0f
     private var keepSmokeTimer = 0f
@@ -1734,6 +1744,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val terrainSeed = (g.level?.id?.hashCode() ?: g.seed.toInt()) and 0x7fffffff
         addPiece(MeshBuilder().apply { TerrainArt.overlay(this, g.tiles, g.width, g.height, g.gates) }, terrainMi, false)
         levelPieces.lastOrNull()?.let { r3d.setPriority(it.first, 0) }
+        dustColor = if (theme == LevelTheme.FROST) 0xF2F6FA else MeshBuilder.mix(biome.roadColor, 0xFFFFFF, 0.25f)
+        // Banners flying at the Keep's front corners.
+        val k = g.keep
+        val bannerSpots = listOf(k.x - 0.14f to k.y + k.h + 0.14f, k.x + k.w + 0.14f to k.y + k.h + 0.14f)
+        addPiece(MeshBuilder().apply { BattleArt.keepBannerPoles(this, bannerSpots) }, towerMaterial, true)
+        for ((i, spot) in bannerSpots.withIndex()) {
+            val e = r3d.createRenderable(bannerMesh, clothMi, shadows = true)
+            r3d.setTransform(e, spot.first, 0f, spot.second, yaw = if (i == 0) Math.PI.toFloat() else 0f)
+            r3d.scene.addEntity(e)
+            levelPieces += e to null
+        }
         val solids = MeshBuilder()
         addPiece(
             MeshBuilder().apply { TerrainArt.foliage(this, solids, g.tiles, g.width, g.height, g.gates, style, terrainSeed, density) },
@@ -1847,6 +1868,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         selectionModel = null
         selectionFor = -1
         fx.clear()
+        marks.clear()
         floatingTexts.clear()
         lighting.clear()
         hud.waveNotice = null
@@ -1925,8 +1947,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         villagers.update(game, if (b != null) 0f else simDt)
         chimneySmoke(simDt)
         syncStructures(simDt, dt)
+        marks.beginShadows()
         syncEnemies(alpha, simDt)
         syncTroops(alpha, simDt)
+        marks.endShadows()
         syncCorpses(simDt)
         syncProjectiles(alpha)
         syncOverlays(dt, simDt)
@@ -1953,6 +1977,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             else -> 0f
         }
         fx.update(fxDt)
+        marks.update(simDt)
         lighting.update(dt, game, prefs.highQuality) { id -> structureVisuals[id]?.headY }
         updateTexts(simDt)
         updateCoins(dt)
@@ -2096,6 +2121,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 continue
             }
             r3d.setTransform(v.model.root, v.x, 0f, v.z, yaw = v.yaw, scale = v.scale)
+            marks.shadow(v.x, v.z, 0.3f)
             when {
                 t.sinceAttack < 0.5f && t.def.id == "bowman" -> v.model.animate("holding-both-shoot", t.sinceAttack, loop = false)
                 t.sinceAttack < 0.5f -> v.model.animate("attack-melee-right", t.sinceAttack, loop = false)
@@ -2194,11 +2220,25 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     Era.MODERN -> Triple(0.68f, 0.86f, 0.80f)
                     Era.CYBERPUNK -> if (e.def.flying) Triple(0.55f, 1.15f, 1.35f) else Triple(1.08f, 0.62f, 1.28f)
                 }
+                v.tr = tr
+                v.tg = tg
+                v.tb = tb
                 models.setTint(v.model, tr, tg, tb)
             }
-            if (e.hp < v.lastHp - 0.01f) v.pop = 1f
+            if (e.hp < v.lastHp - 0.01f) {
+                v.pop = 1f
+                // A real blow (not a burn tick) flashes the raider white.
+                if (!v.flashing && e.hp < v.lastHp - max(0.6f, e.maxHp * 0.015f)) {
+                    v.flashing = true
+                    models.setTint(v.model, v.tr * 2.8f, v.tg * 2.6f, v.tb * 2.4f)
+                }
+            }
             v.lastHp = e.hp
             if (v.pop > 0f) v.pop = max(0f, v.pop - dt * 7f)
+            if (v.flashing && v.pop < 0.5f) {
+                v.flashing = false
+                models.setTint(v.model, v.tr, v.tg, v.tb)
+            }
             v.x = e.prevX + (e.x - e.prevX) * alpha
             v.z = e.prevY + (e.y - e.prevY) * alpha
             // Smoothly turn toward the heading.
@@ -2210,6 +2250,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             v.animTime += dt * (e.def.speed / 1.3f)
             val lift = if (e.def.flying) 1.05f + 0.12f * sin(v.animTime * 4f) else 0f
             r3d.setTransform(v.model.root, v.x, lift, v.z, yaw = v.yaw, scale = scale)
+            // Contact shadow (fliers cast a smaller one far below) and dust kicked up by marching feet.
+            val big = e.def.id == "ram" || e.def.id == "wagon"
+            marks.shadow(
+                v.x + (if (big) sin(v.yaw) * 0.3f else 0f), v.z + (if (big) cos(v.yaw) * 0.3f else 0f),
+                if (big) 0.62f else if (e.def.flying) 0.22f * e.def.scale else 0.3f * e.def.scale,
+            )
+            if (simulating && !e.def.flying && !e.engaged && fx.freeCount(false) > 70 && Random.nextFloat() < dt * 2.6f * e.def.speed) {
+                fx.burst(v.x, 0.06f, v.z, 1, dustColor, speed = 0.3f, up = 0.45f, size = 0.07f, life = 0.55f, gravity = -0.25f, grow = true)
+            }
             val anim = when {
                 e.def.flying -> "idle"
                 e.def.id == "outrider" -> "sprint"
@@ -2257,6 +2306,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val (id, v) = it.next()
             if (id !in alive) {
                 if (id in diedIds) {
+                    if (v.flashing) models.setTint(v.model, v.tr, v.tg, v.tb)
                     corpses += Corpse(v.model, v.x, v.z, v.yaw, enemyVisualScale(v.def))
                 } else {
                     models.setTint(v.model, 1f, 1f, 1f)
@@ -2649,6 +2699,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     fx.burst(ev.x, 0.15f, ev.y, 14, smoke, speed = 3f, up = 3.5f, size = 0.09f, life = 0.8f)
                     fx.burst(ev.x, 0.25f, ev.y, 10, 0xFFA640, glow = true, speed = 2.5f, up = 2f, size = 0.1f, life = 0.35f, glowIntensity = 3f)
                     fx.shockwave(ev.x, ev.y, ev.splash, if (ev.visual == "brazier") TowerArt.FIRE else 0xFFA640, life = 0.38f, y = 0.068f)
+                    marks.scorch(ev.x, ev.y, ev.splash * 0.7f, seconds = if (ev.visual == "brazier") 5f else 8f)
                     if (ev.visual == "catapult") shake = max(shake, 0.25f)
                 } else {
                     fx.burst(ev.x, 0.35f, ev.y, 4, 0xFFE2A0, glow = true, speed = 1.8f, up = 1.5f, size = 0.04f, life = 0.25f, glowIntensity = 2f)
@@ -2740,6 +2791,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 fx.burst(ev.x, 0.15f, ev.y, 26, Palette.WOOD, speed = 3.2f, up = 2.5f, size = 0.05f, life = 0.7f)
                 fx.burst(ev.x, 0.2f, ev.y, 12, 0xFFE2A0, glow = true, speed = 3f, up = 1.5f, size = 0.04f, life = 0.3f, glowIntensity = 2f)
                 fx.shockwave(ev.x, ev.y, Content.VOLLEY_RADIUS, 0xFFD66B, life = 0.45f)
+                marks.scorch(ev.x, ev.y, Content.VOLLEY_RADIUS * 0.75f, seconds = 9f, darkness = 0.38f)
                 flashLight(ev.x, 1.2f, ev.y, 1f, 0.85f, 0.45f, 0.25f, 95_000f, 6.5f)
                 shake = max(shake, 0.2f)
             }

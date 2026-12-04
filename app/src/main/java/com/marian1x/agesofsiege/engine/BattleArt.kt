@@ -42,6 +42,43 @@ internal object BattleArt {
         push { translate(0f, 0.75f, 0f); gable(0.7f, 1.0f, 0f, 0.28f, 0x7A6A52) }
     }
 
+    /** Banner poles at the Keep's front corners (world space); cloths come from [bannerCloth]. */
+    fun keepBannerPoles(b: MeshBuilder, spots: List<Pair<Float, Float>>) = with(b) {
+        for ((x, z) in spots) push {
+            translate(x, 0f, z)
+            prism(6, 0.09f, 0.07f, 0f, 0.1f, Palette.STONE_DARK, Palette.STONE_LIGHT)
+            cbox(0.045f, 0.045f, 0.1f, 1.85f, Palette.WOOD_DARK)
+            push { translate(0f, 1.9f, 0f); ico(0.055f, Palette.GOLD, 1) }
+        }
+    }
+
+    /** A swallow-tailed banner, local space: hangs from the pole at x = 0, flies toward +X (rippled by the cloth shader). */
+    fun bannerCloth(b: MeshBuilder, main: Int, trim: Int) = with(b) {
+        val cols = 7
+        val rows = 3
+        val w = 0.62f
+        val y0 = 1.32f
+        val y1 = 1.8f
+        for (i in 0 until cols) for (j in 0 until rows) {
+            val xa = w * i / cols
+            val xb = w * (i + 1) / cols
+            val ya = y0 + (y1 - y0) * j / rows
+            val yb = y0 + (y1 - y0) * (j + 1) / rows
+            // Swallow tail: the last column loses its middle row.
+            if (i == cols - 1 && j == 1) continue
+            val edge = j == 0 || j == rows - 1 || i == 0
+            val emblem = i in 2..4 && j == 1
+            val c = when {
+                emblem -> trim
+                edge -> MeshBuilder.mix(main, 0x000000, 0.18f)
+                else -> main
+            }
+            quad(V3(xa, ya, 0f), V3(xb, ya, 0f), V3(xb, yb, 0f), V3(xa, yb, 0f), c)
+        }
+        // Gold hem along the top.
+        quad(V3(0f, y1, 0f), V3(w, y1, 0f), V3(w, y1 + 0.035f, 0f), V3(0f, y1 + 0.035f, 0f), trim)
+    }
+
     /** A cart heaped with stolen gold, pushed by a raider at its handles (-Z). */
     fun wagon(b: MeshBuilder) = with(b) {
         for (x in listOf(-0.31f, 0.31f)) for (z in listOf(-0.28f, 0.28f)) push {

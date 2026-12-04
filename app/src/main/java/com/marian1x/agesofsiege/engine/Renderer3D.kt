@@ -71,6 +71,10 @@ class Renderer3D(context: Context) {
     lateinit var terrainMaterial: Material
     /** Vertex-colored grass, reeds and flowers that sway in the wind. */
     lateinit var foliageMaterial: Material
+    /** Banners: the cloth ripples more the farther it is from the pole (local +X). */
+    lateinit var clothMaterial: Material
+    /** Ground decals (contact shadows, scorch marks): color from the tint, opacity = tint alpha x vertex red. */
+    lateinit var decalMaterial: Material
     /** Shared instance for static scenery (white tint, no flash). */
     val defaultLit: MaterialInstance
     /** Shared instance for ocean & pond water (biome-updated per chapter). */
@@ -121,6 +125,8 @@ class Renderer3D(context: Context) {
         buildMaterials()
         buildWaterMaterial()
         buildTerrainMaterials()
+        buildClothMaterial()
+        buildDecalMaterial()
         MaterialBuilder.shutdown()
         defaultLit = litInstance(0xFFFFFF)
         waterInstance = waterMaterial.createInstance()
@@ -510,6 +516,67 @@ class Renderer3D(context: Context) {
         )
     }
 
+    private fun buildDecalMaterial() {
+        decalMaterial = compile(
+            MaterialBuilder()
+                .name("decal")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .shading(MaterialBuilder.Shading.UNLIT)
+                .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
+                .doubleSided(true)
+                .depthWrite(false)
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        float a = materialParams.tint.a * getColor().r;
+                        material.baseColor = vec4(materialParams.tint.rgb * a, a);
+                    }
+                    """.trimIndent()
+                )
+        )
+    }
+
+    private fun buildClothMaterial() {
+        clothMaterial = compile(
+            MaterialBuilder()
+                .name("cloth")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .shading(MaterialBuilder.Shading.LIT)
+                .doubleSided(true)
+                .materialVertex(
+                    """
+                    void materialVertex(inout MaterialVertexInputs material) {
+                        vec3 p = getPosition().xyz;
+                        float t = getUserTime().x;
+                        float k = clamp(p.x / 0.62, 0.0, 1.0);
+                        float phase = material.worldPosition.x * 1.3 + material.worldPosition.z * 0.7;
+                        float wave = sin(t * 5.2 - p.x * 9.0 + phase) * 0.075 + sin(t * 8.1 - p.x * 15.0 + p.y * 6.0) * 0.022;
+                        float lift = cos(t * 4.3 - p.x * 7.0 + phase) * 0.018;
+                        vec4 off = getWorldFromModelMatrix() * vec4(-k * 0.05, lift * k, wave * k, 0.0);
+                        material.worldPosition.xyz += off.xyz;
+                    }
+                    """.trimIndent()
+                )
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        vec3 c = getColor().rgb * materialParams.tint.rgb;
+                        material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
+                        material.roughness = 0.9;
+                        material.metallic = 0.0;
+                        material.reflectance = 0.3;
+                    }
+                    """.trimIndent()
+                )
+        )
+    }
+
     fun applyWaterBiome(deep: FloatArray, shallow: FloatArray, foam: FloatArray, emissive: Float = 0f) {
         waterInstance.setParameter("deepColor", deep[0], deep[1], deep[2], 1f)
         waterInstance.setParameter("shallowColor", shallow[0], shallow[1], shallow[2], 1f)
@@ -521,7 +588,7 @@ class Renderer3D(context: Context) {
             tri(0f, 0f, 0f, 0.05f, 0f, 0f, 0f, 0f, 0.05f, Palette.WHITE)
         }
         val m = upload(tri)
-        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, terrainMaterial, foliageMaterial)) {
+        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, terrainMaterial, foliageMaterial, clothMaterial, decalMaterial)) {
             val mi = litInstance(Palette.WHITE, mat, alpha = if (mat === ghostMaterial) 0.01f else 1f)
             if (mat === terrainMaterial) TerrainArt.applyStyle(mi, TerrainArt.style(com.marian1x.agesofsiege.core.LevelTheme.MEADOW))
             if (mat === foliageMaterial) mi.setParameter("wind", 1f)
