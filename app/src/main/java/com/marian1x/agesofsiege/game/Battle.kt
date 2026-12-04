@@ -110,15 +110,17 @@ object Looks {
     private fun f(vararg v: Float) = v
 
     val MEADOW = Renderer3D.Look.DEFAULT
-    val AUTUMN = Renderer3D.Look(f(1f, 0.82f, 0.62f), 115_000f, f(0.6f, -0.8f, -0.4f), 16_000f, 1.15f, 1.08f, 0.18f, 0.02f, null)
-    val FROST = Renderer3D.Look(f(0.86f, 0.93f, 1f), 105_000f, f(0.35f, -0.9f, -0.6f), 22_000f, 0.62f, 1.04f, -0.35f, 0.0f,
-        f(0.82f, 0.88f, 0.96f), fogDensity = 0.035f, exposure = 15.6f)
-    val NIGHT = Renderer3D.Look(f(0.55f, 0.66f, 1f), 26_000f, f(0.3f, -1f, 0.5f), 5_500f, 0.8f, 1.12f, -0.3f, 0.05f,
-        f(0.06f, 0.08f, 0.16f), fogDensity = 0.03f, bloom = 0.12f, exposure = 14.6f)
-    val MARSH = Renderer3D.Look(f(0.95f, 0.98f, 0.8f), 80_000f, f(0.5f, -0.85f, -0.45f), 14_000f, 0.85f, 1.05f, 0.05f, -0.12f,
-        f(0.55f, 0.6f, 0.5f), fogDensity = 0.06f, exposure = 15.4f)
-    val EMBER = Renderer3D.Look(f(1f, 0.6f, 0.38f), 95_000f, f(0.8f, -0.45f, -0.35f), 11_000f, 1.2f, 1.14f, 0.35f, 0.03f,
-        f(0.5f, 0.3f, 0.22f), fogDensity = 0.025f, bloom = 0.1f, exposure = 15.4f)
+    // Chapter moods: clearer air than before (less fog), more contrast and vibrance so units and towers pop.
+    val AUTUMN = Renderer3D.Look(f(1f, 0.82f, 0.62f), 118_000f, f(0.6f, -0.8f, -0.4f), 16_000f, 1.14f, 1.13f, 0.2f, 0.02f, null,
+        vibrance = 1.12f)
+    val FROST = Renderer3D.Look(f(0.9f, 0.95f, 1f), 108_000f, f(0.35f, -0.9f, -0.6f), 21_000f, 0.84f, 1.13f, -0.28f, 0.0f,
+        f(0.82f, 0.88f, 0.96f), fogDensity = 0.022f, exposure = 15.7f, vibrance = 1.12f)
+    val NIGHT = Renderer3D.Look(f(0.55f, 0.66f, 1f), 28_000f, f(0.3f, -1f, 0.5f), 6_000f, 0.9f, 1.16f, -0.3f, 0.05f,
+        f(0.06f, 0.08f, 0.16f), fogDensity = 0.024f, bloom = 0.13f, exposure = 14.6f, vibrance = 1.12f)
+    val MARSH = Renderer3D.Look(f(0.95f, 0.98f, 0.8f), 84_000f, f(0.5f, -0.85f, -0.45f), 14_000f, 0.96f, 1.1f, 0.06f, -0.1f,
+        f(0.55f, 0.6f, 0.5f), fogDensity = 0.04f, exposure = 15.4f, vibrance = 1.12f)
+    val EMBER = Renderer3D.Look(f(1f, 0.6f, 0.38f), 95_000f, f(0.8f, -0.45f, -0.35f), 11_000f, 1.2f, 1.18f, 0.35f, 0.03f,
+        f(0.5f, 0.3f, 0.22f), fogDensity = 0.02f, bloom = 0.11f, exposure = 15.4f, vibrance = 1.08f)
 
     fun of(theme: LevelTheme) = when (theme) {
         LevelTheme.MEADOW -> MEADOW

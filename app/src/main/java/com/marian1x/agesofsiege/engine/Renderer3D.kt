@@ -468,7 +468,13 @@ class Renderer3D(context: Context) {
                         col = mix(col, sc, speck);
                         float a = clamp(d.y + 0.35 * abs(big - 0.5) * 2.0 + dryMask * 0.35 + v.r * 0.45 + speck, 0.0, 1.0) * v.g;
                         col *= materialParams.tint.rgb;
-                        material.baseColor = vec4(col * a, a);
+                        // Cloud shadows drifting slowly over the field: more cover, less light.
+                        float t = getUserTime().x;
+                        float cloud = vnoise(p * 0.1 + vec2(t * 0.032, t * 0.018)) * 0.65 + vnoise(p * 0.23 + vec2(t * 0.05, -t * 0.014)) * 0.35;
+                        float s = smoothstep(0.52, 0.74, cloud) * d.w * v.g;
+                        float a2 = clamp(a + s * 0.42 * (1.0 - a), 0.0, 1.0);
+                        vec3 premul = col * a * (1.0 - s * 0.55);
+                        material.baseColor = vec4(premul, a2);
                         material.roughness = 0.92;
                         material.metallic = 0.0;
                         material.reflectance = 0.25;
@@ -670,10 +676,13 @@ class Renderer3D(context: Context) {
             feather = 0.6f
             roundness = 0.5f
         }
+        val look = Look.DEFAULT
         view.colorGrading = ColorGrading.Builder()
             .toneMapper(ToneMapper.ACESLegacy())
-            .saturation(1.08f)
-            .contrast(1.06f)
+            .saturation(look.saturation)
+            .contrast(look.contrast)
+            .vibrance(look.vibrance)
+            .whiteBalance(look.temperature, look.tint)
             .build(engine)
     }
 
@@ -682,9 +691,11 @@ class Renderer3D(context: Context) {
         val sun: FloatArray, val sunIntensity: Float, val sunDir: FloatArray, val ibl: Float,
         val saturation: Float, val contrast: Float, val temperature: Float, val tint: Float,
         val fog: FloatArray?, val fogDensity: Float = 0f, val bloom: Float = 0.05f, val exposure: Float = 16f,
+        /** Boosts muted colors more than saturated ones (keeps skin and gold from clipping). */
+        val vibrance: Float = 1.14f,
     ) {
         companion object {
-            val DEFAULT = Look(floatArrayOf(1f, 0.92f, 0.8f), 120_000f, floatArrayOf(0.45f, -1f, -0.55f), 18_000f, 1.08f, 1.06f, 0f, 0f, null)
+            val DEFAULT = Look(floatArrayOf(1f, 0.92f, 0.8f), 120_000f, floatArrayOf(0.45f, -1f, -0.55f), 18_000f, 1.1f, 1.1f, 0.03f, 0f, null)
         }
     }
 
@@ -704,6 +715,7 @@ class Renderer3D(context: Context) {
             .toneMapper(ToneMapper.ACESLegacy())
             .saturation(look.saturation)
             .contrast(look.contrast)
+            .vibrance(look.vibrance)
             .whiteBalance(look.temperature, look.tint)
             .build(engine)
         view.bloomOptions = view.bloomOptions.apply { strength = look.bloom }

@@ -134,6 +134,13 @@ Etapa 4 (Play Store packaging & monetization) is intentionally deferred until de
 | 2.5.4 Menu Overhaul & Smooth Transitions | Campaign preview with a raider portrait, clearer home shortcuts, compact Realm resources and map key, and fixed briefing actions | ✅ |
 | 2.5.5 Realm terrain & fog | Soft drifting clouds driven by an exploration mask, with animated reveals and blended coastal, forest and mountain colors | ✅ |
 
+### Etapa 2.6 — Living Battlefield (approved 2026-12-05, pushed per package)
+| Task | Details | Status |
+|---|---|---|
+| 2.6.1 Living battlefield | `engine/TerrainArt.kt`: transparent ground detail shader (patches, dry spots, worn road edges, flower/leaf/ember speckles), one merged mesh of wind-swept grass tufts, flowers, reeds and fallen leaves (`foliage` material), pebbles, snowdrifts, glowing embers and glossy cracked ice per chapter. Low quality halves the density | ✅ build-24 |
+| 2.6.2 Readable units | `game/GroundMarks.kt`: soft contact shadows under raiders and soldiers (`decal` material), white hit flash, marching dust (snow on frozen maps), fading scorch marks after explosions and volleys; rippling banners at the Keep (`cloth` material) | ✅ build-25 |
+| 2.6.3 Atmosphere | Clearer chapter color grading (vibrance, contrast, less fog), cloud shadows drifting over the field (terrain shader), gull flocks crossing the sky with moving shadows (`game/Birds.kt`) | ✅ |
+
 ### Etapa 3 — Gameplay Polish & Retention
 | Task | Details | Status |
 |---|---|---|

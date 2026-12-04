@@ -441,6 +441,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val clothMi = r3d.litInstance(0xFFFFFF, r3d.clothMaterial)
     private val bannerMesh by lazy { r3d.upload(MeshBuilder().apply { BattleArt.bannerCloth(this, 0x2F5FB8, Palette.GOLD) }) }
     private val marks = GroundMarks(r3d)
+    private val birds = Birds(r3d)
     /** Dust kicked up by marching raiders (snow on frozen maps). */
     private var dustColor = 0xB89A6E
     private var arkPulseTimer = 0f
@@ -1745,6 +1746,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         addPiece(MeshBuilder().apply { TerrainArt.overlay(this, g.tiles, g.width, g.height, g.gates) }, terrainMi, false)
         levelPieces.lastOrNull()?.let { r3d.setPriority(it.first, 0) }
         dustColor = if (theme == LevelTheme.FROST) 0xF2F6FA else MeshBuilder.mix(biome.roadColor, 0xFFFFFF, 0.25f)
+        birds.enabled = theme != LevelTheme.NIGHT && (g.level != null || campaign.evolution.era != Era.CYBERPUNK)
         // Banners flying at the Keep's front corners.
         val k = g.keep
         val bannerSpots = listOf(k.x - 0.14f to k.y + k.h + 0.14f, k.x + k.w + 0.14f to k.y + k.h + 0.14f)
@@ -1869,6 +1871,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         selectionFor = -1
         fx.clear()
         marks.clear()
+        birds.reset()
         floatingTexts.clear()
         lighting.clear()
         hud.waveNotice = null
@@ -1978,6 +1981,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         fx.update(fxDt)
         marks.update(simDt)
+        if (hud.screen == Screen.GAME && !r3d.showingRealm) birds.update(dt, game.width.toFloat(), game.height.toFloat())
         lighting.update(dt, game, prefs.highQuality) { id -> structureVisuals[id]?.headY }
         updateTexts(simDt)
         updateCoins(dt)

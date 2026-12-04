@@ -42,6 +42,8 @@ internal object TerrainArt {
         val pebble: Int,
         val props: Props,
         val wind: Float = 1f,
+        /** Strength of the cloud shadows drifting over the field (0 at night). */
+        val clouds: Float = 0.5f,
     )
 
     fun style(theme: LevelTheme): Style = when (theme) {
@@ -58,13 +60,13 @@ internal object TerrainArt {
         LevelTheme.FROST -> Style(
             0xB9CCDD, 0xF6FAFE, 0x8C9DB0, 0.3f, 0x7F8C99, 0.7f, 0xFFFFFF, 0xCFE3F6, 0.05f, 0.52f,
             tufts = intArrayOf(0x6F8C74, 0x8AA68C, 0xA9BFAA), tuftsPerTile = 1.1f, tuftHeight = 0.15f,
-            pebble = 0x8E99A6, props = Props.SNOW, wind = 0.45f,
+            pebble = 0x8E99A6, props = Props.SNOW, wind = 0.45f, clouds = 0.32f,
         )
         LevelTheme.NIGHT -> Style(
             0x244A38, 0x4A7A58, 0x5A665A, 0.3f, 0x4A4652, 0.75f, 0x9FC8FF, 0xE6DEFF, 0.035f, 0.36f,
             speckGlow = 0.6f,
             tufts = intArrayOf(0x34604A, 0x46765A, 0x2C5040), tuftsPerTile = 2.8f, tuftHeight = 0.2f,
-            pebble = 0x7C7E8A, props = Props.FLOWERS,
+            pebble = 0x7C7E8A, props = Props.FLOWERS, clouds = 0f,
         )
         LevelTheme.MARSH -> Style(
             0x435A2A, 0x788A42, 0x55442C, 0.6f, 0x4A3C28, 0.85f, 0xC9D46A, 0x8FB04A, 0.04f, 0.42f,
@@ -75,7 +77,7 @@ internal object TerrainArt {
             0x342824, 0x5C483C, 0x221A17, 0.65f, 0x2C221E, 0.85f, 0xFF7A2A, 0xFFB24A, 0.035f, 0.46f,
             speckGlow = 2.2f,
             tufts = intArrayOf(0x5A4834, 0x6E5A3C, 0x4A3A2A), tuftsPerTile = 1.4f, tuftHeight = 0.16f,
-            pebble = 0x4A403C, props = Props.EMBERS, wind = 0.6f,
+            pebble = 0x4A403C, props = Props.EMBERS, wind = 0.6f, clouds = 0.35f,
         )
     }
 
@@ -94,7 +96,7 @@ internal object TerrainArt {
         Era.CYBERPUNK -> style(LevelTheme.NIGHT).let {
             Style(it.grassDark, it.grassLight, it.dry, it.dryAmount, it.wear, it.wearAmount, 0xFF4FD8, 0x4FE8FF, 0.04f, it.opacity,
                 speckGlow = 2.4f, tufts = it.tufts, tuftsPerTile = it.tuftsPerTile, tuftHeight = it.tuftHeight,
-                pebble = it.pebble, props = Props.FLOWERS)
+                pebble = it.pebble, props = Props.FLOWERS, clouds = 0f)
         }
     }
 
@@ -115,7 +117,7 @@ internal object TerrainArt {
         lin(s.wear, s.wearAmount, mi, "wear")
         lin(s.speckA, 1f, mi, "speckA")
         lin(s.speckB, 1f, mi, "speckB")
-        mi.setParameter("detail", s.speckDensity, s.opacity, s.speckGlow, 0f)
+        mi.setParameter("detail", s.speckDensity, s.opacity, s.speckGlow, s.clouds)
     }
 
     /** Vertex color whose *linear* channels are [r] and [g] (the upload converts sRGB to linear). */
