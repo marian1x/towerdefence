@@ -5,6 +5,8 @@ After=network.target
 [Service]
 # The Node relay forwards "AOS1 GAME" connections from friends to this port on loopback.
 Environment=AOS_GAME_PORT=47823
+# Online Evolution alpha: one persistent workshop city per lobby account. Change the id to start a fresh season.
+Environment=AOS_SEASON_ALPHA_ID=alpha-1
 Environment="JAVA_OPTS=-Xmx384m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
 ExecStart=/opt/ages-of-siege-game/bin/ages-of-siege-game
 Restart=on-failure

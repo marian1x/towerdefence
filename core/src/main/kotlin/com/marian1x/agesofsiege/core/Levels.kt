@@ -22,6 +22,11 @@ enum class LevelTheme { MEADOW, AUTUMN, FROST, NIGHT, MARSH, EMBER }
 @Serializable
 enum class LevelMode(val label: String) {
     NORMAL("Normal"), HEROIC("Heroic"), IRON("Iron"), ENDLESS("Endless"), DAILY("Daily"), RACE("Race"), COOP("Co-op"),
+    WEEKLY("Weekly Gauntlet"),
+    ;
+
+    /** Waves never run out (Endless and the Weekly Gauntlet). */
+    val endless: Boolean get() = this == ENDLESS || this == WEEKLY
 }
 
 /** Optional rule changes (Daily Challenge). */
@@ -618,4 +623,31 @@ object DailyChallenge {
     }
 
     fun boardId(epochDay: Long) = "daily-$epochDay"
+}
+
+/**
+ * The Weekly Gauntlet: an Endless run on the same level, rule and battle seed for everyone during one week
+ * (Monday to Sunday, UTC). The fixed seed also fixes every Spoils of War offer, so the scores are comparable.
+ */
+object WeeklyGauntlet {
+    /** Week number of a UTC epoch day; weeks start on Monday (epoch day 0 was a Thursday). */
+    fun week(epochDay: Long): Long = Math.floorDiv(epochDay + 3, 7L)
+
+    /** First epoch day (Monday) of [week]. */
+    fun firstDay(week: Long): Long = week * 7 - 3
+
+    fun seed(week: Long): Long = (week * 2654435761L + 0x5EED) and 0xffffff
+
+    fun forWeek(week: Long): BattleSetup {
+        val rng = Rng(week * 6364136223846793005L + 4242)
+        // Skip the tutorial level: every other battlefield has room for a long run.
+        val pool = Levels.all.filter { it.id != "1-1" }
+        val level = pool[rng.nextInt(pool.size)]
+        val rules = BattleModifier.entries.filter { m ->
+            !(m == BattleModifier.NO_WALLS && level.roads) && m != BattleModifier.FRAGILE
+        }
+        return BattleSetup(level, LevelMode.WEEKLY, setOf(rules[rng.nextInt(rules.size)]))
+    }
+
+    fun boardId(week: Long) = "weekly-$week"
 }

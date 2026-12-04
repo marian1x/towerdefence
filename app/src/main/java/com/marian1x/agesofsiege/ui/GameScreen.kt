@@ -177,11 +177,15 @@ fun GameScreen(c: GameController) {
             Overlay.ARMORY -> ArmoryDialog(c)
             Overlay.NONE -> Unit
         }
+        if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false) {
+            SpoilsDialog(c)
+        }
         if (hud.screen != Screen.MENU) {
             WaitingForFriend(c)
             if (hud.screen == Screen.GAME) CoopWaiting(c)
             Toasts(c)
         }
+        SceneCurtain(c)
     }
 }
 
@@ -481,6 +485,7 @@ private fun Hud(c: GameController) {
         // Top-center compact wave banner + boss bar + FTUE tutorial prompt + wave start notice.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             WaveBanner(c, Modifier)
+            if (hud.spoils.isNotEmpty()) SpoilsStrip(hud.spoils, Modifier.padding(top = 3.dp).widthIn(max = 330.dp))
             BossBar(c, Modifier.padding(top = 4.dp))
             hud.tutorialStep?.let { step ->
                 TutorialBanner(step, onSkip = c::skipTutorial, modifier = Modifier.padding(top = 4.dp))
@@ -495,6 +500,7 @@ private fun Hud(c: GameController) {
                 }
             }
         }
+        CalloutBanner(c, Modifier.align(Alignment.Center).padding(bottom = 170.dp))
         // Top-right compact controls.
         Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1167,7 +1173,11 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                         val ok = hud.gold >= up.gold && hud.wood >= up.wood && hud.stone >= up.stone
                         ActionButton("LVL ${s.level + 1}", up, ok, Color(0xFF39935A), SuccessDark, Modifier.weight(1f)) { c.upgradeSelected() }
                     }
-                    ActionButton("SELL", s.refund, true, Color(0xFFA6342D), DangerDark, Modifier.weight(1f)) { c.sellSelected() }
+                    if (s.fullRefund) {
+                        ActionButton("UNDO", s.refund, true, Color(0xFF8A6A2D), Color(0xFF4A3A18), Modifier.weight(1f)) { c.sellSelected() }
+                    } else {
+                        ActionButton("SELL", s.refund, true, Color(0xFFA6342D), DangerDark, Modifier.weight(1f)) { c.sellSelected() }
+                    }
                 }
             }
         }

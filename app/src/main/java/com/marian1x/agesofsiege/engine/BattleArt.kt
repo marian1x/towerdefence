@@ -42,6 +42,34 @@ internal object BattleArt {
         push { translate(0f, 0.75f, 0f); gable(0.7f, 1.0f, 0f, 0.28f, 0x7A6A52) }
     }
 
+    /** A cart heaped with stolen gold, pushed by a raider at its handles (-Z). */
+    fun wagon(b: MeshBuilder) = with(b) {
+        for (x in listOf(-0.31f, 0.31f)) for (z in listOf(-0.28f, 0.28f)) push {
+            translate(x, 0.17f, z)
+            rotateZ(MeshBuilder.TAU / 4f)
+            prism(10, 0.17f, 0.17f, -0.045f, 0.045f, Palette.WOOD_DARK)
+            prism(6, 0.05f, 0.05f, -0.06f, 0.06f, IRON)
+        }
+        // Bed and side boards.
+        box(-0.29f, 0.2f, -0.44f, 0.29f, 0.27f, 0.44f, Palette.WOOD)
+        box(-0.31f, 0.27f, -0.44f, -0.26f, 0.45f, 0.44f, Palette.WOOD_DARK)
+        box(0.26f, 0.27f, -0.44f, 0.31f, 0.45f, 0.44f, Palette.WOOD_DARK)
+        box(-0.29f, 0.27f, 0.4f, 0.29f, 0.45f, 0.45f, Palette.WOOD_DARK)
+        box(-0.29f, 0.27f, -0.45f, 0.29f, 0.4f, -0.4f, Palette.WOOD_DARK)
+        // An open chest and a heap of coins.
+        box(-0.17f, 0.27f, 0.02f, 0.17f, 0.49f, 0.32f, 0x7A4A2A, 0x8A5A32)
+        box(-0.18f, 0.27f, 0.16f, 0.18f, 0.31f, 0.18f, IRON)
+        box(-0.18f, 0.49f, 0.3f, 0.18f, 0.66f, 0.34f, 0x7A4A2A)
+        for ((x, y, z) in listOf(
+            Triple(-0.08f, 0.5f, 0.12f), Triple(0.07f, 0.52f, 0.2f), Triple(0f, 0.55f, 0.1f),
+            Triple(-0.14f, 0.34f, -0.2f), Triple(0.1f, 0.33f, -0.24f), Triple(0f, 0.38f, -0.12f),
+            Triple(-0.02f, 0.31f, -0.32f), Triple(0.15f, 0.31f, -0.08f),
+        )) push { translate(x, y, z); ico(0.085f, Palette.GOLD, 1) }
+        // Push handles.
+        box(-0.22f, 0.36f, -0.72f, -0.18f, 0.4f, -0.44f, Palette.WOOD_DARK)
+        box(0.18f, 0.36f, -0.72f, 0.22f, 0.4f, -0.44f, Palette.WOOD_DARK)
+    }
+
     /** Big tower shield held in front of a Shieldbearer. */
     fun shield(b: MeshBuilder) = with(b) {
         box(-0.2f, 0.12f, 0.2f, 0.2f, 0.78f, 0.25f, 0x7A4A2A, 0x8A5A32)

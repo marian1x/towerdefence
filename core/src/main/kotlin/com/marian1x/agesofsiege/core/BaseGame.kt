@@ -27,6 +27,9 @@ class Structure(
     /** Seconds since last shot – lets the renderer animate recoil. */
     var sinceShot = 99f
     var invested = Cost()
+    /** Selling before this tick gives everything back (undo a misplaced tower). */
+    var refundUntil = 0
+        internal set
     /** Player slot that built it (co-op battles); 0 otherwise. */
     var owner = 0
         internal set
@@ -47,17 +50,24 @@ class Structure(
         internal set
     var eraRangeMult = 1f
         internal set
+    /** Spoils of War boons (Endless): damage multiplier, extra attack speed and extra range. */
+    var boonDamage = 1f
+        internal set
+    var boonRate = 0f
+        internal set
+    var boonRange = 0f
+        internal set
     val rank get() = Content.rankFor(xp)
     val cx get() = x + w / 2f
     val cy get() = y + h / 2f
     val towerDef get() = Content.tower(defId)
     val specProfile get() = specialization?.let { Content.specProfile(defId, it) }
     val towerDamage get() = towerDef.damage * Content.levelDamageMult(level) * Content.rankDamageMult(rank) *
-        (specProfile?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage * eraDamageMult
+        (specProfile?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage * eraDamageMult * boonDamage
     val towerRange get() = (towerDef.range + Content.levelRangeBonus(level) + Content.rankRangeBonus(rank) +
-        (specProfile?.rangeBonus ?: 0f)) * eraRangeMult
+        (specProfile?.rangeBonus ?: 0f) + boonRange) * eraRangeMult
     val towerFireRate get() = towerDef.fireRate * Content.levelRateMult(level) *
-        (specProfile?.fireRateMult ?: 1f) * (1f + auraRate)
+        (specProfile?.fireRateMult ?: 1f) * (1f + auraRate) * (1f + boonRate)
     val towerSplash get() = if (towerDef.splash > 0f) towerDef.splash + (specProfile?.splashBonus ?: 0f) else 0f
 }
 
@@ -241,6 +251,15 @@ sealed class GameEvent {
     data class TarCast(val x: Float, val y: Float) : GameEvent()
     data class MilitiaArrived(val x: Float, val y: Float) : GameEvent()
     data class MilitiaGone(val troopId: Int, val x: Float, val y: Float) : GameEvent()
+    /** Endless: wave [wave] was cleared and the player may pick one of [options]. */
+    data class SpoilsOffered(val wave: Int, val options: List<Boon>) : GameEvent()
+    data class SpoilsChosen(val boon: Boon, val stacks: Int, val gold: Int) : GameEvent()
+    /** A structure was sold; [full] when it was an undo (everything refunded). */
+    data class Sold(val structureId: Int, val x: Float, val y: Float, val gold: Int, val full: Boolean) : GameEvent()
+    /** A Treasure Wagon entered the battlefield. */
+    data class TreasureSighted(val enemyId: Int, val x: Float, val y: Float) : GameEvent()
+    /** A Treasure Wagon reached the Keep and slipped away with its gold. */
+    data class TreasureEscaped(val x: Float, val y: Float) : GameEvent()
 }
 
 /** Every player action is a command. Co-op battles send them over the network and the server validates them. */
@@ -264,6 +283,8 @@ sealed class Command {
     data class SetPriority(val structureId: Int, val priority: TargetPriority) : Command()
     @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("recruit")
     data class Recruit(val unitId: String) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("boon")
+    data class ChooseBoon(val boon: Boon) : Command()
 }
 
 sealed class CommandResult {
@@ -290,6 +311,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         const val LEVEL_FIRST_DELAY = 30f
         const val LEVEL_WAVE_DELAY = 18f
         private const val FLYER_REACH = 1.2f
+        /** During a wave, a new tower can be sold back for its full price this long (3 s). */
+        const val UNDO_TICKS = 90
+        /** Chance that a Treasure Wagon joins a level wave (from wave 3, never with a boss). */
+        const val TREASURE_CHANCE = 0.3f
     }
 
     val width = WIDTH
@@ -322,6 +347,14 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val events = ArrayList<GameEvent>()
     val troops = ArrayList<Troop>()
     val stats = BattleStats()
+    /** Spoils of War: Endless battles offer a boon every [Spoils.EVERY] waves (solo only). */
+    val spoilsEnabled: Boolean = setup != null && setup.mode.endless && setup.players == 1
+    /** Boons taken so far, with how many times each was taken. */
+    val boons = LinkedHashMap<Boon, Int>()
+    fun boonStacks(b: Boon): Int = boons[b] ?: 0
+    /** Boons waiting for the player's choice (empty when none). The next wave waits until one is picked. */
+    var boonOffer: List<Boon> = emptyList()
+        private set
     /** Ground of every tile (all grass in the sandbox). */
     val tiles: Array<Tile> = level?.map?.tiles?.copyOf() ?: Array(WIDTH * HEIGHT) { Tile.GRASS }
 
@@ -376,11 +409,12 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val keepMaxHp: Int get() = when {
         setup == null -> Content.KEEP_MAX_HP + keepHpBonus
         setup.mode == LevelMode.IRON -> 1
-        else -> ((setup.level.keepHp + 4 * setup.perk("stonework")) * (if (setup.has(BattleModifier.FRAGILE)) 0.5f else 1f)).toInt().coerceAtLeast(1)
+        else -> ((setup.level.keepHp + 4 * setup.perk("stonework")) * (if (setup.has(BattleModifier.FRAGILE)) 0.5f else 1f)).toInt().coerceAtLeast(1) +
+            5 * boonStacks(Boon.BASTION)
     }
 
     /** Last wave of a level (endless and the sandbox go on forever). */
-    val totalWaves: Int = if (level != null && mode != LevelMode.ENDLESS) level.waveCount else Int.MAX_VALUE
+    val totalWaves: Int = if (level != null && mode?.endless != true) level.waveCount else Int.MAX_VALUE
 
     var wave = 1
         private set
@@ -410,6 +444,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (setup != null) {
             c *= 1f - 0.1f * setup.perk("tactics")
             if (setup.has(BattleModifier.STORM)) c *= 0.5f
+            c *= 1f - 0.2f * boonStacks(Boon.QUICK_COMMAND)
         }
         return c
     }
@@ -506,7 +541,51 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             occupant[i] = s.id
             if (s.kind == StructureKind.KEEP) goal[i] = true
         }
-        if (s.kind == StructureKind.TOWER) recomputeAuras()
+        if (s.kind == StructureKind.TOWER) {
+            applyBoons(s)
+            recomputeAuras()
+        }
+    }
+
+    private fun applyBoons(s: Structure) {
+        var damage = 1f
+        for ((b, n) in boons) if (s.defId in b.towers) damage += b.damagePerStack * n
+        s.boonDamage = damage
+        s.boonRate = 0.10f * boonStacks(Boon.WAR_DRUMS)
+        s.boonRange = 0.4f * boonStacks(Boon.EAGLE_EYE)
+    }
+
+    /** Boons that can still be offered: not maxed, useful with this level's towers and abilities. */
+    private fun eligibleBoons(): List<Boon> {
+        val towers = availableTowers()
+        return Boon.entries.filter { b ->
+            boonStacks(b) < b.maxStacks &&
+                (b.towers.isEmpty() || b.towers.any { it in towers }) &&
+                (b != Boon.QUICK_COMMAND || Ability.entries.any { abilityAllowed(it) }) &&
+                (b != Boon.MENDING || keepHp < keepMaxHp)
+        }
+    }
+
+    private fun chooseBoon(b: Boon): CommandResult {
+        if (b !in boonOffer) return CommandResult.Rejected("Those spoils are not on offer")
+        boonOffer = emptyList()
+        boons[b] = boonStacks(b) + 1
+        var gold = 0
+        when (b) {
+            Boon.BASTION -> keepHp = min(keepMaxHp, keepHp + 5)
+            Boon.MENDING -> keepHp = min(keepMaxHp, keepHp + 8)
+            Boon.WAR_CHEST -> {
+                gold = Spoils.warChestGold(wave)
+                res.gold += gold
+                stats.goldEarned += gold
+                stats.goldByPlayer[0] += gold
+            }
+            else -> Unit
+        }
+        for (s in structures.values) if (s.kind == StructureKind.TOWER) applyBoons(s)
+        recomputeAuras()
+        events += GameEvent.SpoilsChosen(b, boonStacks(b), gold)
+        return CommandResult.Ok
     }
 
     private fun removeStructure(s: Structure) {
@@ -641,10 +720,16 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             StructureKind.BUILDING -> Content.building(s.defId).upgradeCosts.getOrNull(s.level - 1)
             else -> null
         } ?: return null
-        return if (goldOnly) raw.toGold(1f - 0.06f * (setup?.perk("masons") ?: 0)) else raw
+        val discount = (1f - 0.06f * (setup?.perk("masons") ?: 0)) * (1f - 0.15f * boonStacks(Boon.MASONS))
+        return if (goldOnly) raw.toGold(discount) else raw
     }
 
     fun specializationCost(): Cost = price(Content.specializationCost)
+
+    /** True while selling [s] still refunds everything: built in this break between waves, or seconds ago. */
+    fun fullRefund(s: Structure): Boolean = s.refundUntil > tick
+
+    fun sellValue(s: Structure): Cost = if (fullRefund(s)) s.invested else s.invested * Content.SELL_REFUND
 
     /** Rejects actions on another player's structure in co-op battles. */
     private fun notYours(s: Structure?, player: Int): Boolean = s != null && playerCount > 1 && s.kind != StructureKind.KEEP && s.owner != player
@@ -680,6 +765,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     res.pay(cost)
                     val s = Structure(nextId++, kind, cmd.defId, cmd.x, cmd.y)
                     s.invested = cost
+                    s.refundUntil = if (phase == Phase.PREP) Int.MAX_VALUE else tick + UNDO_TICKS
                     s.owner = player
                     s.perkDamage = perkDamageFor(cmd.defId)
                     addStructure(s)
@@ -732,15 +818,25 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             is Command.Sell -> {
                 val s = structures[cmd.structureId]
                 if (s == null || s.kind == StructureKind.KEEP) CommandResult.Rejected("Can't sell that") else {
-                    res.add(s.invested * Content.SELL_REFUND)
+                    val full = fullRefund(s)
+                    val value = sellValue(s)
+                    res.add(value)
+                    if (full) {
+                        // An undo: the tower never really stood (keeps quests honest).
+                        if (s.kind == StructureKind.WALL) stats.wallsBuilt = (stats.wallsBuilt - 1).coerceAtLeast(0)
+                        else if (s.kind == StructureKind.TOWER) stats.towersBuilt = (stats.towersBuilt - 1).coerceAtLeast(0)
+                    }
                     removeStructure(s)
                     recomputeFlow()
+                    events += GameEvent.Sold(s.id, s.cx, s.cy, value.gold, full)
                     events += GameEvent.Removed(s.id)
                     CommandResult.Ok
                 }
             }
             Command.StartWave -> {
-                if (phase != Phase.PREP) CommandResult.Rejected("Wave already running") else {
+                if (phase != Phase.PREP) CommandResult.Rejected("Wave already running")
+                else if (boonOffer.isNotEmpty()) CommandResult.Rejected("Choose your Spoils of War first")
+                else {
                     // Calling a wave early pays a bonus for the time skipped.
                     val bonus = countdown.toInt()
                     res.gold += bonus
@@ -753,6 +849,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             }
             is Command.CastVolley -> execute(Command.CastAbility(Ability.VOLLEY, cmd.x, cmd.y), player)
             is Command.CastAbility -> castAbility(cmd.ability, cmd.x, cmd.y, player)
+            is Command.ChooseBoon -> chooseBoon(cmd.boon)
             is Command.Recruit -> {
                 val def = Content.unit(cmd.unitId)
                 when {
@@ -822,8 +919,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         for (cd in cooldowns) for (a in Ability.entries) cd[a]?.let { if (it > 0f) cd[a] = max(0f, it - DT) }
         when (phase) {
             Phase.PREP -> {
-                countdown -= DT
-                if (countdown <= 0f) startWave()
+                // The countdown waits while the player picks the Spoils of War.
+                if (boonOffer.isEmpty()) {
+                    countdown -= DT
+                    if (countdown <= 0f) startWave()
+                }
             }
             Phase.ACTIVE -> {
                 waveTime += DT
@@ -876,8 +976,14 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     private fun startWave() {
         phase = Phase.ACTIVE
         waveTime = 0f
+        // Towers built during the break can no longer be undone.
+        for (s in structures.values) if (s.refundUntil == Int.MAX_VALUE) s.refundUntil = 0
         val groups = waveGroups(wave)
         val spawns = ArrayList(if (groups != null) LevelWaves.spawns(groups) else Content.waveSpawns(wave))
+        if (groups != null) treasureWagon(spawns, groups)?.let { wagon ->
+            spawns += wagon
+            spawns.sortBy { it.time }
+        }
         if (pendingRivalUnits > 0) {
             var t = (spawns.lastOrNull()?.time ?: 0f) + 2f
             repeat(pendingRivalUnits) {
@@ -889,6 +995,20 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
         spawnQueue = ArrayDeque(spawns)
         events += GameEvent.WaveStarted(wave)
+    }
+
+    /**
+     * Sometimes a Treasure Wagon crosses the battlefield mid-wave. Decided from the battle seed and the wave
+     * (not the battle's random stream), so the same seed always brings the same wagons.
+     */
+    private fun treasureWagon(spawns: List<SpawnEntry>, groups: List<WaveGroup>): SpawnEntry? {
+        val s = setup ?: return null
+        if (s.level.id == "1-1" || wave < 3 || wave >= totalWaves) return null
+        if (groups.any { Content.enemy(it.enemyId).boss }) return null
+        val r = Rng(seed * 1103515245L + wave * 2654435761L + 0x60D)
+        if (r.nextFloat() >= TREASURE_CHANCE) return null
+        val last = spawns.maxOfOrNull { it.time } ?: 0f
+        return SpawnEntry(1f + last * r.range(0.3f, 0.7f), "wagon", r.nextInt(gates.size))
     }
 
     /**
@@ -938,13 +1058,19 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         val reward = level?.let {
             val pressure = setup?.campaignPressure ?: 0
             val reduction = if (wave >= 3) (pressure - 1).coerceAtLeast(0) * 8 else 0
-            it.waveReward(wave) * (100 - reduction) / 100
+            it.waveReward(wave) * (100 - reduction) / 100 * (2 + boonStacks(Boon.WAR_TAXES)) / 2
         } ?: Content.waveReward(wave)
         for ((p, purse) in purses.withIndex()) {
             purse.gold += reward
             stats.goldByPlayer[p] += reward
         }
         stats.goldEarned += reward
+        if (boonStacks(Boon.TREASURY) > 0) {
+            val interest = min(Spoils.TREASURY_CAP, (res.gold * 0.10f).toInt())
+            res.gold += interest
+            stats.goldEarned += interest
+            stats.goldByPlayer[0] += interest
+        }
         events += GameEvent.WaveCleared(wave, reward)
         bestWave = max(bestWave, wave)
         if (wave >= totalWaves) {
@@ -953,9 +1079,14 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             events += GameEvent.LevelWon(stars, leaks, score())
             return
         }
+        val cleared = wave
         wave++
         phase = Phase.PREP
         countdown = if (setup == null) WAVE_DELAY else LEVEL_WAVE_DELAY
+        if (spoilsEnabled && cleared % Spoils.EVERY == 0) {
+            boonOffer = Spoils.offer(seed, cleared, eligibleBoons())
+            if (boonOffer.isNotEmpty()) events += GameEvent.SpoilsOffered(cleared, boonOffer)
+        }
     }
 
     /** Points for leaderboards: kills, health left, gold kept, bold early calls and stars. */
@@ -1033,6 +1164,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         enemy.x += rng.range(-0.2f, 0.2f) * (if (alongX) 1f else 0f)
         enemy.y += rng.range(-0.2f, 0.2f) * (if (alongX) 0f else 1f)
         enemies += enemy
+        if (def.treasure) events += GameEvent.TreasureSighted(enemy.id, enemy.x, enemy.y)
     }
 
     /** Healers, bosses, and status effects (burn, brittle, deep chill). */
@@ -1094,6 +1226,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     private fun keepReached(e: Enemy) {
         e.alive = false
+        if (e.def.treasure) {
+            // The wagon slips past the Keep: no damage, no leak, just lost gold.
+            events += GameEvent.TreasureEscaped(e.x, e.y)
+            return
+        }
         if (e.assaultId != 0) assaultOutcome(e.assaultId, killed = false) else leaks++
         keepHp -= e.def.keepDamage
         events += GameEvent.KeepHit(e.def.keepDamage, e.x, e.y)
@@ -1378,7 +1515,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (s.cooldown > 0f) continue
             s.cooldown = 1f / s.towerFireRate
             s.sinceShot = 0f
-            val baseChill = if (def.chillSeconds > 0f) def.chillSeconds + 0.35f * (setup?.perk("frostcraft") ?: 0) + (spec?.chillBonusSec ?: 0f) else 0f
+            val baseChill = if (def.chillSeconds > 0f) def.chillSeconds + 0.35f * (setup?.perk("frostcraft") ?: 0) + (spec?.chillBonusSec ?: 0f) +
+                0.5f * boonStacks(Boon.FROST_RUNES) else 0f
             val splash = s.towerSplash
             fun launchAt(t: Enemy, dmg: Float) {
                 // Artillery leads its target a little.
@@ -1525,7 +1663,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (e.hp <= 0f && e.alive) {
             e.alive = false
             if (e.assaultId != 0) assaultOutcome(e.assaultId, killed = true)
-            val bounty = (e.def.bounty * bountyMult).roundToInt()
+            val bounty = (e.def.bounty * bountyMult * (1f + 0.2f * boonStacks(Boon.PLUNDER))).roundToInt()
             val p = payer.coerceIn(0, playerCount - 1)
             purses[p].gold += bounty
             stats.goldEarned += bounty
@@ -1597,6 +1735,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         for (e in enemies) { mix(e.id.toLong()); mix(e.x); mix(e.y); mix(e.hp) }
         for (t in troops) { mix(t.id.toLong()); mix(t.x); mix(t.y); mix(t.hp) }
         for (p in projectiles) { mix(p.id.toLong()); mix(p.x); mix(p.y) }
+        for ((b, n) in boons) { mix(b.ordinal.toLong()); mix(n.toLong()) }
         return h
     }
 

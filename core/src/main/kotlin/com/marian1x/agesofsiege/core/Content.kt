@@ -115,6 +115,8 @@ data class EnemyDef(
     val splashResist: Float = 0f,
     /** Bosses enrage at half HP, call for help and smash walls. */
     val boss: Boolean = false,
+    /** Treasure Wagon: never hurts the Keep; it slips away with its gold unless destroyed. */
+    val treasure: Boolean = false,
 )
 
 /** Trainable troops (recruited at the Barracks). */
@@ -239,6 +241,8 @@ object Content {
             description = "Glides over walls straight at the Keep. Catapults can't hit it.", flying = true),
         EnemyDef("ram", "Battering Ram", hp = 420f, speed = 0.6f, armor = Armor.HEAVY, bounty = 20, keepDamage = 6, scale = 1.25f, damage = 20f,
             description = "Slow and tough. When smashed, its crew of 3 raiders jumps out.", splitInto = "raider", splitCount = 3),
+        EnemyDef("wagon", "Treasure Wagon", hp = 150f, speed = 1.6f, armor = Armor.LIGHT, bounty = 32, keepDamage = 0, scale = 1.05f, damage = 0f,
+            description = "Raiders smuggling looted gold past the Keep. Smash it before it slips away for a rich bounty.", treasure = true),
     )
 
     val units: List<UnitDef> = listOf(

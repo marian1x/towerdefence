@@ -38,6 +38,17 @@ internal class CameraController(private val r3d: Renderer3D) {
     private var introFromX = 0f
     private var introFromZ = 0f
 
+    // Scripted realm glide (campaign map progress): wait, then ease from wherever the camera is to the goal.
+    /** True while something covers the screen (scene gates): the glide waits. */
+    var flyHold = false
+    private var flyDelay = 0f
+    private var flyTime = 0f
+    private var flyDuration = 0f
+    private var flyFromX = 0f
+    private var flyFromZ = 0f
+    private var flyToX = 0f
+    private var flyToZ = 0f
+
     // Short celebratory zoom/orbit pulse when advancing to a new Era.
     private var eraPulse = 0f
     private var eraPulseGoalX = 0f
@@ -57,6 +68,33 @@ internal class CameraController(private val r3d: Renderer3D) {
         realmRig.z = RealmView.cellCenter(cellY)
         realmRig.dist = dist
         realmRig.yaw = 0f
+    }
+
+    /** Glides the realm camera to ([x], [z]) after [delay] seconds, over [seconds]. A pan cancels it. */
+    fun flyRealmTo(x: Float, z: Float, delay: Float, seconds: Float) {
+        flyDelay = delay
+        flyTime = 0f
+        flyDuration = seconds
+        flyToX = x
+        flyToZ = z
+    }
+
+    private fun stepRealmFly(dt: Float) {
+        if (flyDuration <= 0f || flyHold) return
+        if (flyDelay > 0f) {
+            flyDelay -= dt
+            if (flyDelay <= 0f) {
+                flyFromX = r3d.camTargetX
+                flyFromZ = r3d.camTargetZ
+            }
+            return
+        }
+        flyTime += dt
+        val t = (flyTime / flyDuration).coerceIn(0f, 1f)
+        val e = t * t * (3f - 2f * t)
+        r3d.camTargetX = flyFromX + (flyToX - flyFromX) * e
+        r3d.camTargetZ = flyFromZ + (flyToZ - flyFromZ) * e
+        if (t >= 1f) flyDuration = 0f
     }
 
     fun startIntro(gx: Int, gy: Int) {
@@ -100,6 +138,7 @@ internal class CameraController(private val r3d: Renderer3D) {
             return
         }
         if (battle != null && battle.intro > 0f && screen == Screen.GAME) return
+        if (screen == Screen.CAMPAIGN && r3d.showingRealm) stepRealmFly(dt) else flyDuration = 0f
 
         if (eraPulse > 0f && screen == Screen.GAME && !r3d.showingRealm) {
             eraPulse = (eraPulse - dt).coerceAtLeast(0f)
@@ -154,6 +193,7 @@ internal class CameraController(private val r3d: Renderer3D) {
 
     fun onPan(game: BaseGame, centroidX: Float, centroidY: Float, dx: Float, dy: Float) {
         eraPulse = 0f
+        flyDuration = 0f
         val a = r3d.screenToGround(centroidX, centroidY, out = panA) ?: return
         val b = r3d.screenToGround(centroidX + dx, centroidY + dy, out = panB) ?: return
         val mx = -(b[0] - a[0])

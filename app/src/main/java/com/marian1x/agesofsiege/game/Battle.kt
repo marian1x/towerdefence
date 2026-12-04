@@ -20,6 +20,8 @@ class LevelBattle(val setup: BattleSetup, game: BaseGame, val race: RaceInfo? = 
     /** Real seconds the simulation freezes for a heavy hit. */
     var hitStop = 0f
     var finished = false
+    /** Most raiders felled in one multi-kill. */
+    var bestStreak = 0
     val level get() = setup.level
     val mode get() = setup.mode
 }
@@ -48,6 +50,10 @@ data class BattleSummary(
     /** Best-performing tower type or tower in this battle. */
     val mvpTowerName: String? = null,
     val mvpTowerKills: Int = 0,
+    /** Endless: Spoils of War taken, with their stacks. */
+    val spoils: List<Pair<com.marian1x.agesofsiege.core.Boon, Int>> = emptyList(),
+    /** Most raiders felled in one multi-kill (0 = none). */
+    val bestStreak: Int = 0,
 )
 
 data class RaceResult(val youWon: Boolean, val opponent: String, val text: String)

@@ -270,7 +270,7 @@ fun MainMenu(c: GameController) {
         ) {
             GameTitleEmblem()
             Spacer(Modifier.height(15.dp))
-            CampaignHeroButton(stars, Levels.all.size * 3, currentLevel) { c.openCampaign() }
+            CampaignHeroButton(stars, Levels.all.size * 3, currentLevel) { c.enterCampaign() }
 
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -298,8 +298,8 @@ fun MainMenu(c: GameController) {
             Spacer(Modifier.height(7.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 HomeAction(
-                    "Daily Challenge", GameIcon.CALENDAR, Modifier.weight(1.25f),
-                    subtitle = if (playedToday) "Completed today" else null,
+                    "Daily & Weekly", GameIcon.CALENDAR, Modifier.weight(1.25f),
+                    subtitle = if (playedToday) "Daily done · Gauntlet open" else "Daily · Weekly Gauntlet",
                 ) { c.hud.overlay = Overlay.DAILY }
                 HomeAction(
                     "Quests", GameIcon.SCROLL, Modifier.weight(1f),

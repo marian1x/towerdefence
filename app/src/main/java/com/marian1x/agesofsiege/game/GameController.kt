@@ -19,6 +19,7 @@ import com.marian1x.agesofsiege.core.BaseGame
 import com.marian1x.agesofsiege.core.BattleResult
 import com.marian1x.agesofsiege.core.BattleSetup
 import com.marian1x.agesofsiege.core.DailyChallenge
+import com.marian1x.agesofsiege.core.WeeklyGauntlet
 import com.marian1x.agesofsiege.core.LevelDef
 import com.marian1x.agesofsiege.core.LevelMode
 import com.marian1x.agesofsiege.core.LevelTheme
@@ -103,6 +104,8 @@ data class SelectedInfo(
     val kills: Int,
     val upgradeCost: Cost?,
     val refund: Cost,
+    /** Selling now is an undo: the full price comes back. */
+    val fullRefund: Boolean = false,
     val stats: String,
     val nextStats: String? = null,
     val nextRange: Float? = null,
@@ -120,6 +123,26 @@ data class Toast(val id: Long, val text: String, val color: Long)
 
 /** Short cinematic banner shown when a new wave or boss wave begins. */
 data class WaveBannerNotice(val id: Long, val title: String, val subtitle: String, val isBoss: Boolean)
+
+/** A big animated shout in the middle of the battlefield (multi-kills, Treasure Wagons). */
+data class Callout(val id: Long, val title: String, val subtitle: String, val color: Long, val level: Int = 0)
+
+/** Castle gates that close over the screen while the scene changes (battle start, back to the map). */
+data class Curtain(val id: Long, val title: String, val subtitle: String, val accent: Long)
+
+/**
+ * Campaign map after a win: the won banner stamps its new stars, the road to the newly opened battle draws
+ * itself and its banner drops in. [briefAfter] opens that battle's briefing once the show is over.
+ */
+data class MapCelebration(
+    val id: Long,
+    val fromIndex: Int,
+    val toIndex: Int?,
+    val stars: Int,
+    val newStars: Int,
+    val chapterOpened: Int?,
+    val briefAfter: String? = null,
+)
 
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
@@ -229,6 +252,15 @@ class HudState {
     var tutorialStep by mutableStateOf<TutorialStep?>(null)
     /** Cinematic wave-start announcement banner (auto-dismissed in UI). */
     var waveNotice by mutableStateOf<WaveBannerNotice?>(null)
+    /** Endless: Spoils of War waiting for a choice (empty when none), and the boons taken so far. */
+    var spoilsOffer by mutableStateOf<List<com.marian1x.agesofsiege.core.Boon>>(emptyList())
+    var spoils by mutableStateOf<Map<com.marian1x.agesofsiege.core.Boon, Int>>(emptyMap())
+    /** Multi-kill or treasure shout (auto-dismissed by the UI). */
+    var callout by mutableStateOf<Callout?>(null)
+    /** Scene-change gates (null when the screen is open). */
+    var curtain by mutableStateOf<Curtain?>(null)
+    /** Campaign map progress animation (null when idle). */
+    var mapCelebration by mutableStateOf<MapCelebration?>(null)
 }
 
 /** Where a camera looks from: orbit target, distance, pitch and yaw. One per view (base / realm). */
@@ -308,6 +340,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var tutorialUpgraded = false
 
     private var noticeId = 1L
+    private var calloutId = 1L
+    private var curtainId = 1L
+    private var curtainAction: (() -> Unit)? = null
+    private var curtainSince = 0L
+    /** Shown on the next visit to the campaign map (set when a win opens new ground). */
+    private var pendingCelebration: MapCelebration? = null
+    /** Simulation times of the latest kills (multi-kill announcer) and the biggest streak shouted so far. */
+    private val killTimes = ArrayDeque<Float>()
+    private var streakShown = 0
 
     private class EnemyVisual(val model: Model, val def: EnemyDef) {
         var lastHp = Float.MAX_VALUE
@@ -487,17 +528,75 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         return realm.labelAnchor(x, y, 1.2f)
     }
 
+    /** Main menu -> campaign map, through the gates. */
+    fun enterCampaign() = withCurtain("The Campaign", Levels.chapters[profile.currentLevel().chapter - 1].first, 0xFFFFD34D) { openCampaign() }
+
     fun openCampaign() {
         hud.overlay = Overlay.NONE
         hud.briefing = null
         if (battle != null) endBattle()
         profile.refreshQuests(today())
         revealCampaignMap()
-        val i = Levels.all.indexOf(profile.currentLevel())
+        val celebration = pendingCelebration
+        pendingCelebration = null
+        val i = celebration?.fromIndex ?: Levels.all.indexOf(profile.currentLevel())
         val (x, y) = levelCell(i)
         cam.setRealmRigForCell(x, y, dist = 30f)
+        hud.mapCelebration = celebration
+        celebration?.toIndex?.let { to ->
+            // Glide along the road while it draws itself toward the new banner.
+            val (tx, ty) = levelCell(to)
+            cam.flyRealmTo(RealmView.cellCenter(tx), RealmView.cellCenter(ty), delay = 1.1f, seconds = 1.5f)
+        }
         hud.screen = Screen.CAMPAIGN
         hud.profileVersion++
+    }
+
+    fun finishMapCelebration(id: Long) {
+        val cel = hud.mapCelebration ?: return
+        if (cel.id != id) return
+        hud.mapCelebration = null
+        cel.briefAfter?.let { Levels.get(it) }?.let { if (hud.screen == Screen.CAMPAIGN && hud.overlay == Overlay.NONE) openBriefing(it) }
+    }
+
+    /** Closes the gates, runs [action] behind them (the heavy scene swap), then opens on the new scene. */
+    fun withCurtain(title: String, subtitle: String, accent: Long = 0xFFFFD34D, action: () -> Unit) {
+        if (hud.curtain != null || curtainAction != null) {
+            action()
+            return
+        }
+        curtainAction = action
+        curtainSince = System.nanoTime()
+        hud.curtain = Curtain(curtainId++, title, subtitle, accent)
+        audio.play("whoosh", 0.45f, rate = 0.75f, minGapMs = 0)
+    }
+
+    /** The UI reports the gates are shut: swap the scene now. */
+    fun curtainClosed(id: Long) {
+        if (hud.curtain?.id != id) return
+        val action = curtainAction ?: return
+        curtainAction = null
+        audio.play("wall", 0.45f, rate = 0.8f, minGapMs = 0)
+        audio.haptic(20, 90)
+        action()
+    }
+
+    fun curtainOpened(id: Long) {
+        if (hud.curtain?.id == id) hud.curtain = null
+    }
+
+    /** Never leave the player stuck behind the gates (e.g. the UI was not composed). */
+    private fun curtainWatchdog() {
+        val cur = hud.curtain ?: return
+        val age = System.nanoTime() - curtainSince
+        if (curtainAction != null && age > 2_500_000_000L) curtainClosed(cur.id)
+        if (age > 6_000_000_000L) hud.curtain = null
+    }
+
+    private fun chapterAccent(level: LevelDef): Long = when (level.chapter) {
+        1 -> 0xFFB8DB91
+        2 -> 0xFFA8D8F2
+        else -> 0xFFFFAD91
     }
 
     fun openBriefing(level: LevelDef) {
@@ -507,17 +606,31 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun perksFor(mode: LevelMode): Map<String, Int> =
-        if (mode == LevelMode.DAILY || mode == LevelMode.RACE) emptyMap() else HashMap(profile.perks)
+        if (mode == LevelMode.DAILY || mode == LevelMode.RACE || mode == LevelMode.WEEKLY) emptyMap() else HashMap(profile.perks)
 
     fun startLevel(level: LevelDef, mode: LevelMode) {
         if (!profile.modeUnlocked(level, mode)) {
             toast("Locked", 0xFFFFB0A0)
             return
         }
-        startBattle(BattleSetup(level, mode, perks = perksFor(mode)))
+        withCurtain(level.name, "${level.id} · ${mode.label}", chapterAccent(level)) {
+            startBattle(BattleSetup(level, mode, perks = perksFor(mode)))
+        }
     }
 
-    fun startDaily() = startBattle(DailyChallenge.forDay(today()))
+    fun startDaily() {
+        val setup = DailyChallenge.forDay(today())
+        withCurtain("Daily Challenge", "${setup.level.id} · ${setup.level.name}", 0xFFFFD34D) { startBattle(setup) }
+    }
+
+    /** This week's Gauntlet: same level, rule and seed for everyone, so the Spoils offers match too. */
+    fun startWeekly() {
+        val week = WeeklyGauntlet.week(today())
+        val setup = WeeklyGauntlet.forWeek(week)
+        withCurtain("Weekly Gauntlet", "${setup.level.id} · ${setup.level.name}", 0xFFFF9B5A) {
+            startBattle(setup, seed = WeeklyGauntlet.seed(week))
+        }
+    }
 
     private fun startBattle(setup: BattleSetup, seed: Long = System.nanoTime() and 0xffffff, race: RaceInfo? = null, coop: CoopInfo? = null) {
         if (battle == null && campaign.mp == null) save() // keep the realm safe
@@ -532,6 +645,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.speed = 1
         hud.toasts.clear()
         hud.summary = null
+        hud.callout = null
+        killTimes.clear()
+        streakShown = 0
         hud.overlay = Overlay.NONE
         hud.screen = Screen.GAME
         tutorialActive = setup.level.id == "1-1" && setup.mode == LevelMode.NORMAL &&
@@ -587,20 +703,34 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     fun retryBattle() {
         val b = battle ?: return
         if (b.race != null) return
-        startBattle(b.setup.copy(perks = perksFor(b.mode)))
+        if (b.mode == LevelMode.WEEKLY) return startWeekly()
+        withCurtain(b.level.name, "Once more · ${b.mode.label}", chapterAccent(b.level)) {
+            startBattle(b.setup.copy(perks = perksFor(b.mode)))
+        }
     }
 
     fun nextLevel() {
         val b = battle ?: return
         val next = Levels.next(b.level.id)
-        if (next == null || !profile.isUnlocked(next)) return openCampaign()
-        openCampaign()
-        openBriefing(next)
+        withCurtain("The Campaign", next?.let { "Onward to ${it.name}" } ?: "Victory", chapterAccent(next ?: b.level)) {
+            if (next == null || !profile.isUnlocked(next)) return@withCurtain openCampaign()
+            pendingCelebration = pendingCelebration?.copy(briefAfter = next.id)
+            openCampaign()
+            if (hud.mapCelebration == null) openBriefing(next)
+        }
     }
 
     /** Leaves the battle (to the campaign map, or the menu after a Daily/Race, or back to the party). */
     fun leaveBattle() {
         val b = battle ?: return
+        if (b.coop == null && b.race == null) {
+            val title = if (b.mode == LevelMode.DAILY || b.mode == LevelMode.WEEKLY) "Challenges" else "The Campaign"
+            withCurtain(title, Levels.chapters[b.level.chapter - 1].first, chapterAccent(b.level)) { leaveBattleNow(b) }
+        } else leaveBattleNow(b)
+    }
+
+    private fun leaveBattleNow(b: LevelBattle) {
+        if (battle !== b) return
         endBattle()
         when {
             b.coop != null -> {
@@ -613,7 +743,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 mp = null
                 hud.screen = Screen.MENU
             }
-            b.mode == LevelMode.DAILY -> {
+            b.mode == LevelMode.DAILY || b.mode == LevelMode.WEEKLY -> {
                 hud.screen = Screen.MENU
                 hud.overlay = Overlay.DAILY
             }
@@ -642,6 +772,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         b.finished = true
         val g = b.game
         val score = g.score()
+        val unlockedBefore = Levels.all.filter { profile.isUnlocked(it) }.toSet()
         val record = if (b.mode == LevelMode.RACE) null else profile.recordBattle(
             BattleResult(
                 b.level.id, b.mode, won, g.stars, score, g.wave, g.stats.kills, g.stats.shatters, g.stats.bossKills,
@@ -650,10 +781,22 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             HashMap(g.stats.killsByTower),
         )
         saveProfile()
+        pendingCelebration = null
+        if (won && b.mode == LevelMode.NORMAL && b.coop == null && record != null) {
+            val opened = Levels.all.firstOrNull { profile.isUnlocked(it) && it !in unlockedBefore }
+            if (opened != null || record.newStars > 0) {
+                pendingCelebration = MapCelebration(
+                    noticeId++, Levels.all.indexOf(b.level), opened?.let { Levels.all.indexOf(it) },
+                    stars = profile.stars(b.level.id), newStars = record.newStars,
+                    chapterOpened = opened?.chapter?.takeIf { ch -> unlockedBefore.none { it.chapter == ch } },
+                )
+            }
+        }
         val board = when (b.mode) {
             LevelMode.DAILY -> DailyChallenge.boardId(today())
             LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON -> if (won) "level-${b.level.id}-${b.mode.name.lowercase()}" else null
             LevelMode.ENDLESS -> "endless-${b.level.id}"
+            LevelMode.WEEKLY -> WeeklyGauntlet.boardId(WeeklyGauntlet.week(today()))
             LevelMode.RACE, LevelMode.COOP -> null
         }
         if (board != null) Leaderboards.submit(context, board, playerName(), score, g.stars, g.wave)
@@ -676,6 +819,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             teamNames = b.coop?.names.orEmpty(),
             mvpTowerName = mvpName,
             mvpTowerKills = mvpKills,
+            spoils = g.boons.toList(),
+            bestStreak = b.bestStreak,
         )
         if (b.race != null) mp?.raceStatus(g, force = true)
         if (won) {
@@ -1481,6 +1626,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun enemyModelName(defId: String) = when (defId) {
         "outrider", "brute", "warlord" -> defId
+        "wagon" -> "raider"
         "shieldbearer" -> "rival"
         "shaman" -> "villager_f"
         "harpy" -> "outrider"
@@ -1491,6 +1637,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun enemyExtra(defId: String): Piece? = when (defId) {
         "harpy" -> meshPiece("enemy-wings") { BattleArt.wings(this) }
         "ram" -> meshPiece("enemy-ram") { BattleArt.ram(this) }
+        "wagon" -> meshPiece("enemy-wagon") { BattleArt.wagon(this) }
         "shieldbearer" -> meshPiece("enemy-shield") { BattleArt.shield(this) }
         "shaman" -> meshPiece("enemy-staff") { BattleArt.staff(this) }
         else -> null
@@ -1697,7 +1844,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val co = b?.coop
         var timeScale = (if (inMatch) 1 else hud.speed).toFloat()
         if (b != null) {
-            if (b.intro > 0f && hud.screen == Screen.GAME) {
+            if (b.intro > 0f && hud.screen == Screen.GAME && hud.curtain == null) {
                 val k = game.keep
                 cam.introFlight(b, k.cx, k.cy, dt) { audio.play("bong", 0.5f) }
             }
@@ -1740,6 +1887,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             keepDamage(simDt)
             syncTar()
         }
+        curtainWatchdog()
+        cam.flyHold = hud.curtain != null
         cam.update(hud.screen, b, game, dt)
 
         if (r3d.showingRealm) {
@@ -2042,16 +2191,22 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             v.model.animate(anim, v.animTime)
             if (!enemyExtras.containsKey(e.id)) enemyExtra(e.def.id)?.let { enemyExtras[e.id] = it }
             enemyExtras[e.id]?.let { piece ->
-                val fwd = if (e.def.id == "ram") 0.62f else 0f
+                val fwd = if (e.def.id == "ram" || e.def.id == "wagon") 0.62f else 0f
                 val px = v.x + sin(v.yaw) * fwd
                 val pz = v.z + cos(v.yaw) * fwd
                 when (e.def.id) {
                     "harpy" -> r3d.setTransform(piece.root, v.x, lift, v.z, yaw = v.yaw, scale = scale, sy = scale * (1f + 0.4f * sin(v.animTime * 13f)))
                     "ram" -> r3d.setTransform(piece.root, px, 0f, pz, yaw = v.yaw, scale = 0.95f)
+                    "wagon" -> r3d.setTransform(piece.root, px, 0.03f * kotlin.math.abs(sin(v.animTime * 9f)), pz, yaw = v.yaw, scale = 1f)
                     else -> r3d.setTransform(piece.root, px, lift, pz, yaw = v.yaw, scale = scale)
                 }
             }
-            if (e.enraged && simulating && Random.nextFloat() < 0.15f) {
+            if (e.def.treasure && simulating && fx.freeCount(true) > 40 && Random.nextFloat() < dt * 7f) {
+                // Coins glitter on the Treasure Wagon.
+                val fx0 = v.x + sin(v.yaw) * 0.62f
+                val fz0 = v.z + cos(v.yaw) * 0.62f
+                fx.mote(fx0 + (Random.nextFloat() - 0.5f) * 0.3f, 0.62f, fz0 + (Random.nextFloat() - 0.5f) * 0.3f, Palette.GOLD, size = 0.04f, life = 0.5f, glowIntensity = 3f, rise = 0.7f)
+            } else if (e.enraged && simulating && Random.nextFloat() < 0.15f) {
                 fx.burst(v.x, 1.4f, v.z, 1, 0xFF3A2A, glow = true, speed = 0.5f, up = 1.2f, size = 0.05f, life = 0.5f, gravity = -0.5f, glowIntensity = 3f)
             } else if (e.burnTimer > 0f && simulating && fx.freeCount(true) > 45 && Random.nextFloat() < dt * 6f) {
                 fx.mote(v.x + (Random.nextFloat() - 0.5f) * 0.35f, 0.5f, v.z + (Random.nextFloat() - 0.5f) * 0.35f, 0xFF6B24, size = 0.044f, life = 0.4f, glowIntensity = 2.6f, rise = 1.1f)
@@ -2348,6 +2503,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.WaveStarted -> a.play("horn", 0.55f, minGapMs = 0)
             is GameEvent.WaveCleared -> a.play("wave_clear", 0.55f, minGapMs = 0)
+            is GameEvent.SpoilsOffered -> {
+                a.play("page", 0.7f, minGapMs = 0)
+                a.play("star", 0.55f, minGapMs = 0)
+            }
+            is GameEvent.SpoilsChosen -> {
+                a.play("confirm", 0.7f, minGapMs = 0)
+                if (ev.gold > 0) a.play("coins", 0.8f, minGapMs = 0)
+                a.haptic(30, 120)
+            }
             is GameEvent.Built -> {
                 risingIds += ev.structureId
                 val s = game.structures[ev.structureId]
@@ -2360,6 +2524,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.Specialized -> a.play("confirm", 0.7f)
             is GameEvent.Removed -> a.play("sell", 0.6f)
+            is GameEvent.TreasureSighted -> {
+                a.play("coins", 0.75f, minGapMs = 0)
+                a.play("horn", 0.35f, rate = 1.45f, minGapMs = 0)
+                a.haptic(25, 110)
+            }
+            is GameEvent.TreasureEscaped -> a.play("whoosh", 0.5f, rate = 0.8f, minGapMs = 0)
             is GameEvent.RankUp -> a.play("rank_up", 0.5f, minGapMs = 400)
             is GameEvent.VolleyCast -> a.play("whoosh", 0.6f)
             is GameEvent.VolleyImpact -> a.play("arrow_hit", 0.6f, minGapMs = 0)
@@ -2460,7 +2630,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.EnemyDied -> {
                 diedIds += ev.enemyId
                 fx.burst(ev.x, 0.4f, ev.y, 5 + ev.bounty.coerceAtMost(12), Palette.GOLD, glow = true, speed = 1.2f, up = 4.5f, size = 0.06f, life = 0.7f, glowIntensity = 2.5f)
-                floatingTexts += FloatingText(ev.x, 1.0f, ev.y, "+${ev.bounty}", 0xFFFFD34D.toInt())
+                countKill(ev)
+                if (Content.enemy(ev.defId).treasure) {
+                    fx.burst(ev.x, 0.6f, ev.y, 36, Palette.GOLD, glow = true, speed = 2.6f, up = 5.5f, size = 0.07f, life = 1.1f, gravity = 5f, glowIntensity = 3.2f)
+                    fx.shockwave(ev.x, ev.y, 2.2f, Palette.GOLD, life = 0.55f)
+                    flashLight(ev.x, 1.2f, ev.y, 1f, 0.82f, 0.32f, 0.4f, 110_000f, 6.5f)
+                    floatingTexts += FloatingText(ev.x, 1.5f, ev.y, "TREASURE! +${ev.bounty}", 0xFFFFD34D.toInt(), big = true)
+                    hud.goldPulse++
+                    toast("Treasure seized! +${ev.bounty} gold", 0xFFFFD34D)
+                    battle?.hitStop = 0.05f
+                } else floatingTexts += FloatingText(ev.x, 1.0f, ev.y, "+${ev.bounty}", 0xFFFFD34D.toInt())
                 if (ev.defId == "warlord") {
                     shake = 0.6f
                     fx.shockwave(ev.x, ev.y, 3.2f, Palette.GOLD, life = 0.65f)
@@ -2488,6 +2667,33 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.WaveCleared -> {
                 toast("Wave ${ev.wave} repelled! +${ev.reward} gold", 0xFF7CFC9A)
                 save()
+            }
+            is GameEvent.SpoilsOffered -> {
+                hud.mode = InputMode.Normal
+                hud.selected = null
+                cancelBuildPreview()
+            }
+            is GameEvent.SpoilsChosen -> {
+                val k = game.keep
+                val color = when (ev.boon.kind) {
+                    com.marian1x.agesofsiege.core.BoonKind.OFFENSE -> 0xFF8A5A
+                    com.marian1x.agesofsiege.core.BoonKind.ECONOMY -> 0xFFD34D
+                    com.marian1x.agesofsiege.core.BoonKind.DEFENSE -> 0x7ED8FF
+                    com.marian1x.agesofsiege.core.BoonKind.COMMAND -> 0xC99BFF
+                }
+                fx.shockwave(k.cx, k.cy, 3.4f, color, life = 0.6f)
+                fx.burst(k.cx, 1.6f, k.cy, 24, color, glow = true, speed = 2f, up = 3.5f, size = 0.06f, life = 0.9f, glowIntensity = 3f)
+                flashLight(k.cx, 2f, k.cy, 1f, 0.85f, 0.45f, 0.4f, 100_000f, 7f)
+                // Towers glow briefly when a tower boon lands.
+                if (ev.boon.kind == com.marian1x.agesofsiege.core.BoonKind.OFFENSE) {
+                    for (s in game.structures.values) if (s.kind == StructureKind.TOWER) fx.ring(s.cx, 0.15f, s.cy, 12, color, life = 0.5f)
+                }
+                if (ev.gold > 0) {
+                    floatingTexts += FloatingText(k.cx, 2.4f, k.cy, "+${ev.gold}", 0xFFFFD34D.toInt(), big = true)
+                    hud.goldPulse++
+                }
+                val stacks = if (ev.stacks > 1 && !ev.boon.repeatable) " ${roman(ev.stacks)}" else ""
+                toast("${ev.boon.title}$stacks claimed", 0xFFFFD34D)
             }
             is GameEvent.KeepHit -> {
                 shake = max(shake, 0.35f)
@@ -2531,6 +2737,22 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 save()
             }
             is GameEvent.Removed -> Unit
+            is GameEvent.Sold -> {
+                cachedPathsKey = ""
+                fx.burst(ev.x, 0.3f, ev.y, 12, Palette.DIRT, speed = 1.5f, up = 1.6f, size = 0.06f)
+                if (ev.gold > 0) {
+                    val text = if (ev.full) "UNDO +${ev.gold}" else "+${ev.gold}"
+                    floatingTexts += FloatingText(ev.x, 1.2f, ev.y, text, if (ev.full) 0xFF7CFC9A.toInt() else 0xFFFFD34D.toInt())
+                }
+            }
+            is GameEvent.TreasureSighted -> {
+                hud.callout = Callout(calloutId++, "TREASURE WAGON!", "Smash it before it slips away", 0xFFFFD34D)
+                fx.ring(ev.x.coerceIn(0f, game.width.toFloat()), 0.2f, ev.y.coerceIn(0f, game.height.toFloat()), 18, Palette.GOLD, speed = 2f)
+            }
+            is GameEvent.TreasureEscaped -> {
+                fx.burst(ev.x, 0.3f, ev.y, 14, Palette.DIRT, speed = 2f, up = 1.5f, size = 0.07f)
+                toast("The Treasure Wagon slipped away", 0xFFFFB070)
+            }
             is GameEvent.TroopRecruited -> {
                 val (rx, ry) = game.rallyPoint()
                 fx.burst(rx, 0.3f, ry, 12, 0x9FE3FF, glow = true, speed = 1.2f, up = 2.5f, size = 0.05f, life = 0.7f, glowIntensity = 2f)
@@ -2556,6 +2778,36 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             else -> Unit
         }
         }
+    }
+
+    /** Multi-kill announcer: three or more kills within [MULTI_KILL_WINDOW] seconds of battle time. */
+    private fun countKill(ev: GameEvent.EnemyDied) {
+        val now = game.time
+        while (killTimes.isNotEmpty() && now - killTimes.first() > MULTI_KILL_WINDOW) killTimes.removeFirst()
+        if (killTimes.isEmpty()) streakShown = 0
+        killTimes.addLast(now)
+        val n = killTimes.size
+        if (n < 3 || n <= streakShown) return
+        streakShown = n
+        battle?.let { it.bestStreak = max(it.bestStreak, n) }
+        val title = when {
+            n == 3 -> "TRIPLE KILL!"
+            n == 4 -> "QUAD KILL!"
+            n == 5 -> "PENTA KILL!"
+            n <= 7 -> "RAMPAGE!"
+            n <= 11 -> "MASSACRE!"
+            else -> "UNSTOPPABLE!"
+        }
+        val color = when {
+            n <= 3 -> 0xFFFFE066
+            n <= 5 -> 0xFFFFA640
+            else -> 0xFFFF5A4A
+        }
+        hud.callout = Callout(calloutId++, title, "$n raiders in one blow", color, level = (n - 3).coerceAtMost(5))
+        floatingTexts += FloatingText(ev.x, 1.7f, ev.y, "×$n", color.toInt(), big = true)
+        audio.play("rank_up", 0.6f, rate = 0.9f + 0.07f * min(n - 3, 6), minGapMs = 0)
+        if (n >= 5) audio.play("horn", 0.3f, rate = 1.35f, minGapMs = 0)
+        audio.haptic(18L + 5 * min(n, 10), 110 + 12 * min(n, 10))
     }
 
     private fun toast(text: String, color: Long) {
@@ -2617,6 +2869,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.galaxy = campaign.evolution.galaxy
         hud.outposts = campaign.evolution.outposts
         hud.colonyCount = campaign.evolution.colonies.size
+        if (hud.spoilsOffer != g.boonOffer) hud.spoilsOffer = g.boonOffer
+        if (hud.spoils != g.boons) hud.spoils = LinkedHashMap(g.boons)
         updateTutorialState(g)
     }
 
@@ -2737,7 +2991,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val next = Content.rankXp.firstOrNull { it > s.xp }
         return SelectedInfo(
             s.id, s.defId, name, s.kind, s.level, maxLevel, s.rank, s.xp, next, s.kills,
-            game.upgradeCost(s), s.invested * Content.SELL_REFUND, stats, nextStats, nextRange, s.specialization,
+            game.upgradeCost(s), game.sellValue(s), game.fullRefund(s), stats, nextStats, nextRange, s.specialization,
             priority = s.priority,
             support = s.kind == StructureKind.TOWER && s.towerDef.isSupport,
             specCost = game.specializationCost(),
@@ -3051,6 +3305,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.speed = when (hud.speed) { 1 -> 2; 2 -> 3; else -> 1 }
     }
 
+    /** Endless: takes one of the offered Spoils of War. */
+    fun chooseSpoils(boon: com.marian1x.agesofsiege.core.Boon) {
+        val r = act(Command.ChooseBoon(boon))
+        if (r is CommandResult.Rejected) toast(r.reason, 0xFFFFB0A0) else handleEvents(game.drainEvents())
+        refreshHud()
+    }
+
     fun togglePause() {
         hud.paused = !hud.paused
     }
@@ -3094,6 +3355,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         const val CAMPAIGN_MAP_SEED = 0x5E1A6E5L
         /** Race: kills needed to earn one raider squad to send. */
         const val RACE_KILLS_PER_SQUAD = 6
+        /** Kills this close together (battle seconds) count as one multi-kill. */
+        const val MULTI_KILL_WINDOW = 1.0f
         const val UNIT_VISUAL_SCALE = 0.8f
         const val TROOP_SCALE = 0.72f
         const val WATER_LEVEL = -0.17f

@@ -43,6 +43,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +84,8 @@ import com.marian1x.agesofsiege.game.Screen
 import com.marian1x.agesofsiege.game.UiSound
 import com.marian1x.agesofsiege.net.Leaderboards
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -156,6 +160,42 @@ fun CampaignMapScreen(c: GameController) {
         1f, 1.12f, infiniteRepeatable(tween(720, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse",
     )
     val current = profile.currentLevel()
+    // Progress show after a win: stars stamp in, the road draws itself, the new banner drops in.
+    val cel = hud.mapCelebration
+    val road = remember(cel?.id) { Animatable(if (cel?.toIndex == null) 1f else 0f) }
+    val drop = remember(cel?.id) { Animatable(if (cel?.toIndex == null) 1f else 0f) }
+    val chapterBanner = remember(cel?.id) { Animatable(0f) }
+    val stamp = remember(cel?.id) { Animatable(1f) }
+    var starsShown by remember(cel?.id) { mutableIntStateOf(cel?.let { it.stars - it.newStars } ?: 0) }
+    LaunchedEffect(cel?.id) {
+        val cl = cel ?: return@LaunchedEffect
+        snapshotFlow { hud.curtain }.first { it == null }
+        delay(350)
+        for (k in starsShown until cl.stars) {
+            starsShown = k + 1
+            UiSound.star(k)
+            c.audio.haptic(20, 80 + 40 * k)
+            stamp.snapTo(1.8f)
+            stamp.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+            delay(80)
+        }
+        if (cl.toIndex != null) {
+            delay(200)
+            c.audio.play("whoosh", 0.4f, rate = 1.2f, minGapMs = 0)
+            road.animateTo(1f, tween(1400, easing = FastOutSlowInEasing))
+            c.audio.play("horn", 0.45f, minGapMs = 0)
+            c.audio.play("star", 0.5f, minGapMs = 0)
+            launch { drop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMediumLow)) }
+            if (cl.chapterOpened != null) {
+                delay(250)
+                c.audio.play("victory", 0.5f, minGapMs = 0)
+                chapterBanner.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow))
+                delay(1700)
+                chapterBanner.animateTo(0f, tween(300))
+            } else delay(1000)
+        } else delay(500)
+        c.finishMapCelebration(cl.id)
+    }
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
@@ -176,7 +216,8 @@ fun CampaignMapScreen(c: GameController) {
                 if (!c.r3d.worldToScreen(a[0], a[1] - 1.1f, a[2], tmp)) { prev = null; continue }
                 val p = Offset(tmp[0], tmp[1])
                 prev?.let {
-                    val done = profile.stars(Levels.all[i - 1].id) > 0
+                    val drawing = cel != null && i == cel.toIndex
+                    val done = profile.stars(Levels.all[i - 1].id) > 0 && !drawing
                     drawLine(
                         Color(0x66000000), it + Offset(0f, 2f), p + Offset(0f, 2f), strokeWidth = 7f, cap = StrokeCap.Round,
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f)),
@@ -185,14 +226,29 @@ fun CampaignMapScreen(c: GameController) {
                         if (done) Color(0xE0FFD859) else Color(0x88EAE2D2), it, p, strokeWidth = 4.5f, cap = StrokeCap.Round,
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f)),
                     )
+                    if (drawing) {
+                        // The conquered road grows toward the new banner, led by a glowing spark.
+                        val head = it + (p - it) * road.value
+                        drawLine(Color(0xFFFFD859), it, head, strokeWidth = 6f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f)))
+                        if (road.value in 0.001f..0.999f) {
+                            drawCircle(Color(0x66FFD859), 16f, head)
+                            drawCircle(Color(0xFFFFF2B0), 6.5f, head)
+                        }
+                    }
+                }
+                if (cel != null && i == cel.toIndex && drop.value > 0.02f && drop.value < 0.98f) {
+                    val k = drop.value.coerceIn(0f, 1f)
+                    drawCircle(Color(0xFFFFD859).copy(alpha = (1f - k) * 0.8f), 18f + 120f * k, p, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5f * (1f - k) + 1f))
                 }
                 prev = p
             }
         }
         for ((i, level) in Levels.all.withIndex()) {
-            val unlocked = profile.isUnlocked(level)
-            val stars = profile.stars(level.id)
-            val isCurrent = level === current && unlocked
+            val revealing = cel != null && i == cel.toIndex
+            val unlocked = profile.isUnlocked(level) && !(revealing && road.value < 1f)
+            val stamping = cel != null && i == cel.fromIndex
+            val stars = if (stamping) starsShown else profile.stars(level.id)
+            val isCurrent = level === current && unlocked && cel == null
             Column(
                 Modifier
                     .offset {
@@ -203,6 +259,15 @@ fun CampaignMapScreen(c: GameController) {
                     }
                     .width(74.dp)
                     .scale(if (isCurrent) pulse else 1f)
+                    .graphicsLayer {
+                        if (revealing && unlocked) {
+                            val k = drop.value
+                            translationY = -(1f - k) * 90.dp.toPx()
+                            alpha = (k * 2.5f).coerceIn(0f, 1f)
+                            scaleX = 0.8f + 0.2f * k
+                            scaleY = 0.8f + 0.2f * k
+                        }
+                    }
                     .clickable {
                         if (unlocked) c.openBriefing(level) else {
                             UiSound.audio?.play("error", 0.5f)
@@ -235,7 +300,7 @@ fun CampaignMapScreen(c: GameController) {
                 }
                 if (unlocked) {
                     Spacer(Modifier.height(2.dp))
-                    Stars(stars, 13)
+                    Box(Modifier.scale(if (stamping) stamp.value else 1f)) { Stars(stars, 13) }
                 }
                 if (isCurrent) {
                     Spacer(Modifier.height(2.dp))
@@ -254,6 +319,33 @@ fun CampaignMapScreen(c: GameController) {
                             .border(0.75.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
+                }
+            }
+        }
+        val opened = cel?.chapterOpened
+        if (opened != null && chapterBanner.value > 0.01f) {
+            Panel(
+                Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer {
+                        val k = chapterBanner.value
+                        scaleX = 0.5f + 0.5f * k
+                        scaleY = 0.5f + 0.5f * k
+                        alpha = k.coerceIn(0f, 1f)
+                    },
+                accent = Gold,
+                cornerRadius = 16.dp,
+            ) {
+                Column(Modifier.padding(horizontal = 26.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("CHAPTER $opened UNLOCKED", color = Gold, fontFamily = GameFont, fontSize = 15.sp)
+                    Text(
+                        Levels.chapters[opened - 1].first.uppercase(),
+                        color = GoldLight,
+                        fontFamily = GameFont,
+                        fontSize = 30.sp,
+                        style = androidx.compose.ui.text.TextStyle(shadow = TitleShadow),
+                    )
+                    Text(Levels.chapters[opened - 1].second, color = TextDim, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -419,7 +511,8 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
             }
             LevelMode.HEROIC -> "Tougher, faster raiders. Win for +2 Glory. Requires 3 stars."
             LevelMode.IRON -> "One leak ends the battle. Win for +3 Glory. Requires 3 stars."
-            LevelMode.ENDLESS -> "Hold as long as you can. Best wave ${record?.endlessBest ?: 0}. Requires a win."
+            LevelMode.ENDLESS -> "Hold as long as you can. Every ${com.marian1x.agesofsiege.core.Spoils.EVERY} waves, choose a boon from the Spoils of War. " +
+                "Best wave ${record?.endlessBest ?: 0}. Requires a win."
             else -> ""
         }
         Text(modeText, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
@@ -513,7 +606,7 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
         score.animateTo(s.score.toFloat(), tween(900, easing = FastOutSlowInEasing))
     }
     val title = when {
-        s.mode == LevelMode.ENDLESS -> "Held for ${s.wave - 1} Waves"
+        s.mode.endless -> "Held for ${s.wave - 1} Waves"
         s.race != null -> if (s.race.youWon) "RACE WON!" else if (s.won) "VICTORY" else "DEFEAT"
         s.won -> "VICTORY!"
         else -> "THE KEEP HAS FALLEN"
@@ -526,7 +619,7 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
                 if (s.hasNext) MenuButton("CONTINUE", Modifier.weight(1f), primary = true, icon = GameIcon.CHEVRON_RIGHT) { c.nextLevel() }
                 val back = when {
                     s.mode == LevelMode.COOP -> "BACK TO PARTY"
-                    s.race != null || s.mode == LevelMode.DAILY -> "DONE"
+                    s.race != null || s.mode == LevelMode.DAILY || s.mode == LevelMode.WEEKLY -> "DONE"
                     else -> "MAP"
                 }
                 MenuButton(back, Modifier.weight(1f), primary = s.mode == LevelMode.COOP) { c.leaveBattle() }
@@ -543,7 +636,7 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
                 }
             }
         }
-        if (s.mode != LevelMode.ENDLESS && s.won) {
+        if (!s.mode.endless && s.won) {
             val sparklePhase by rememberInfiniteTransition(label = "victorySpark").animateFloat(
                 0f, 1f,
                 infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Restart),
@@ -584,8 +677,8 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
             }
         }
         val leakText = when {
-            !s.won && s.mode != LevelMode.ENDLESS -> "Wave ${s.wave}${if (s.totalWaves > 0) " of ${s.totalWaves}" else ""}. ${s.leaks} raiders broke through."
-            s.mode == LevelMode.ENDLESS -> "${s.kills} raiders defeated."
+            !s.won && !s.mode.endless -> "Wave ${s.wave}${if (s.totalWaves > 0) " of ${s.totalWaves}" else ""}. ${s.leaks} raiders broke through."
+            s.mode.endless -> "${s.kills} raiders defeated."
             s.stars == 3 -> "Flawless — not a single raider reached the Keep!"
             s.stars == 2 -> "${s.leaks} raider${if (s.leaks == 1) "" else "s"} got through. Stop them all for 3 stars!"
             else -> "${s.leaks} raiders got through. Allow at most ${s.twoStarLeaks} for 2 stars."
@@ -611,6 +704,14 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
                 Text("${s.mvpTowerKills} kills", color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
             }
         }
+        if (s.bestStreak >= 3) {
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                VectorIcon(GameIcon.BOLT, color = Color(0xFFFFA640), size = 15.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Best multi-kill: ${s.bestStreak} raiders in one blow", color = Color(0xFFFFC27A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (s.mode.endless) SpoilsSummary(s.spoils)
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Score ", color = TextDim, fontSize = 14.sp)
@@ -820,7 +921,7 @@ fun DailyDialog(c: GameController) {
             delay(1000)
         }
     }
-    GameDialog("Daily Challenge", width = 520, onClose = { c.hud.overlay = Overlay.NONE }) {
+    GameDialog("Daily & Weekly", width = 520, onClose = { c.hud.overlay = Overlay.NONE }) {
         Text("Everyone gets the same battle today. No perks — pure skill.", color = TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         Text("${setup.level.id} · ${setup.level.name}", color = GoldLight, fontFamily = GameFont, fontSize = 20.sp)
@@ -850,6 +951,8 @@ fun DailyDialog(c: GameController) {
             MenuButton("RANKING", Modifier.weight(1f), icon = GameIcon.TROPHY) { c.openLeaderboard(DailyChallenge.boardId(day), "Daily Challenge") }
             MenuButton(if (best != null) "TRY AGAIN" else "PLAY", Modifier.weight(2f), primary = true, icon = GameIcon.PLAY) { c.startDaily() }
         }
+        Spacer(Modifier.height(12.dp))
+        WeeklyGauntletCard(c)
     }
 }
 
@@ -911,7 +1014,7 @@ fun LeaderboardDialog(c: GameController) {
 
 @Composable
 fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
-    val entries = remember { Content.enemies.filter { it.id != "rival" } }
+    val entries = remember { Content.enemies.filter { it.id != "rival" && !it.treasure } }
     var selectedId by remember(initialEnemyId) {
         mutableStateOf(if (entries.any { it.id == initialEnemyId }) initialEnemyId else entries.first().id)
     }

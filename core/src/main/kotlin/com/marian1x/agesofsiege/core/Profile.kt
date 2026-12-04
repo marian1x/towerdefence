@@ -95,6 +95,8 @@ class PlayerProfile(
     val daily: MutableMap<Long, Int> = mutableMapOf(),
     var dailyStreak: Int = 0,
     var lastDailyDay: Long = -1,
+    /** Best Weekly Gauntlet score per week ([WeeklyGauntlet.week]). */
+    val weekly: MutableMap<Long, Int> = mutableMapOf(),
     /** Kills per tower type over all battles (unlocks gilded tower trims). */
     val towerKills: MutableMap<String, Int> = mutableMapOf(),
     /** True once the player completed or skipped the Level 1-1 interactive tutorial. */
@@ -198,7 +200,7 @@ class PlayerProfile(
         LevelMode.NORMAL -> isUnlocked(level)
         LevelMode.HEROIC, LevelMode.IRON -> stars(level.id) >= 3
         LevelMode.ENDLESS -> stars(level.id) >= 1
-        LevelMode.DAILY, LevelMode.RACE, LevelMode.COOP -> true
+        LevelMode.DAILY, LevelMode.RACE, LevelMode.COOP, LevelMode.WEEKLY -> true
     }
 
     /** The first level that still needs winning (or the last one). */
@@ -269,6 +271,14 @@ class PlayerProfile(
                 if (lastDailyDay != r.day) {
                     dailyStreak = if (lastDailyDay == r.day - 1) dailyStreak + 1 else 1
                     lastDailyDay = r.day
+                }
+            }
+            LevelMode.WEEKLY -> {
+                val week = WeeklyGauntlet.week(r.day)
+                val prev = weekly[week]
+                if (prev == null || r.score > prev) {
+                    weekly[week] = r.score
+                    newBest = true
                 }
             }
             LevelMode.RACE, LevelMode.COOP -> Unit
