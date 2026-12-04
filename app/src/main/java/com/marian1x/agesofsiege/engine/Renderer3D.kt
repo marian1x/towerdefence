@@ -67,6 +67,10 @@ class Renderer3D(context: Context) {
     lateinit var glowMaterial: Material
     lateinit var ghostMaterial: Material
     lateinit var waterMaterial: Material
+    /** Transparent ground detail: grass patches, dry spots, worn edges and speckles (flowers, leaves, embers). */
+    lateinit var terrainMaterial: Material
+    /** Vertex-colored grass, reeds and flowers that sway in the wind. */
+    lateinit var foliageMaterial: Material
     /** Shared instance for static scenery (white tint, no flash). */
     val defaultLit: MaterialInstance
     /** Shared instance for ocean & pond water (biome-updated per chapter). */
@@ -116,6 +120,7 @@ class Renderer3D(context: Context) {
 
         buildMaterials()
         buildWaterMaterial()
+        buildTerrainMaterials()
         MaterialBuilder.shutdown()
         defaultLit = litInstance(0xFFFFFF)
         waterInstance = waterMaterial.createInstance()
@@ -396,6 +401,115 @@ class Renderer3D(context: Context) {
         )
     }
 
+    private fun buildTerrainMaterials() {
+        terrainMaterial = compile(
+            MaterialBuilder()
+                .name("terrainDetail")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .variable(MaterialBuilder.Variable.CUSTOM0, "pos")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "grassDark")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "grassLight")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "dry")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "wear")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "speckA")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "speckB")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "detail")
+                .shading(MaterialBuilder.Shading.LIT)
+                .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
+                .depthWrite(false)
+                .materialVertex(
+                    """
+                    void materialVertex(inout MaterialVertexInputs material) {
+                        material.pos = getPosition();
+                    }
+                    """.trimIndent()
+                )
+                .material(
+                    """
+                    highp float hash2(highp vec2 p) {
+                        p = fract(p * vec2(0.1031, 0.1030));
+                        p += dot(p, p.yx + 33.33);
+                        return fract((p.x + p.y) * p.x);
+                    }
+                    float vnoise(highp vec2 p) {
+                        highp vec2 i = floor(p);
+                        vec2 f = fract(p);
+                        vec2 u = f * f * (3.0 - 2.0 * f);
+                        return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
+                                   mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+                    }
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        highp vec2 p = variable_pos.xz;
+                        vec4 d = materialParams.detail;
+                        float big = vnoise(p * 0.27) * 0.62 + vnoise(p * 0.81 + 5.3) * 0.38;
+                        float fine = vnoise(p * 3.3 + 1.7);
+                        vec3 col = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, smoothstep(0.22, 0.78, big));
+                        float dryMask = smoothstep(0.6, 0.82, vnoise(p * 0.43 + 17.0)) * materialParams.dry.a;
+                        col = mix(col, materialParams.dry.rgb, dryMask);
+                        col *= 0.88 + 0.24 * fine;
+                        vec4 v = getColor();
+                        col = mix(col, materialParams.wear.rgb, v.r * materialParams.wear.a);
+                        // Speckles: flowers, fallen leaves, pebbles or embers, one per lucky cell.
+                        highp vec2 cp = p * 6.0;
+                        highp vec2 cell = floor(cp);
+                        float h = hash2(cell + 0.37);
+                        vec2 off = vec2(hash2(cell + 3.1), hash2(cell + 7.7)) - 0.5;
+                        float speck = step(h, d.x) * smoothstep(0.15, 0.07, length(fract(cp) - 0.5 - off * 0.55));
+                        vec3 sc = mix(materialParams.speckA.rgb, materialParams.speckB.rgb, step(0.5, hash2(cell + 11.0)));
+                        col = mix(col, sc, speck);
+                        float a = clamp(d.y + 0.35 * abs(big - 0.5) * 2.0 + dryMask * 0.35 + v.r * 0.45 + speck, 0.0, 1.0) * v.g;
+                        col *= materialParams.tint.rgb;
+                        material.baseColor = vec4(col * a, a);
+                        material.roughness = 0.92;
+                        material.metallic = 0.0;
+                        material.reflectance = 0.25;
+                        material.emissive = vec4(sc * speck * d.z * v.g, 0.0);
+                    }
+                    """.trimIndent()
+                )
+        )
+        foliageMaterial = compile(
+            MaterialBuilder()
+                .name("foliage")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "wind")
+                .shading(MaterialBuilder.Shading.LIT)
+                .doubleSided(false)
+                .materialVertex(
+                    """
+                    void materialVertex(inout MaterialVertexInputs material) {
+                        vec3 p = getPosition().xyz;
+                        float t = getUserTime().x;
+                        float bend = clamp(p.y * 3.2, 0.0, 1.4);
+                        bend *= bend;
+                        float gust = sin(t * 0.55 + p.x * 0.21 - p.z * 0.13) * 0.5 + 0.5;
+                        float w = sin(t * 1.9 + p.x * 1.1 + p.z * 0.7) * 0.65 + sin(t * 3.3 + p.x * 2.7 - p.z * 1.9) * 0.2;
+                        float s = materialParams.wind * bend * (0.35 + 0.65 * gust);
+                        material.worldPosition.x += (w * 0.05 + 0.03 * gust) * s;
+                        material.worldPosition.z += w * 0.032 * s;
+                    }
+                    """.trimIndent()
+                )
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        vec3 c = getColor().rgb * materialParams.tint.rgb;
+                        material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
+                        material.roughness = 0.85;
+                        material.metallic = 0.0;
+                        material.reflectance = 0.3;
+                    }
+                    """.trimIndent()
+                )
+        )
+    }
+
     fun applyWaterBiome(deep: FloatArray, shallow: FloatArray, foam: FloatArray, emissive: Float = 0f) {
         waterInstance.setParameter("deepColor", deep[0], deep[1], deep[2], 1f)
         waterInstance.setParameter("shallowColor", shallow[0], shallow[1], shallow[2], 1f)
@@ -407,8 +521,10 @@ class Renderer3D(context: Context) {
             tri(0f, 0f, 0f, 0.05f, 0f, 0f, 0f, 0f, 0.05f, Palette.WHITE)
         }
         val m = upload(tri)
-        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial)) {
+        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, terrainMaterial, foliageMaterial)) {
             val mi = litInstance(Palette.WHITE, mat, alpha = if (mat === ghostMaterial) 0.01f else 1f)
+            if (mat === terrainMaterial) TerrainArt.applyStyle(mi, TerrainArt.style(com.marian1x.agesofsiege.core.LevelTheme.MEADOW))
+            if (mat === foliageMaterial) mi.setParameter("wind", 1f)
             val e = createRenderable(m, mi, shadows = false)
             setTransform(e, camTargetX, -2.5f, camTargetZ, scale = 0.02f)
             scene.addEntity(e)
@@ -635,6 +751,12 @@ class Renderer3D(context: Context) {
         engine.transformManager.create(e)
         entities += e
         return e
+    }
+
+    /** Coarse draw order among transparent renderables: 0 draws first (under everything), 7 last. */
+    fun setPriority(e: Int, priority: Int) {
+        val rm = engine.renderableManager
+        if (rm.hasComponent(e)) rm.setPriority(rm.getInstance(e), priority.coerceIn(0, 7))
     }
 
     fun setTransform(e: Int, x: Float, y: Float, z: Float, yaw: Float = 0f, scale: Float = 1f, pitch: Float = 0f, sy: Float = scale) {

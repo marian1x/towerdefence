@@ -1,0 +1,385 @@
+package com.marian1x.agesofsiege.engine
+
+import com.google.android.filament.MaterialInstance
+import com.marian1x.agesofsiege.core.Era
+import com.marian1x.agesofsiege.core.LevelTheme
+import com.marian1x.agesofsiege.core.Tile
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+/**
+ * A living battlefield, built procedurally per biome: a transparent detail layer over the ground
+ * (patches, dry spots, worn road edges, speckles) and one merged mesh of grass tufts and props
+ * that sway in the wind (see [Renderer3D.foliageMaterial]).
+ */
+internal object TerrainArt {
+    enum class Props { FLOWERS, LEAVES, SNOW, REEDS, EMBERS }
+
+    class Style(
+        val grassDark: Int,
+        val grassLight: Int,
+        val dry: Int,
+        val dryAmount: Float,
+        val wear: Int,
+        val wearAmount: Float,
+        val speckA: Int,
+        val speckB: Int,
+        /** Share of 1/6-tile cells with a speckle. */
+        val speckDensity: Float,
+        /** Base opacity of the detail layer. */
+        val opacity: Float,
+        /** Speckles glow (embers). */
+        val speckGlow: Float = 0f,
+        val tufts: IntArray,
+        val tuftsPerTile: Float,
+        val tuftHeight: Float,
+        val pebble: Int,
+        val props: Props,
+        val wind: Float = 1f,
+    )
+
+    fun style(theme: LevelTheme): Style = when (theme) {
+        LevelTheme.MEADOW -> Style(
+            0x3F8A33, 0x8CC95A, 0xC2B064, 0.45f, 0x8A6A44, 0.8f, 0xF6F2E4, 0xF3C94A, 0.05f, 0.34f,
+            tufts = intArrayOf(0x3F7F2C, 0x56A03A, 0x6DB447), tuftsPerTile = 3.2f, tuftHeight = 0.2f,
+            pebble = 0xA9A7A0, props = Props.FLOWERS,
+        )
+        LevelTheme.AUTUMN -> Style(
+            0x7E7430, 0xC29A40, 0xB4642C, 0.55f, 0x7A5434, 0.8f, 0xD6522A, 0xE9A63B, 0.09f, 0.4f,
+            tufts = intArrayOf(0x8F7A30, 0xB58E3A, 0x7A6A2A), tuftsPerTile = 2.6f, tuftHeight = 0.22f,
+            pebble = 0xA39A8C, props = Props.LEAVES,
+        )
+        LevelTheme.FROST -> Style(
+            0xB9CCDD, 0xF6FAFE, 0x8C9DB0, 0.3f, 0x7F8C99, 0.7f, 0xFFFFFF, 0xCFE3F6, 0.05f, 0.52f,
+            tufts = intArrayOf(0x6F8C74, 0x8AA68C, 0xA9BFAA), tuftsPerTile = 1.1f, tuftHeight = 0.15f,
+            pebble = 0x8E99A6, props = Props.SNOW, wind = 0.45f,
+        )
+        LevelTheme.NIGHT -> Style(
+            0x244A38, 0x4A7A58, 0x5A665A, 0.3f, 0x4A4652, 0.75f, 0x9FC8FF, 0xE6DEFF, 0.035f, 0.36f,
+            speckGlow = 0.6f,
+            tufts = intArrayOf(0x34604A, 0x46765A, 0x2C5040), tuftsPerTile = 2.8f, tuftHeight = 0.2f,
+            pebble = 0x7C7E8A, props = Props.FLOWERS,
+        )
+        LevelTheme.MARSH -> Style(
+            0x435A2A, 0x788A42, 0x55442C, 0.6f, 0x4A3C28, 0.85f, 0xC9D46A, 0x8FB04A, 0.04f, 0.42f,
+            tufts = intArrayOf(0x56722F, 0x6F8C3C, 0x465E26), tuftsPerTile = 3f, tuftHeight = 0.26f,
+            pebble = 0x7D7660, props = Props.REEDS, wind = 0.8f,
+        )
+        LevelTheme.EMBER -> Style(
+            0x342824, 0x5C483C, 0x221A17, 0.65f, 0x2C221E, 0.85f, 0xFF7A2A, 0xFFB24A, 0.035f, 0.46f,
+            speckGlow = 2.2f,
+            tufts = intArrayOf(0x5A4834, 0x6E5A3C, 0x4A3A2A), tuftsPerTile = 1.4f, tuftHeight = 0.16f,
+            pebble = 0x4A403C, props = Props.EMBERS, wind = 0.6f,
+        )
+    }
+
+    /** Offline Evolution base: the land changes a little with the era. */
+    fun style(era: Era): Style = when (era) {
+        Era.MEDIEVAL, Era.MODERN -> style(LevelTheme.MEADOW)
+        Era.GUNPOWDER -> style(LevelTheme.MEADOW).let {
+            Style(it.grassDark, 0x9FC25A, it.dry, 0.6f, it.wear, it.wearAmount, it.speckA, it.speckB, 0.04f, it.opacity,
+                tufts = it.tufts, tuftsPerTile = it.tuftsPerTile, tuftHeight = it.tuftHeight, pebble = it.pebble, props = it.props)
+        }
+        Era.INDUSTRIAL -> Style(
+            0x4E6A3E, 0x7E8E5E, 0x8A8270, 0.6f, 0x5E5648, 0.85f, 0x9A9A92, 0x6E6E68, 0.06f, 0.42f,
+            tufts = intArrayOf(0x4E6E38, 0x627E46), tuftsPerTile = 2f, tuftHeight = 0.18f,
+            pebble = 0x77767A, props = Props.FLOWERS,
+        )
+        Era.CYBERPUNK -> style(LevelTheme.NIGHT).let {
+            Style(it.grassDark, it.grassLight, it.dry, it.dryAmount, it.wear, it.wearAmount, 0xFF4FD8, 0x4FE8FF, 0.04f, it.opacity,
+                speckGlow = 2.4f, tufts = it.tufts, tuftsPerTile = it.tuftsPerTile, tuftHeight = it.tuftHeight,
+                pebble = it.pebble, props = Props.FLOWERS)
+        }
+    }
+
+    private fun lin(c: Int, a: Float, mi: MaterialInstance, name: String) {
+        mi.setParameter(
+            name,
+            MeshBuilder.srgbToLinear(c shr 16 and 0xff),
+            MeshBuilder.srgbToLinear(c shr 8 and 0xff),
+            MeshBuilder.srgbToLinear(c and 0xff),
+            a,
+        )
+    }
+
+    fun applyStyle(mi: MaterialInstance, s: Style) {
+        lin(s.grassDark, 1f, mi, "grassDark")
+        lin(s.grassLight, 1f, mi, "grassLight")
+        lin(s.dry, s.dryAmount, mi, "dry")
+        lin(s.wear, s.wearAmount, mi, "wear")
+        lin(s.speckA, 1f, mi, "speckA")
+        lin(s.speckB, 1f, mi, "speckB")
+        mi.setParameter("detail", s.speckDensity, s.opacity, s.speckGlow, 0f)
+    }
+
+    /** Vertex color whose *linear* channels are [r] and [g] (the upload converts sRGB to linear). */
+    private fun linearColor(r: Float, g: Float): Int {
+        fun enc(v: Float) = (v.coerceIn(0f, 1f).pow(1f / 2.2f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return (enc(r) shl 16) or (enc(g) shl 8)
+    }
+
+    /**
+     * The detail layer: a grid over the battlefield plus a margin. Red = worn ground near roads and gates,
+     * green = opacity (fades out at the island's edge).
+     */
+    fun overlay(b: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int, gates: List<Pair<Int, Int>>, margin: Float = 1.6f) {
+        val sub = 2
+        val x0 = -margin
+        val z0 = -margin
+        val nx = ((w + 2 * margin) * sub).toInt()
+        val nz = ((h + 2 * margin) * sub).toInt()
+        val step = 1f / sub
+        // Distance (in tiles) to the nearest road or gate, for worn edges.
+        val roadDist = FloatArray((nx + 1) * (nz + 1)) { 9f }
+        val roads = ArrayList<Pair<Int, Int>>()
+        for (y in 0 until h) for (x in 0 until w) if (tiles[y * w + x] == Tile.ROAD) roads += x to y
+        roads += gates
+        for (j in 0..nz) for (i in 0..nx) {
+            val px = x0 + i * step
+            val pz = z0 + j * step
+            var best = 9f
+            for ((rx, ry) in roads) {
+                val dx = max(abs(px - (rx + 0.5f)) - 0.5f, 0f)
+                val dz = max(abs(pz - (ry + 0.5f)) - 0.5f, 0f)
+                val d = sqrt(dx * dx + dz * dz)
+                if (d < best) best = d
+            }
+            roadDist[j * (nx + 1) + i] = best
+        }
+        fun color(i: Int, j: Int): Int {
+            val px = x0 + i * step
+            val pz = z0 + j * step
+            val edge = min(min(px - x0, (w + margin) - px), min(pz - z0, (h + margin) - pz))
+            val fade = (edge / 0.9f).coerceIn(0f, 1f)
+            val d = roadDist[j * (nx + 1) + i]
+            val wear = ((0.55f - d) / 0.55f).coerceIn(0f, 1f)
+            return linearColor(wear, fade)
+        }
+        val y = 0.006f
+        for (j in 0 until nz) for (i in 0 until nx) {
+            val ax = x0 + i * step
+            val az = z0 + j * step
+            val c00 = color(i, j); val c10 = color(i + 1, j); val c11 = color(i + 1, j + 1); val c01 = color(i, j + 1)
+            b.triUp(ax, y, az + step, ax + step, y, az + step, ax + step, y, az, c01, c11, c10)
+            b.triUp(ax, y, az + step, ax + step, y, az, ax, y, az, c01, c10, c00)
+        }
+    }
+
+    private fun grassy(tiles: Array<Tile>, w: Int, h: Int, x: Int, y: Int, gates: List<Pair<Int, Int>>): Boolean {
+        val cx = x.coerceIn(0, w - 1)
+        val cy = y.coerceIn(0, h - 1)
+        // Gates and the road stub leading out of them stay clear.
+        if (gates.any { it.first == cx && it.second == cy }) return false
+        if (x < 0 || y < 0 || x >= w || y >= h) return true // the margin around the field
+        return tiles[y * w + x] == Tile.GRASS
+    }
+
+    private fun shade(c: Int, f: Float): Int = MeshBuilder.mix(0x000000, c, f)
+
+    /** One tuft: a fan of blades leaning outward, darker at the root. */
+    private fun MeshBuilder.tuft(x: Float, z: Float, rnd: Random, s: Style, height: Float) {
+        val blades = 3 + rnd.nextInt(3)
+        val base = s.tufts[rnd.nextInt(s.tufts.size)]
+        val rot = rnd.nextFloat() * 6.283f
+        for (k in 0 until blades) {
+            val a = rot + k * 6.283f / blades + rnd.nextFloat() * 0.5f
+            val ca = cos(a)
+            val sa = sin(a)
+            val hgt = height * (0.6f + rnd.nextFloat() * 0.6f)
+            val lean = hgt * (0.25f + rnd.nextFloat() * 0.35f)
+            val wid = 0.028f + rnd.nextFloat() * 0.018f
+            val tip = MeshBuilder.mix(base, 0xFFFFFF, 0.22f + rnd.nextFloat() * 0.14f)
+            triUp(
+                x - sa * wid, 0.004f, z + ca * wid,
+                x + sa * wid, 0.004f, z - ca * wid,
+                x + ca * lean, hgt, z + sa * lean,
+                shade(base, 0.8f), shade(base, 0.8f), tip, twoSided = true,
+            )
+        }
+    }
+
+    private fun MeshBuilder.flower(x: Float, z: Float, rnd: Random, petal: Int, height: Float) {
+        val stem = 0x4E8A34
+        val hgt = height * (0.8f + rnd.nextFloat() * 0.5f)
+        triUp(x - 0.01f, 0.004f, z, x + 0.01f, 0.004f, z, x, hgt, z, stem, stem, stem, twoSided = true)
+        val r = 0.04f
+        for (k in 0 until 4) {
+            val a = k * 1.5708f + rnd.nextFloat() * 0.3f
+            triUp(x, hgt, z, x + cos(a) * r, hgt + 0.004f, z + sin(a) * r, x + cos(a + 0.9f) * r, hgt + 0.004f, z + sin(a + 0.9f) * r, 0xFFF2A0, petal, petal, twoSided = true)
+        }
+    }
+
+    private fun MeshBuilder.pebble(x: Float, z: Float, rnd: Random, c: Int) {
+        push {
+            translate(x, 0.008f, z)
+            rotateY(rnd.nextFloat() * 6.28f)
+            ico(0.028f + rnd.nextFloat() * 0.03f, MeshBuilder.mix(c, 0xFFFFFF, rnd.nextFloat() * 0.15f), 0, jitter = 0.25f, seed = rnd.nextInt(), squashY = 0.55f)
+        }
+    }
+
+    private fun MeshBuilder.leaf(x: Float, z: Float, rnd: Random) {
+        val colors = intArrayOf(0xD6522A, 0xE9A63B, 0xB8402A, 0xF0C24A, 0x9A5A2A)
+        val c = colors[rnd.nextInt(colors.size)]
+        val a = rnd.nextFloat() * 6.28f
+        val l = 0.05f + rnd.nextFloat() * 0.03f
+        val ca = cos(a) * l
+        val sa = sin(a) * l
+        val y = 0.009f + rnd.nextFloat() * 0.004f
+        triUp(x - ca, y, z - sa, x - sa * 0.5f, y + 0.006f, z + ca * 0.5f, x + ca, y, z + sa, c, c, shade(c, 0.85f), twoSided = true)
+        triUp(x - ca, y, z - sa, x + ca, y, z + sa, x + sa * 0.5f, y + 0.006f, z - ca * 0.5f, c, shade(c, 0.85f), c, twoSided = true)
+    }
+
+    private fun MeshBuilder.snowMound(x: Float, z: Float, rnd: Random) {
+        push {
+            translate(x, 0f, z)
+            ico(0.12f + rnd.nextFloat() * 0.14f, 0xF4F8FC, 1, jitter = 0.18f, seed = rnd.nextInt(), squashY = 0.28f)
+        }
+    }
+
+    private fun MeshBuilder.reed(x: Float, z: Float, rnd: Random) {
+        val stem = intArrayOf(0x6F8C3C, 0x8A9A4A, 0x5E7A30)[rnd.nextInt(3)]
+        val hgt = 0.34f + rnd.nextFloat() * 0.22f
+        val lean = rnd.nextFloat() * 0.06f
+        triUp(x - 0.014f, 0.004f, z, x + 0.014f, 0.004f, z, x + lean, hgt, z, shade(stem, 0.8f), shade(stem, 0.8f), stem, twoSided = true)
+        triUp(x, 0.004f, z - 0.014f, x, 0.004f, z + 0.014f, x + lean, hgt, z, shade(stem, 0.8f), shade(stem, 0.8f), stem, twoSided = true)
+        if (rnd.nextFloat() < 0.55f) {
+            // Cattail head.
+            val c = 0x6A4528
+            val y0 = hgt * 0.72f
+            val tx = x + lean * 0.72f
+            triUp(tx - 0.018f, y0, z, tx + 0.018f, y0, z, tx, y0 + 0.09f, z, c, c, c, twoSided = true)
+            triUp(tx, y0, z - 0.018f, tx, y0, z + 0.018f, tx, y0 + 0.09f, z, c, c, c, twoSided = true)
+        }
+    }
+
+    /**
+     * Grass tufts and biome props over every free grass tile (and the margin), merged into one mesh.
+     * [occupied] tiles (trees, rocks) get none. [density] scales the amount (Low quality halves it).
+     */
+    fun foliage(
+        b: MeshBuilder, solids: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int, gates: List<Pair<Int, Int>>, s: Style, seed: Int,
+        density: Float, margin: Int = 1,
+    ) {
+        val rnd = Random(seed)
+        for (y in -margin until h + margin) for (x in -margin until w + margin) {
+            if (!grassy(tiles, w, h, x, y, gates)) continue
+            val nearWater = (-1..1).any { dy -> (-1..1).any { dx ->
+                val tx = x + dx; val ty = y + dy
+                tx in 0 until w && ty in 0 until h && tiles[ty * w + tx] == Tile.WATER
+            } }
+            val nearRoad = (-1..1).any { dy -> (-1..1).any { dx ->
+                val tx = x + dx; val ty = y + dy
+                tx in 0 until w && ty in 0 until h && tiles[ty * w + tx] == Tile.ROAD
+            } }
+            // More grass along edges of roads and water, as in real fields.
+            var n = s.tuftsPerTile * density * (if (nearRoad || nearWater) 1.35f else 1f)
+            while (n > 0f) {
+                if (n < 1f && rnd.nextFloat() > n) break
+                n -= 1f
+                b.tuft(x + 0.08f + rnd.nextFloat() * 0.84f, y + 0.08f + rnd.nextFloat() * 0.84f, rnd, s, s.tuftHeight)
+            }
+            if (rnd.nextFloat() < 0.28f * density) solids.pebble(x + rnd.nextFloat(), y + rnd.nextFloat(), rnd, s.pebble)
+            when (s.props) {
+                Props.FLOWERS -> {
+                    if (rnd.nextFloat() < 0.45f * density) {
+                        val petal = if (rnd.nextBoolean()) s.speckA else s.speckB
+                        repeat(1 + rnd.nextInt(3)) {
+                            b.flower(x + 0.15f + rnd.nextFloat() * 0.7f, y + 0.15f + rnd.nextFloat() * 0.7f, rnd, petal, s.tuftHeight * 0.9f)
+                        }
+                    }
+                }
+                Props.LEAVES -> repeat((rnd.nextFloat() * 3.2f * density).toInt()) {
+                    b.leaf(x + rnd.nextFloat(), y + rnd.nextFloat(), rnd)
+                }
+                Props.SNOW -> if (rnd.nextFloat() < 0.22f * density) solids.snowMound(x + 0.2f + rnd.nextFloat() * 0.6f, y + 0.2f + rnd.nextFloat() * 0.6f, rnd)
+                Props.REEDS -> {
+                    val chance = if (nearWater) 0.9f else 0.18f
+                    if (rnd.nextFloat() < chance * density) repeat(2 + rnd.nextInt(4)) {
+                        b.reed(x + 0.1f + rnd.nextFloat() * 0.8f, y + 0.1f + rnd.nextFloat() * 0.8f, rnd)
+                    }
+                }
+                Props.EMBERS -> Unit // glowing specks are a separate unlit mesh (see [embers])
+            }
+        }
+    }
+
+    /** Glowing coals scattered over the Ashen Marches (drawn with the unlit glow material). */
+    fun embers(b: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int, gates: List<Pair<Int, Int>>, seed: Int, density: Float) {
+        val rnd = Random(seed * 31 + 5)
+        for (y in 0 until h) for (x in 0 until w) {
+            if (!grassy(tiles, w, h, x, y, gates) || rnd.nextFloat() > 0.35f * density) continue
+            val c = if (rnd.nextBoolean()) 0xFF6A1E else 0xFFA238
+            b.push {
+                translate(x + rnd.nextFloat(), 0.01f, y + rnd.nextFloat())
+                ico(0.018f + rnd.nextFloat() * 0.02f, c, 0, jitter = 0.3f, seed = rnd.nextInt(), squashY = 0.6f)
+            }
+        }
+    }
+
+    /** Frozen ponds: a glossy sheet of ice ([surface], crystal material), frosty rims and jagged cracks ([b]). */
+    fun ice(b: MeshBuilder, surface: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int, seed: Int) {
+        val rnd = Random(seed * 17 + 3)
+        val crack = 0x5E86AC
+        val iceA = 0x9CC6E6
+        val iceB = 0xC4E0F4
+        for (y in 0 until h) for (x in 0 until w) {
+            if (tiles[y * w + x] != Tile.WATER) continue
+            // Ice sheet: clear and frosted blues blending smoothly across the pond (continuous per-corner colors).
+            fun ice(px: Float, pz: Float): Int {
+                val f = 0.5f + 0.32f * sin(px * 1.7f + pz * 0.9f) * cos(pz * 1.3f - px * 0.6f) + 0.18f * sin(px * 4.1f - pz * 3.3f)
+                return MeshBuilder.mix(iceA, iceB, f.coerceIn(0f, 1f))
+            }
+            for (k in 0 until 4) {
+                val px = x + (k % 2) * 0.5f
+                val pz = y + (k / 2) * 0.5f
+                val yy = 0.027f
+                surface.triUp(px, yy, pz + 0.5f, px + 0.5f, yy, pz + 0.5f, px + 0.5f, yy, pz, ice(px, pz + 0.5f), ice(px + 0.5f, pz + 0.5f), ice(px + 0.5f, pz))
+                surface.triUp(px, yy, pz + 0.5f, px + 0.5f, yy, pz, px, yy, pz, ice(px, pz + 0.5f), ice(px + 0.5f, pz), ice(px, pz))
+            }
+            if (rnd.nextFloat() < 0.6f) {
+                var px = x + 0.15f + rnd.nextFloat() * 0.7f
+                var pz = y + 0.15f + rnd.nextFloat() * 0.7f
+                var a = rnd.nextFloat() * 6.28f
+                repeat(3 + rnd.nextInt(4)) {
+                    val l = 0.12f + rnd.nextFloat() * 0.18f
+                    val nx = (px + cos(a) * l).coerceIn(x.toFloat(), x + 1f)
+                    val nz = (pz + sin(a) * l).coerceIn(y.toFloat(), y + 1f)
+                    val ox = -sin(a) * 0.008f
+                    val oz = cos(a) * 0.008f
+                    val yy = 0.031f
+                    b.triUp(px - ox, yy, pz - oz, px + ox, yy, pz + oz, nx, yy, nz, crack, crack, crack, twoSided = true)
+                    if (rnd.nextFloat() < 0.35f) {
+                        val ba = a + (if (rnd.nextBoolean()) 0.9f else -0.9f)
+                        b.triUp(px - ox, yy, pz - oz, px + ox, yy, pz + oz, px + cos(ba) * l * 0.6f, yy, pz + sin(ba) * l * 0.6f, crack, crack, crack, twoSided = true)
+                    }
+                    px = nx
+                    pz = nz
+                    a += rnd.nextFloat() * 1.2f - 0.6f
+                }
+            }
+            // Frosted rim where the ice meets a non-ice neighbor.
+            val rim = 0xF2F8FF
+            val t = 0.09f
+            val yy = 0.03f
+            fun open(dx: Int, dy: Int): Boolean {
+                val tx = x + dx; val ty = y + dy
+                return tx !in 0 until w || ty !in 0 until h || tiles[ty * w + tx] != Tile.WATER
+            }
+            if (open(0, -1)) b.triUpQuad(x.toFloat(), y.toFloat(), x + 1f, y + t, yy, rim)
+            if (open(0, 1)) b.triUpQuad(x.toFloat(), y + 1f - t, x + 1f, y + 1f, yy, rim)
+            if (open(-1, 0)) b.triUpQuad(x.toFloat(), y.toFloat(), x + t, y + 1f, yy, rim)
+            if (open(1, 0)) b.triUpQuad(x + 1f - t, y.toFloat(), x + 1f, y + 1f, yy, rim)
+        }
+    }
+
+    private fun MeshBuilder.triUpQuad(x0: Float, z0: Float, x1: Float, z1: Float, y: Float, c: Int, twoSided: Boolean = true) {
+        triUp(x0, y, z1, x1, y, z1, x1, y, z0, c, c, c, twoSided = twoSided)
+        triUp(x0, y, z1, x1, y, z0, x0, y, z0, c, c, c, twoSided = twoSided)
+    }
+}

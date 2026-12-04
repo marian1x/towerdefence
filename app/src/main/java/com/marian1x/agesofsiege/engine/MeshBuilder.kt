@@ -79,6 +79,31 @@ class MeshBuilder {
         }
     }
 
+    /**
+     * Triangle with a color per corner and an upward normal: grass and ground decals then light like the
+     * ground they stand on instead of showing dark faceted backs.
+     */
+    fun triUp(
+        ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, cx: Float, cy: Float, cz: Float,
+        ca: Int, cb: Int, cc: Int, twoSided: Boolean = false,
+    ) {
+        // Single-sided materials cull one winding: emit both so blades show from every side, still lit from above.
+        if (twoSided) triUp(ax, ay, az, cx, cy, cz, bx, by, bz, ca, cc, cb)
+        ensure(3)
+        val pts = arrayOf(m.apply(ax, ay, az), m.apply(bx, by, bz), m.apply(cx, cy, cz))
+        val cols = intArrayOf(ca, cb, cc)
+        for ((k, p) in pts.withIndex()) {
+            val i = vertexCount
+            positions[i * 3] = p[0]; positions[i * 3 + 1] = p[1]; positions[i * 3 + 2] = p[2]
+            normals[i * 3] = 0f; normals[i * 3 + 1] = 1f; normals[i * 3 + 2] = 0f
+            colors[i] = cols[k]
+            for (j in 0..2) {
+                minB[j] = min(minB[j], p[j]); maxB[j] = max(maxB[j], p[j])
+            }
+            vertexCount++
+        }
+    }
+
     fun quad(p0: V3, p1: V3, p2: V3, p3: V3, color: Int) {
         tri(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, color)
         tri(p0.x, p0.y, p0.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, color)

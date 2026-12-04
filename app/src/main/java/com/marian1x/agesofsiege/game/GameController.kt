@@ -46,6 +46,7 @@ import com.marian1x.agesofsiege.core.StructureKind
 import com.marian1x.agesofsiege.core.TowerSpecialization
 import com.marian1x.agesofsiege.game.EraVisuals.Companion.structureKit
 import com.marian1x.agesofsiege.engine.BattleArt
+import com.marian1x.agesofsiege.engine.TerrainArt
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
@@ -428,6 +429,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val tarMi = r3d.litInstance(0x2A1C12, r3d.ghostMaterial, 0.72f)
     private val tarMesh by lazy { mesh("disc") { Models.discMesh(this) } }
     private val arkGlowMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
+    private val terrainMi = r3d.litInstance(0xFFFFFF, r3d.terrainMaterial)
+    private val foliageMi = r3d.litInstance(0xFFFFFF, r3d.foliageMaterial).also { it.setParameter("wind", 1f) }
+    private val emberMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
+    private val iceMi = r3d.litInstance(0xFFFFFF, r3d.crystalMaterial)
     private var arkPulseTimer = 0f
     private var weatherTimer = 0f
     private var keepSmokeTimer = 0f
@@ -1721,6 +1726,29 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             r3d.defaultLit,
             false,
         )
+        // A living battlefield: ground detail, grass tufts and biome props (see TerrainArt).
+        val style = if (g.level != null) TerrainArt.style(theme) else TerrainArt.style(campaign.evolution.era)
+        TerrainArt.applyStyle(terrainMi, style)
+        foliageMi.setParameter("wind", style.wind)
+        val density = if (prefs.highQuality) 1f else 0.55f
+        val terrainSeed = (g.level?.id?.hashCode() ?: g.seed.toInt()) and 0x7fffffff
+        addPiece(MeshBuilder().apply { TerrainArt.overlay(this, g.tiles, g.width, g.height, g.gates) }, terrainMi, false)
+        levelPieces.lastOrNull()?.let { r3d.setPriority(it.first, 0) }
+        val solids = MeshBuilder()
+        addPiece(
+            MeshBuilder().apply { TerrainArt.foliage(this, solids, g.tiles, g.width, g.height, g.gates, style, terrainSeed, density) },
+            foliageMi,
+            false,
+        )
+        addPiece(solids, r3d.defaultLit, false)
+        if (style.props == TerrainArt.Props.EMBERS) {
+            addPiece(MeshBuilder().apply { TerrainArt.embers(this, g.tiles, g.width, g.height, g.gates, terrainSeed, density) }, emberMi, false)
+        }
+        if (theme == LevelTheme.FROST) {
+            val sheet = MeshBuilder()
+            addPiece(MeshBuilder().apply { TerrainArt.ice(this, sheet, g.tiles, g.width, g.height, terrainSeed) }, foliageMi, false)
+            addPiece(sheet, iceMi, false)
+        }
         if (g.level != null) {
             addPiece(MeshBuilder().apply { BattleArt.shores(this, g.tiles, g.width, g.height) }, r3d.defaultLit, false)
             addPiece(
