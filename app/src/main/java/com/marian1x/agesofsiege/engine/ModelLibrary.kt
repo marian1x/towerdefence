@@ -118,6 +118,8 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
     /** Tints a glTF model instance's materials (e.g. snowy Frostpeak ground or autumn trees). */
     fun setTint(m: Model, r: Float, g: Float, b: Float) {
         for (mi in m.instance.materialInstances) {
+            // The cartoon outline shell (tools/blender/common.py add_outline) keeps its ink color.
+            if (mi.name.startsWith("Outline")) continue
             if (mi.material.hasParameter("baseColorFactor")) {
                 mi.setParameter("baseColorFactor", r, g, b, 1f)
             }

@@ -75,6 +75,8 @@ class Renderer3D(context: Context) {
     lateinit var clothMaterial: Material
     /** Ground decals (contact shadows, scorch marks): color from the tint, opacity = tint alpha x vertex red. */
     lateinit var decalMaterial: Material
+    /** Cartoon outline shells (see [MeshBuilder.outlineInto]): unlit tint, single-sided so only the rim shows. */
+    lateinit var inkMaterial: Material
     /** Shared instance for static scenery (white tint, no flash). */
     val defaultLit: MaterialInstance
     /** Shared instance for ocean & pond water (biome-updated per chapter). */
@@ -352,6 +354,25 @@ class Renderer3D(context: Context) {
                     """.trimIndent()
                 )
         )
+        inkMaterial = compile(
+            MaterialBuilder()
+                .name("ink")
+                // Same vertex layout as the other custom materials (a position-only material would borrow
+                // Filament's default material for its depth pass, which fails to link on some GPUs).
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .shading(MaterialBuilder.Shading.UNLIT)
+                .doubleSided(false)
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        material.baseColor = vec4(materialParams.tint.rgb, 1.0);
+                    }
+                    """.trimIndent()
+                )
+        )
     }
 
     private fun buildWaterMaterial() {
@@ -594,7 +615,7 @@ class Renderer3D(context: Context) {
             tri(0f, 0f, 0f, 0.05f, 0f, 0f, 0f, 0f, 0.05f, Palette.WHITE)
         }
         val m = upload(tri)
-        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, terrainMaterial, foliageMaterial, clothMaterial, decalMaterial)) {
+        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, terrainMaterial, foliageMaterial, clothMaterial, decalMaterial, inkMaterial)) {
             val mi = litInstance(Palette.WHITE, mat, alpha = if (mat === ghostMaterial) 0.01f else 1f)
             if (mat === terrainMaterial) TerrainArt.applyStyle(mi, TerrainArt.style(com.marian1x.agesofsiege.core.LevelTheme.MEADOW))
             if (mat === foliageMaterial) mi.setParameter("wind", 1f)

@@ -60,14 +60,23 @@ def stack(pack, pieces, scale=1.0, x=0.0, z=0.0):
     return last_start, y
 
 
+# Cartoon outline thickness (model units; most models are drawn at ~1x). Ground tiles and the ring stay clean.
+OUTLINE = 0.03
+NO_OUTLINE = {"ground", "selection"}
+OUTLINE_BY_NAME = {"arrow": 0.012, "boulder": 0.02, "ballista_head": 0.04, "catapult_head": 0.04}
+CHAR_OUTLINE = 0.035
+
+
 def build_static(name, fn):
     if ONLY and name not in ONLY:
         return
     c.reset()
     info = fn() or {}
-    c.join_static(name)
+    obj = c.join_static(name)
     lo, hi = c.bounds()
     info["height"] = round(hi.z - lo.z, 3)
+    if name not in NO_OUTLINE:
+        c.add_outline(obj, OUTLINE_BY_NAME.get(name, OUTLINE))
     meta[name] = {**meta.get(name, {}), **info}
     c.export_glb(os.path.join(OUT, name + ".glb"), animations=False)
     print("BUILT", name, info)
@@ -413,6 +422,8 @@ def character(name, base, right=None, left=None, right_rot=(0, 0, 0), left_rot=(
     for a in list(bpy.data.actions):
         if a.name not in KEEP_ACTIONS:
             bpy.data.actions.remove(a)
+    for m in c.meshes():
+        c.add_outline(m, CHAR_OUTLINE / max(m.matrix_world.to_scale().x, 1e-3))
     c.export_glb(os.path.join(OUT, name + ".glb"), animations=True)
     meta[name] = {**meta.get(name, {}), "animations": sorted(a.name for a in bpy.data.actions), "height": 1.0}
     print("BUILT", name)

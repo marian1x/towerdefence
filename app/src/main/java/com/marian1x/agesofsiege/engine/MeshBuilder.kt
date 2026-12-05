@@ -104,6 +104,86 @@ class MeshBuilder {
         }
     }
 
+    /**
+     * Cartoon outline (inverted hull): appends to [dst] the triangles emitted since vertex [from], pushed out by [t]
+     * along smoothed normals and with reversed winding. Drawn with the single-sided ink material, only the rim
+     * that peeks past the silhouette stays visible.
+     *
+     * Windings here aren't consistent (most materials are double-sided), so each connected part (one blob, trunk
+     * or tier, found by shared corner positions) is treated as convex and its faces are oriented away from its
+     * center.
+     */
+    fun outlineInto(dst: MeshBuilder, from: Int, t: Float) {
+        val end = vertexCount - (vertexCount - from) % 3
+        val n0 = end - from
+        if (n0 < 3) return
+        fun key(i: Int): Long {
+            val x = Math.round(positions[i * 3] * 512f).toLong() and 0x1FFFFF
+            val y = Math.round(positions[i * 3 + 1] * 512f).toLong() and 0x1FFFFF
+            val z = Math.round(positions[i * 3 + 2] * 512f).toLong() and 0x1FFFFF
+            return (x shl 42) or (y shl 21) or z
+        }
+        // Corner ids by position, joined into parts with union-find.
+        val ids = HashMap<Long, Int>(n0)
+        val vid = IntArray(n0) { ids.getOrPut(key(from + it)) { ids.size } }
+        val parent = IntArray(ids.size) { it }
+        fun root(a: Int): Int {
+            var x = a
+            while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }
+            return x
+        }
+        for (f in 0 until n0 step 3) {
+            val r = root(vid[f])
+            parent[root(vid[f + 1])] = r
+            parent[root(vid[f + 2])] = root(r)
+        }
+        val center = FloatArray(ids.size * 4)
+        for (k in 0 until n0) {
+            val r = root(vid[k]) * 4
+            for (j in 0..2) center[r + j] += positions[(from + k) * 3 + j]
+            center[r + 3] += 1f
+        }
+        // Per face: does the stored (winding) normal point out of its part? Then average outward normals per corner.
+        val flip = BooleanArray(n0 / 3)
+        val acc = FloatArray(ids.size * 3)
+        for (f in 0 until n0 / 3) {
+            val a = from + f * 3
+            val r = root(vid[f * 3]) * 4
+            val c = center[r + 3]
+            var dot = 0f
+            for (j in 0..2) {
+                val fc = (positions[a * 3 + j] + positions[(a + 1) * 3 + j] + positions[(a + 2) * 3 + j]) / 3f
+                dot += normals[a * 3 + j] * (fc - center[r + j] / c)
+            }
+            flip[f] = dot < 0f
+            val s = if (flip[f]) -1f else 1f
+            for (k in 0..2) for (j in 0..2) acc[vid[f * 3 + k] * 3 + j] += normals[a * 3 + j] * s
+        }
+        dst.ensure(n0)
+        for (f in 0 until n0 / 3) {
+            // Shell faces must face inward (culled when facing the camera): keep the winding if it already did.
+            val order = if (flip[f]) intArrayOf(0, 1, 2) else intArrayOf(0, 2, 1)
+            for (k in order) {
+                val v = from + f * 3 + k
+                val id = vid[f * 3 + k] * 3
+                val nx = acc[id]; val ny = acc[id + 1]; val nz = acc[id + 2]
+                val len = sqrt(nx * nx + ny * ny + nz * nz)
+                val s = if (len < 1e-4f) 0f else t / len
+                val o = dst.vertexCount
+                dst.positions[o * 3] = positions[v * 3] + nx * s
+                dst.positions[o * 3 + 1] = positions[v * 3 + 1] + ny * s
+                dst.positions[o * 3 + 2] = positions[v * 3 + 2] + nz * s
+                for (j in 0..2) {
+                    dst.normals[o * 3 + j] = 0f
+                    dst.minB[j] = min(dst.minB[j], dst.positions[o * 3 + j]); dst.maxB[j] = max(dst.maxB[j], dst.positions[o * 3 + j])
+                }
+                dst.normals[o * 3 + 1] = 1f
+                dst.colors[o] = 0
+                dst.vertexCount++
+            }
+        }
+    }
+
     fun quad(p0: V3, p1: V3, p2: V3, p3: V3, color: Int) {
         tri(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, color)
         tri(p0.x, p0.y, p0.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, color)

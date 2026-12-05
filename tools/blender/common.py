@@ -73,6 +73,75 @@ def join_static(name):
     return obj
 
 
+OUTLINE_COLOR = (0.016, 0.011, 0.008, 1.0)
+
+
+def outline_material():
+    """Near-black, rough, single-sided ink for inverted-hull outlines (doubleSided=false).
+    Deliberately lit, not KHR_materials_unlit: gltfio's unlit material borrows Filament's default material for the
+    skinned depth pass, which exceeds 256 vertex uniform vectors and fails to link on some GPUs (the emulator).
+    The game recognises it by name and never tints it."""
+    mat = bpy.data.materials.get("Outline")
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new("Outline")
+    mat.use_nodes = True
+    mat.use_backface_culling = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = OUTLINE_COLOR
+    bsdf.inputs["Roughness"].default_value = 1.0
+    bsdf.inputs["Metallic"].default_value = 0.0
+    return mat
+
+
+def add_outline(obj, thickness):
+    """Cartoon outline: appends a copy of the mesh pushed out along smoothed normals, with reversed winding and
+    the Outline material. Back-face culling hides it except for the rim peeking past the silhouette.
+    Vertex groups are kept, so skinned characters bend their outline with them."""
+    import bmesh
+    me = obj.data
+    mat = outline_material()
+    me.materials.append(mat)
+    idx = len(me.materials) - 1
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.normal_update()
+
+    def key(co):
+        return (round(co.x, 4), round(co.y, 4), round(co.z, 4))
+
+    faces = list(bm.faces)
+    ret = bmesh.ops.duplicate(bm, geom=list(bm.verts) + list(bm.edges) + faces)
+    new_faces = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMFace)]
+    new_verts = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMVert)]
+    # Imported glTF meshes are split at every hard edge: weld the copy so it is one closed surface, then orient it
+    # outward (the source winding isn't trusted: Kenney materials are double-sided).
+    bmesh.ops.remove_doubles(bm, verts=new_verts, dist=1e-4)
+    new_faces = [f for f in new_faces if f.is_valid]
+    new_verts = list({v for f in new_faces for v in f.verts})
+    bmesh.ops.recalc_face_normals(bm, faces=new_faces)
+    bm.normal_update()
+    # Average face normals per position so split (hard-edged) vertices move together and the shell has no cracks.
+    acc = {}
+    for f in new_faces:
+        n = f.normal * max(f.calc_area(), 1e-6) ** 0.5
+        for v in f.verts:
+            k = key(v.co)
+            acc[k] = acc.get(k, Vector((0.0, 0.0, 0.0))) + n
+    for v in new_verts:
+        n = acc.get(key(v.co))
+        if n is None or n.length < 1e-6:
+            continue
+        v.co += n.normalized() * thickness
+    bmesh.ops.reverse_faces(bm, faces=new_faces)
+    for f in new_faces:
+        f.material_index = idx
+        f.smooth = True
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+
+
 def bounds(objs=None):
     bpy.context.view_layer.update()
     dg = bpy.context.evaluated_depsgraph_get()

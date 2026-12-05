@@ -22,6 +22,12 @@ internal class PaintedGround(private val r3d: Renderer3D) {
         val grassDark: Int, val grassLight: Int, val clump: Int, val dry: Int, val dryAmount: Float,
         val forest: Int, val road: Int, val roadLight: Int, val rim: Int, val mud: Int, val pebble: Int,
         val glow: Int = 0, val glowAmount: Float = 0f, val clouds: Float = 0.5f,
+        /** Ponds: deep center, shallow ring and foam at the shore. */
+        val waterDeep: Int = 0x2A7AA6, val waterShallow: Int = 0x5CBACB, val foam: Int = 0xEAF6F2,
+        /** Emissive strength of the ponds (lava in the Ashen Marches). */
+        val waterGlow: Float = 0f,
+        /** Ripple speed (0 = frozen solid). */
+        val waterFlow: Float = 1f,
     )
 
     companion object {
@@ -39,22 +45,27 @@ internal class PaintedGround(private val r3d: Renderer3D) {
             LevelTheme.AUTUMN -> Palette(
                 0x7A8E3C, 0xAFAE56, 0x6C7E36, 0xC08A48, 0.35f, 0x5E6A32,
                 0xD2AE76, 0xE8CC96, 0x7E5430, 0x5E4428, 0xA0927E,
+                waterDeep = 0x2A6A8A, waterShallow = 0x5AA2AE,
             )
             LevelTheme.FROST -> Palette(
                 0xCFDCEA, 0xF7FAFD, 0xA9BCCE, 0x8FA1B4, 0.3f, 0xB4C6D8,
                 0xA8B4C2, 0xC9D3DE, 0x6E7E92, 0x7A8696, 0x8E98A6, clouds = 0.3f,
+                waterDeep = 0x8CBCE0, waterShallow = 0xBCDCF2, foam = 0xF4FAFF, waterFlow = 0f,
             )
             LevelTheme.NIGHT -> Palette(
                 0x22472F, 0x3E6E48, 0x183626, 0x4E5A44, 0.3f, 0x17321F,
                 0x7A7084, 0x948AA0, 0x3A3446, 0x2E2A34, 0x6A6676, glow = 0x7FA8FF, glowAmount = 0.0f, clouds = 0f,
+                waterDeep = 0x123050, waterShallow = 0x2A5874, foam = 0x9EB8D4,
             )
             LevelTheme.MARSH -> Palette(
                 0x4A6530, 0x7E9446, 0x34481F, 0x5C4A2C, 0.55f, 0x34461F,
                 0x9A8460, 0xB49E76, 0x4E3E26, 0x3E3220, 0x7E7462,
+                waterDeep = 0x344E30, waterShallow = 0x62804E, foam = 0xC4CEA0,
             )
             LevelTheme.EMBER -> Palette(
                 0x3A2D28, 0x5E4A3E, 0x2A201C, 0x241B17, 0.55f, 0x2A201C,
                 0x7E6250, 0x9A7A62, 0x3A1E14, 0x2A1A14, 0x5A4C46, glow = 0xFF6A1E, glowAmount = 1.6f, clouds = 0.3f,
+                waterDeep = 0xD2400E, waterShallow = 0xFF8A26, foam = 0xFFD68A, waterGlow = 2.2f, waterFlow = 0.35f,
             )
         }
     }
@@ -133,7 +144,8 @@ internal class PaintedGround(private val r3d: Renderer3D) {
             if (x in 0 until w && y in 0 until h && tiles[y * w + x] != Tile.WATER) fillTile(x, y, 0.62f, raw)
         }
         road = blur(blur(raw, mw, mh, 3), mw, mh, 3)
-        val wetBlur = blur(wet, mw, mh, 4)
+        // Twice blurred so pond corners come out round (the shader cuts the shore at ~0.5).
+        val wetBlur = blur(blur(wet, mw, mh, 3), mw, mh, 3)
         val pixels = ByteBuffer.allocateDirect(mw * mh * 4)
         for (i in 0 until mw * mh) {
             pixels.put((road[i] * 255f).toInt().coerceIn(0, 255).toByte())
@@ -168,6 +180,9 @@ internal class PaintedGround(private val r3d: Renderer3D) {
         lin("mud", p.mud)
         lin("pebble", p.pebble)
         lin("glow", p.glow, p.glowAmount)
+        lin("waterDeep", p.waterDeep, p.waterFlow)
+        lin("waterShallow", p.waterShallow)
+        lin("foam", p.foam, p.waterGlow)
         instance.setParameter("clouds", p.clouds)
     }
 
@@ -206,7 +221,7 @@ internal class PaintedGround(private val r3d: Renderer3D) {
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "origin")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "field")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT, "clouds")
-            for (name in listOf("grassDark", "grassLight", "clump", "dry", "forest", "road", "roadLight", "rim", "mud", "pebble", "glow")) {
+            for (name in listOf("grassDark", "grassLight", "clump", "dry", "forest", "road", "roadLight", "rim", "mud", "pebble", "glow", "waterDeep", "waterShallow", "foam")) {
                 b.uniformParameter(MaterialBuilder.UniformType.FLOAT4, name)
             }
             r3d.compile(
@@ -229,13 +244,21 @@ internal class PaintedGround(private val r3d: Renderer3D) {
                             return pgNoise(p) * 0.5 + pgNoise(p * 2.03 + 1.7) * 0.3 + pgNoise(p * 4.01 + 3.1) * 0.2;
                         }
                         void material(inout MaterialInputs material) {
-                            prepareMaterial(material);
                             highp vec2 p = getUserWorldPosition().xz;
                             vec4 m = texture(materialParams_mask, (p - materialParams.origin.xy) / materialParams.origin.zw);
                             float roadV = m.r;
                             float wet = m.g;
                             float n1 = pgFbm(p * 0.9);
                             float n2 = pgNoise(p * 3.7);
+                            highp float t = getUserTime().x;
+                            // Ponds: the blurred water mask cut at ~0.5 with a wobbly shore.
+                            float we = wet + (n1 - 0.5) * 0.16;
+                            float water = smoothstep(0.5, 0.535, we);
+                            highp float tf = t * materialParams.waterDeep.a;
+                            float ra = pgNoise(p * 2.6 + vec2(tf * 0.6, tf * 0.35)) - 0.5;
+                            float rb = pgNoise(p * 3.1 - vec2(tf * 0.4, -tf * 0.5) + 4.0) - 0.5;
+                            material.normal = normalize(vec3(ra * 0.5 * water, rb * 0.5 * water, 1.0));
+                            prepareMaterial(material);
                             // Organic road edge: the blurred mask wobbled by noise.
                             float edge = roadV + (n1 - 0.5) * 0.3 + (n2 - 0.5) * 0.08;
                             float onRoad = smoothstep(0.46, 0.52, edge);
@@ -265,17 +288,26 @@ internal class PaintedGround(private val r3d: Renderer3D) {
                             vec3 col = mix(grass, materialParams.rim.rgb, rim);
                             col = mix(col, rc, onRoad);
                             col = mix(col, materialParams.mud.rgb, smoothstep(0.12, 0.5, wet) * (1.0 - onRoad) * 0.85);
+                            // Dark wet bank right at the shore, then shallow ring, deep center, foam and ripple rings.
+                            col *= 1.0 - smoothstep(0.4, 0.5, we) * (1.0 - water) * 0.35;
+                            vec3 wc = mix(materialParams.waterShallow.rgb, materialParams.waterDeep.rgb, smoothstep(0.6, 0.9, wet + (n2 - 0.5) * 0.1));
+                            float shore = 1.0 - smoothstep(0.535, 0.58, we);
+                            float ring = smoothstep(0.82, 0.97, sin(we * 48.0 - tf * 2.2)) * (1.0 - smoothstep(0.56, 0.72, we));
+                            float foam = clamp(shore * 0.9 + ring * 0.45, 0.0, 1.0);
+                            wc = mix(wc, materialParams.foam.rgb, foam);
+                            col = mix(col, wc, water);
                             // Cloud shadows drifting over everything.
-                            highp float t = getUserTime().x;
                             float cloud = pgNoise(p * 0.1 + vec2(t * 0.032, t * 0.018)) * 0.65 + pgNoise(p * 0.23 + vec2(t * 0.05, -t * 0.014)) * 0.35;
                             col *= 1.0 - smoothstep(0.52, 0.74, cloud) * materialParams.clouds * 0.38;
                             material.baseColor = vec4(col, 1.0);
-                            material.roughness = mix(0.95, 0.86, onRoad);
+                            material.roughness = mix(mix(0.95, 0.86, onRoad), mix(0.12, 0.6, foam), water);
                             material.metallic = 0.0;
-                            material.reflectance = 0.2;
-                            // Glowing cracks along the road rims (Ashen Marches).
+                            material.reflectance = mix(0.2, 0.55, water);
+                            // Glowing cracks along the road rims and lava pools (Ashen Marches).
                             float pulse = 0.65 + 0.35 * sin(t * 2.0 + p.x * 2.7 + p.y * 1.3);
-                            material.emissive = vec4(materialParams.glow.rgb * rim * rim * materialParams.glow.a * pulse, 0.0);
+                            vec3 glowCol = materialParams.glow.rgb * rim * rim * materialParams.glow.a * pulse;
+                            glowCol += wc * water * materialParams.foam.a * (0.75 + 0.25 * pulse);
+                            material.emissive = vec4(glowCol, 0.0);
                         }
                         """.trimIndent(),
                     ),

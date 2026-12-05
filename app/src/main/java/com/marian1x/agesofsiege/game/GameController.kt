@@ -438,6 +438,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val terrainMi = r3d.litInstance(0xFFFFFF, r3d.terrainMaterial)
     private val foliageMi = r3d.litInstance(0xFFFFFF, r3d.foliageMaterial).also { it.setParameter("wind", 1f) }
     private val emberMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
+    /** Cartoon outlines of procedural trees and props (ink color per chapter). */
+    private val inkMi = r3d.litInstance(0x24180E, r3d.inkMaterial)
     private val iceMi = r3d.litInstance(0xFFFFFF, r3d.crystalMaterial)
     private val clothMi = r3d.litInstance(0xFFFFFF, r3d.clothMaterial)
     private val bannerMesh by lazy { r3d.upload(MeshBuilder().apply { BattleArt.bannerCloth(this, 0x2F5FB8, Palette.GOLD) }) }
@@ -1711,6 +1713,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
         // Trees and rocks inside the base (seeded per save, tinted to match chapter biome).
         for (o in g.obstacles) {
+            if (painted) continue // drawn procedurally in the forest's style below
             val name = when {
                 o.kind == 1 -> "boulders"
                 o.variant % 2 == 0 -> "grove"
@@ -1754,9 +1757,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             levelPieces += groundEntity to null
             val near = MeshBuilder()
             val far = MeshBuilder()
-            TerrainArt.forest(near, far, g.width, g.height, theme, terrainSeed, density, paintedGround::roadAt)
+            val ink = MeshBuilder()
+            TerrainArt.forest(near, far, ink, g.width, g.height, theme, terrainSeed, density, paintedGround::roadAt)
+            for (o in g.obstacles) TerrainArt.fieldObstacle(near, ink, o.x, o.y, o.kind, o.variant, theme)
+            TerrainArt.roadside(near, ink, g.width, g.height, g.gates, theme, terrainSeed)
             addPiece(near, r3d.defaultLit, true)
             addPiece(far, r3d.defaultLit, false)
+            r3d.setTint(inkMi, TerrainArt.inkColor(theme))
+            addPiece(ink, inkMi, false)
         } else {
             addPiece(
                 MeshBuilder().apply { BattleArt.gateEntrances(this, g.gates, g.width, g.height, biome.roadColor, biome.roadDark, biome.curbColor) },
@@ -1790,13 +1798,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         if (theme == LevelTheme.FROST) {
             val sheet = MeshBuilder()
-            addPiece(MeshBuilder().apply { TerrainArt.ice(this, sheet, g.tiles, g.width, g.height, terrainSeed) }, foliageMi, false)
+            addPiece(MeshBuilder().apply { TerrainArt.ice(this, sheet, g.tiles, g.width, g.height, terrainSeed, cracksOnly = painted) }, foliageMi, false)
             addPiece(sheet, iceMi, false)
         }
-        if (g.level != null) {
-            // Roads and muddy shores are painted by the ground shader; ponds keep their animated water.
-            addPiece(MeshBuilder().apply { BattleArt.water(this, g.tiles, g.width, g.height) }, r3d.waterInstance, false, y = 0.02f)
-        }
+        // Battlefield roads, shores and ponds are all painted by the ground shader (PaintedGround).
         if (g.level == null && (campaign.evolution.era == Era.CYBERPUNK || campaign.evolution.arkStage > 0)) {
             val stage = campaign.evolution.arkStage
             fun addArkPiece(b: MeshBuilder, mi: com.google.android.filament.MaterialInstance, shadows: Boolean) {
