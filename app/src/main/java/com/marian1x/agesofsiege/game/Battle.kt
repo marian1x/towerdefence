@@ -111,8 +111,8 @@ object Looks {
 
     val MEADOW = Renderer3D.Look.DEFAULT
     // Chapter moods: clearer air than before (less fog), more contrast and vibrance so units and towers pop.
-    val AUTUMN = Renderer3D.Look(f(1f, 0.82f, 0.62f), 118_000f, f(0.6f, -0.8f, -0.4f), 16_000f, 1.14f, 1.13f, 0.2f, 0.02f, null,
-        vibrance = 1.12f)
+    val AUTUMN = Renderer3D.Look(f(1f, 0.86f, 0.68f), 118_000f, f(0.6f, -0.8f, -0.4f), 16_000f, 1.04f, 1.12f, 0.12f, 0.02f, null,
+        vibrance = 1.08f)
     val FROST = Renderer3D.Look(f(0.9f, 0.95f, 1f), 108_000f, f(0.35f, -0.9f, -0.6f), 21_000f, 0.84f, 1.13f, -0.28f, 0.0f,
         f(0.82f, 0.88f, 0.96f), fogDensity = 0.022f, exposure = 15.7f, vibrance = 1.12f)
     val NIGHT = Renderer3D.Look(f(0.55f, 0.66f, 1f), 28_000f, f(0.3f, -1f, 0.5f), 6_000f, 0.9f, 1.16f, -0.3f, 0.05f,

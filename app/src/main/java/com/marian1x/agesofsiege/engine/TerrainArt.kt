@@ -311,6 +311,161 @@ internal object TerrainArt {
         }
     }
 
+    // ------------------------------------------------------------------ forest frame
+
+    private fun MeshBuilder.roundTree(x: Float, z: Float, rnd: Random, greens: IntArray, size: Float, detail: Int = 1) {
+        val trunk = 0x6B4A2E
+        push {
+            translate(x, 0f, z)
+            rotateY(rnd.nextFloat() * 6.28f)
+            prism(6, 0.09f * size, 0.07f * size, 0f, 0.55f * size, trunk, MeshBuilder.mix(trunk, 0x000000, 0.2f))
+            // A cloud of 3-4 chunky blobs, darker below and sunlit on top.
+            val blobs = 3 + rnd.nextInt(2)
+            for (k in 0 until blobs) {
+                val c = greens[rnd.nextInt(greens.size)]
+                val a = k * 6.28f / blobs + rnd.nextFloat()
+                val r = (0.34f + rnd.nextFloat() * 0.18f) * size
+                val ox = if (k == 0) 0f else cos(a) * 0.26f * size
+                val oz = if (k == 0) 0f else sin(a) * 0.26f * size
+                val oy = (0.78f + (if (k == 0) 0.22f else rnd.nextFloat() * 0.14f)) * size
+                push {
+                    translate(ox, oy, oz)
+                    ico(r, c, detail, jitter = 0.16f, seed = rnd.nextInt(), squashY = 0.86f)
+                }
+            }
+        }
+    }
+
+    private fun MeshBuilder.pine(x: Float, z: Float, rnd: Random, green: Int, snow: Boolean, size: Float) {
+        push {
+            translate(x, 0f, z)
+            rotateY(rnd.nextFloat() * 6.28f)
+            prism(6, 0.07f * size, 0.06f * size, 0f, 0.3f * size, 0x5A3E26)
+            var y = 0.22f * size
+            var r = 0.5f * size
+            for (k in 0 until 3) {
+                val h = 0.62f * size
+                val c = MeshBuilder.mix(green, 0xFFFFFF, k * 0.06f)
+                prism(7, r, 0.02f, y, y + h, c, c)
+                // Snow wraps the upper part of each tier (slightly wider than the cone there).
+                if (snow) prism(7, r * 0.6f, 0.012f, y + h * 0.42f, y + h * 1.03f, 0xF4F8FC, 0xFFFFFF)
+                y += h * 0.55f
+                r *= 0.74f
+            }
+        }
+    }
+
+    private fun MeshBuilder.deadTree(x: Float, z: Float, rnd: Random, size: Float) {
+        val c = 0x3A302C
+        push {
+            translate(x, 0f, z)
+            rotateY(rnd.nextFloat() * 6.28f)
+            prism(5, 0.08f * size, 0.04f * size, 0f, 1.1f * size, c)
+            for (k in 0 until 3) push {
+                translate(0f, (0.45f + k * 0.2f) * size, 0f)
+                rotateY(k * 2.1f + rnd.nextFloat())
+                rotateZ(0.9f + rnd.nextFloat() * 0.3f)
+                prism(4, 0.035f * size, 0.012f * size, 0f, 0.42f * size, c)
+            }
+        }
+    }
+
+    private fun MeshBuilder.rockPile(x: Float, z: Float, rnd: Random, c: Int) {
+        repeat(2 + rnd.nextInt(3)) {
+            push {
+                translate(x + (rnd.nextFloat() - 0.5f) * 0.5f, 0f, z + (rnd.nextFloat() - 0.5f) * 0.5f)
+                ico(0.1f + rnd.nextFloat() * 0.16f, MeshBuilder.mix(c, 0xFFFFFF, rnd.nextFloat() * 0.18f), 0, jitter = 0.3f, seed = rnd.nextInt(), squashY = 0.7f)
+            }
+        }
+    }
+
+    private fun MeshBuilder.haystack(x: Float, z: Float) {
+        push {
+            translate(x, 0f, z)
+            prism(9, 0.3f, 0.26f, 0f, 0.22f, 0xD9B54A, 0xE8C860)
+            prism(9, 0.26f, 0.02f, 0.22f, 0.5f, 0xE3BE52, 0xF0D070)
+        }
+    }
+
+    private fun MeshBuilder.logPile(x: Float, z: Float, rnd: Random) {
+        push {
+            translate(x, 0f, z)
+            rotateY(rnd.nextFloat() * 6.28f)
+            for ((i, pos) in listOf(-0.11f to 0.07f, 0.11f to 0.07f, 0f to 0.2f).withIndex()) push {
+                translate(pos.first, pos.second, 0f)
+                rotateX(MeshBuilder.TAU / 4f)
+                prism(7, 0.075f, 0.075f, -0.32f + i * 0.03f, 0.32f, 0x7A5432, 0xC9A06A)
+            }
+        }
+    }
+
+    private fun MeshBuilder.barrels(x: Float, z: Float, rnd: Random) {
+        repeat(1 + rnd.nextInt(3)) {
+            push {
+                translate(x + (rnd.nextFloat() - 0.5f) * 0.4f, 0f, z + (rnd.nextFloat() - 0.5f) * 0.4f)
+                prism(8, 0.11f, 0.12f, 0f, 0.15f, 0x8A5A32)
+                prism(8, 0.12f, 0.11f, 0.15f, 0.3f, 0x8A5A32, 0x9A6A3E)
+                prism(8, 0.125f, 0.125f, 0.07f, 0.09f, 0x5A5A60)
+                prism(8, 0.125f, 0.125f, 0.21f, 0.23f, 0x5A5A60)
+            }
+        }
+    }
+
+    /**
+     * A dense forest framing the battlefield (stylized per chapter) with props near its edge. Nothing grows on
+     * roads ([roadAt] > 0.18). Trees thin out right at the field's border. The first rows go into [near]
+     * (rounder, casting shadows); the rest into [far] (chunkier, no shadows) to keep the triangle count low.
+     */
+    fun forest(
+        near: MeshBuilder, far: MeshBuilder, w: Int, h: Int, theme: LevelTheme, seed: Int, density: Float,
+        roadAt: (Float, Float) -> Float, reach: Int = 7,
+    ) {
+        val rnd = Random(seed * 13 + 1)
+        val greens = when (theme) {
+            LevelTheme.AUTUMN -> intArrayOf(0xD08A34, 0xE2AE48, 0xA85A30, 0x8E9A42, 0x6E8A3A, 0xC8963E)
+            LevelTheme.MARSH -> intArrayOf(0x5E7A34, 0x6F8A3C, 0x4E6A2C)
+            LevelTheme.NIGHT -> intArrayOf(0x24503A, 0x2E5E46, 0x1E4232)
+            else -> intArrayOf(0x3F8A32, 0x4FA03A, 0x5DB044, 0x37782C)
+        }
+        for (y in -reach until h + reach) for (x in -reach until w + reach) {
+            if (x in 0 until w && y in 0 until h) continue
+            val d = max(max(-x, x - (w - 1)), max(-y, y - (h - 1))).toFloat() // tiles outside the field
+            val chance = (if (d <= 1f) 0.35f else if (d <= 2f) 0.7f else 0.9f) * density
+            val b = if (d <= 2f) near else far
+            val detail = if (d <= 1f) 1 else 0
+            var n = chance
+            while (n > 0f) {
+                if (n < 1f && rnd.nextFloat() > n) break
+                n -= 1f
+                val px = x + 0.1f + rnd.nextFloat() * 0.8f
+                val pz = y + 0.1f + rnd.nextFloat() * 0.8f
+                if (roadAt(px, pz) > 0.18f) continue
+                val size = 0.95f + rnd.nextFloat() * 0.55f + min(d, 4f) * 0.06f
+                when (theme) {
+                    LevelTheme.FROST -> b.pine(px, pz, rnd, if (rnd.nextBoolean()) 0x2E5E48 else 0x3A6E54, snow = true, size = size)
+                    LevelTheme.EMBER -> if (rnd.nextFloat() < 0.6f) b.deadTree(px, pz, rnd, size) else b.rockPile(px, pz, rnd, 0x4A3E3A)
+                    LevelTheme.NIGHT -> if (rnd.nextFloat() < 0.35f) b.pine(px, pz, rnd, 0x1E4232, snow = false, size = size)
+                        else b.roundTree(px, pz, rnd, greens, size, detail)
+                    else -> if (rnd.nextFloat() < 0.18f) b.pine(px, pz, rnd, 0x2F6A3E, snow = false, size = size)
+                        else b.roundTree(px, pz, rnd, greens, size, detail)
+                }
+            }
+            // Props at the forest's edge, next to the field.
+            if (d <= 2f && rnd.nextFloat() < 0.16f * density) {
+                val px = x + 0.5f
+                val pz = y + 0.5f
+                if (roadAt(px, pz) > 0.1f) continue
+                when {
+                    theme == LevelTheme.EMBER || theme == LevelTheme.FROST -> near.rockPile(px, pz, rnd, if (theme == LevelTheme.FROST) 0x9AA6B4 else 0x4A3E3A)
+                    rnd.nextFloat() < 0.35f && (theme == LevelTheme.MEADOW || theme == LevelTheme.AUTUMN) -> near.haystack(px, pz)
+                    rnd.nextFloat() < 0.5f -> near.logPile(px, pz, rnd)
+                    rnd.nextFloat() < 0.5f -> near.barrels(px, pz, rnd)
+                    else -> near.rockPile(px, pz, rnd, 0x8E8A80)
+                }
+            }
+        }
+    }
+
     /** Glowing coals scattered over the Ashen Marches (drawn with the unlit glow material). */
     fun embers(b: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int, gates: List<Pair<Int, Int>>, seed: Int, density: Float) {
         val rnd = Random(seed * 31 + 5)

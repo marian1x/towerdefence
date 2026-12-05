@@ -47,6 +47,7 @@ import com.marian1x.agesofsiege.core.TowerSpecialization
 import com.marian1x.agesofsiege.game.EraVisuals.Companion.structureKit
 import com.marian1x.agesofsiege.engine.BattleArt
 import com.marian1x.agesofsiege.engine.TerrainArt
+import com.marian1x.agesofsiege.engine.PaintedGround
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
@@ -441,6 +442,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val clothMi = r3d.litInstance(0xFFFFFF, r3d.clothMaterial)
     private val bannerMesh by lazy { r3d.upload(MeshBuilder().apply { BattleArt.bannerCloth(this, 0x2F5FB8, Palette.GOLD) }) }
     private val marks = GroundMarks(r3d)
+    private val paintedGround by lazy { PaintedGround(r3d) }
     private val birds = Birds(r3d)
     /** Dust kicked up by marching raiders (snow on frozen maps). */
     private var dustColor = 0xB89A6E
@@ -619,6 +621,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         audio.play("page", 0.7f)
         hud.briefing = level
         hud.overlay = Overlay.BRIEFING
+        // Compile the battlefield shader while the player reads, not when the battle starts.
+        r3d.surfaceView.post { paintedGround }
     }
 
     fun perksFor(mode: LevelMode): Map<String, Int> =
@@ -1670,11 +1674,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val theme = g.level?.theme ?: LevelTheme.MEADOW
         val biome = if (g.level != null) Looks.biome(theme) else Looks.biome(campaign.evolution.era)
 
-        // Island of Kenney tiles (built by tools/blender/build_assets.py) – one draw call, biome-tinted per chapter.
-        val ground = models.acquire("ground", 1)
-        models.setTint(ground, biome.groundTint[0], biome.groundTint[1], biome.groundTint[2])
-        r3d.setTransform(ground.root, 0f, 0f, 0f)
-        worldModels += ground
+        // Realm base: island of Kenney tiles (tools/blender/build_assets.py). Battles use the painted mainland below.
+        val painted = g.level != null
+        if (!painted) {
+            val ground = models.acquire("ground", 1)
+            models.setTint(ground, biome.groundTint[0], biome.groundTint[1], biome.groundTint[2])
+            r3d.setTransform(ground.root, 0f, 0f, 0f)
+            worldModels += ground
+        }
 
         // Animated water all around the island.
         if (waterEntity == 0) {
@@ -1732,19 +1739,33 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             levelPieces += e to m
         }
         addPiece(MeshBuilder().apply { TowerArt.gates(this, g.gates, allOpen = g.level != null, width = g.width, height = g.height) }, towerMaterial, true)
-        addPiece(
-            MeshBuilder().apply { BattleArt.gateEntrances(this, g.gates, g.width, g.height, biome.roadColor, biome.roadDark, biome.curbColor) },
-            r3d.defaultLit,
-            false,
-        )
         // A living battlefield: ground detail, grass tufts and biome props (see TerrainArt).
         val style = if (g.level != null) TerrainArt.style(theme) else TerrainArt.style(campaign.evolution.era)
         TerrainArt.applyStyle(terrainMi, style)
         foliageMi.setParameter("wind", style.wind)
         val density = if (prefs.highQuality) 1f else 0.55f
         val terrainSeed = (g.level?.id?.hashCode() ?: g.seed.toInt()) and 0x7fffffff
-        addPiece(MeshBuilder().apply { TerrainArt.overlay(this, g.tiles, g.width, g.height, g.gates) }, terrainMi, false)
-        levelPieces.lastOrNull()?.let { r3d.setPriority(it.first, 0) }
+        if (painted) {
+            // Hand-painted mainland: organic roads, grass, mud and forest floor in one shader, framed by forest.
+            val k0 = g.keep
+            paintedGround.prepare(g.tiles, g.width, g.height, g.gates, k0.x, k0.y, k0.w, k0.h, PaintedGround.palette(theme))
+            val groundEntity = r3d.createRenderable(paintedGround.mesh, paintedGround.instance, shadows = false)
+            r3d.scene.addEntity(groundEntity)
+            levelPieces += groundEntity to null
+            val near = MeshBuilder()
+            val far = MeshBuilder()
+            TerrainArt.forest(near, far, g.width, g.height, theme, terrainSeed, density, paintedGround::roadAt)
+            addPiece(near, r3d.defaultLit, true)
+            addPiece(far, r3d.defaultLit, false)
+        } else {
+            addPiece(
+                MeshBuilder().apply { BattleArt.gateEntrances(this, g.gates, g.width, g.height, biome.roadColor, biome.roadDark, biome.curbColor) },
+                r3d.defaultLit,
+                false,
+            )
+            addPiece(MeshBuilder().apply { TerrainArt.overlay(this, g.tiles, g.width, g.height, g.gates) }, terrainMi, false)
+            levelPieces.lastOrNull()?.let { r3d.setPriority(it.first, 0) }
+        }
         dustColor = if (theme == LevelTheme.FROST) 0xF2F6FA else MeshBuilder.mix(biome.roadColor, 0xFFFFFF, 0.25f)
         birds.enabled = theme != LevelTheme.NIGHT && (g.level != null || campaign.evolution.era != Era.CYBERPUNK)
         // Banners flying at the Keep's front corners.
@@ -1773,12 +1794,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             addPiece(sheet, iceMi, false)
         }
         if (g.level != null) {
-            addPiece(MeshBuilder().apply { BattleArt.shores(this, g.tiles, g.width, g.height) }, r3d.defaultLit, false)
-            addPiece(
-                MeshBuilder().apply { BattleArt.roads(this, g.tiles, g.width, g.height, biome.roadColor, biome.roadDark, biome.curbColor) },
-                r3d.defaultLit,
-                false,
-            )
+            // Roads and muddy shores are painted by the ground shader; ponds keep their animated water.
             addPiece(MeshBuilder().apply { BattleArt.water(this, g.tiles, g.width, g.height) }, r3d.waterInstance, false, y = 0.02f)
         }
         if (g.level == null && (campaign.evolution.era == Era.CYBERPUNK || campaign.evolution.arkStage > 0)) {
