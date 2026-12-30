@@ -38,7 +38,10 @@ internal object SceneryArt {
 
     private class Look(
         val leaves: List<Ramp>, val pines: List<Ramp>, val grass: Ramp, val fern: Ramp,
-        val rock: Int, val rockTop: Int, val petals: IntArray, val pineShare: Float, val snow: Boolean = false, val dead: Boolean = false,
+        val rock: Int, val rockTop: Int, val petals: IntArray, val pineShare: Float,
+        /** The big formations around the field: rock face and whatever covers their tops. */
+        val crag: Int, val cragTop: Int,
+        val snow: Boolean = false, val dead: Boolean = false,
     )
 
     private fun look(theme: LevelTheme): Look = when (theme) {
@@ -47,36 +50,42 @@ internal object SceneryArt {
             listOf(Ramp(0x1C5842, 0x2F8252, 0x78BC68)),
             Ramp(0x4F8A30, 0x74AC3E, 0xB2DA62), Ramp(0x2F7034, 0x55A03C, 0xA2D458),
             0x7E838C, 0xACB0B0, intArrayOf(0xFFFFFF, 0xF25C54, 0xFFD84A, 0x6FA8F0), 0.22f,
+            0x858A92, 0x6E9A44,
         )
         LevelTheme.AUTUMN -> Look(
             listOf(Ramp(0x94442A, 0xD07A30, 0xF2B848), Ramp(0x9C5A24, 0xDC9C34, 0xF8D45E), Ramp(0x7A3426, 0xBC5030, 0xE88A48), Ramp(0x56702E, 0x8CA03C, 0xC8C858)),
             listOf(Ramp(0x2C5A3A, 0x4E8048, 0x92AE5C)),
             Ramp(0x7E7A30, 0xA8A03E, 0xDCCB66), Ramp(0x7A6A2A, 0xB08C36, 0xE2BC58),
             0x938C84, 0xCBC2B4, intArrayOf(0xF6E7C8, 0xE4572E, 0xF3B33D, 0xB05A8C), 0.14f,
+            0xA07E6C, 0xD6B48E,
         )
         LevelTheme.FROST -> Look(
             listOf(Ramp(0x2A5E5C, 0x4E8C82, 0xE8F2F8)),
             listOf(Ramp(0x1D4E50, 0x347268, 0x5E9A88), Ramp(0x24565E, 0x3C7E7C, 0x6CA8A0)),
-            Ramp(0x7E9C9C, 0xA8C4C2, 0xE6F2F4), Ramp(0x4E7C78, 0x7CA8A0, 0xD4EAE8),
-            0x8294A8, 0xF4F8FC, intArrayOf(0xBFE0FF, 0xFFFFFF, 0xA8C8F0), 1f, snow = true,
+            Ramp(0x3A84C4, 0x68B0EA, 0xB4E2FF), Ramp(0x2F78BC, 0x56A4E4, 0xA8DCFF),
+            0x8294A8, 0xF4F8FC, intArrayOf(0xBFE0FF, 0xFFFFFF, 0xA8C8F0), 1f,
+            0x7088A8, 0xF6F6F0, snow = true,
         )
         LevelTheme.NIGHT -> Look(
             listOf(Ramp(0x1C4048, 0x2F6A62, 0x64A88C), Ramp(0x20484A, 0x3A7A66, 0x7CBC94)),
             listOf(Ramp(0x173A44, 0x28605E, 0x529080)),
             Ramp(0x2C5E50, 0x46846A, 0x82BC92), Ramp(0x265850, 0x40846C, 0x7CC09A),
             0x6E7488, 0xA2AAC0, intArrayOf(0xCFE4FF, 0xB9A4FF, 0x8FE8E0), 0.35f,
+            0x626A84, 0x4C8A78,
         )
         LevelTheme.MARSH -> Look(
             listOf(Ramp(0x3E5628, 0x68823A, 0xA8B458), Ramp(0x4A5A28, 0x7C8A3C, 0xBCB860)),
             listOf(Ramp(0x2E4C34, 0x4C7044, 0x88A05C)),
             Ramp(0x566E2C, 0x7E9640, 0xBCC468), Ramp(0x42602C, 0x6C8C3C, 0xB0C060),
             0x7C8072, 0xACB094, intArrayOf(0xE8E4B0, 0xD8A0C8, 0xF0D060), 0.18f,
+            0x7A7E6C, 0x8A9C4C,
         )
         LevelTheme.EMBER -> Look(
             listOf(Ramp(0x4A2A20, 0x7A4028, 0xB8683A)),
             listOf(Ramp(0x302624, 0x4A3A34, 0x6E564A)),
-            Ramp(0x5A4438, 0x7C5E48, 0xB08A60), Ramp(0x4E3228, 0x7A4A32, 0xC07844),
-            0x5C4E4C, 0x8C7870, intArrayOf(0xFF8A3A, 0xFFC04A), 0f, dead = true,
+            Ramp(0x5A3A38, 0x94503A, 0xE07A3C), Ramp(0x5E2E28, 0xA84A2C, 0xF08A40),
+            0x5A5260, 0x857A88, intArrayOf(0xFF8A3A, 0xFFC04A), 0f,
+            0x544E5E, 0x7C7488, dead = true,
         )
     }
 
@@ -378,6 +387,94 @@ internal object SceneryArt {
         }
     }
 
+    /**
+     * A cliff: a squat column of rock with broad upright faces, a beveled rim and a nearly flat, differently colored
+     * top (turf, snow, dust). About 1.4 units tall and wide at scale 1; stands in groups around the field.
+     */
+    private fun crag(side: Int, top: Int, seed: Int) = MeshBuilder().apply {
+        val rnd = Random(seed)
+        val (verts, faces) = MeshBuilder.icosphere(3)
+        val planes = ArrayList<Pair<V3, Float>>()
+        val n = 6 + rnd.nextInt(2)
+        for (k in 0 until n) {
+            val a = (k + rnd.nextFloat() * 0.5f) * MeshBuilder.TAU / n
+            planes += V3(cos(a), 0.06f + rnd.nextFloat() * 0.16f, sin(a)).normalized() to 0.6f + rnd.nextFloat() * 0.14f
+            // The bevel runs along the rim of every face.
+            planes += V3(cos(a), 0.95f, sin(a)).normalized() to 0.78f + rnd.nextFloat() * 0.05f
+        }
+        planes += V3((rnd.nextFloat() - 0.5f) * 0.24f, 1f, rnd.nextFloat() * 0.16f).normalized() to 0.6f
+        val tall = 1.45f + rnd.nextFloat() * 0.5f
+        val cut = verts.map { v ->
+            var p = v
+            repeat(4) { for ((nrm, d) in planes) { val over = p.dot(nrm) - d; if (over > 0f) p -= nrm * over } }
+            V3(p.x, max(p.y * tall + 0.42f, -0.03f), p.z)
+        }
+        val foot = MeshBuilder.mix(side, 0x241E30, 0.45f)
+        val rim = MeshBuilder.mix(side, 0xFFFFFF, 0.24f)
+        for (f in faces) {
+            val a = cut[f[0]]
+            val b = cut[f[1]]
+            val c = cut[f[2]]
+            val raw = (b - a).cross(c - a)
+            if (raw.dot(raw) < 1e-9f || max(a.y, max(b.y, c.y)) < 0f) continue
+            val mid = (a + b + c) * (1f / 3f)
+            var nrm = raw.normalized()
+            if (nrm.dot(mid - V3(0f, 0.4f, 0f)) < 0f) nrm = nrm * -1f
+            val face = if (nrm.y > 0.86f) top else if (nrm.y > 0.42f) rim else side
+            fun tint(p: V3) = MeshBuilder.mix(foot, face, (p.y / 0.8f + 0.2f).coerceIn(0f, 1f))
+            triN(a, b, c, nrm, nrm, nrm, tint(a), tint(b), tint(c))
+        }
+    }
+
+    /** A giant curved tusk half buried in the ash. */
+    private fun tusk(seed: Int) = MeshBuilder().apply {
+        val rnd = Random(seed)
+        val steps = 9
+        val sides = 8
+        val bend = 1.5f + rnd.nextFloat() * 0.35f
+        fun center(t: Float): V3 {
+            val a = t * bend
+            return V3((1f - cos(a)) * 0.95f, sin(a) * 1.15f - 0.05f, 0f)
+        }
+        fun ring(t: Float, i: Int): Pair<V3, V3> {
+            val a = t * bend
+            val tangent = V3(sin(a), cos(a), 0f).normalized()
+            val u = V3(tangent.y, -tangent.x, 0f)
+            val ang = i * MeshBuilder.TAU / sides
+            val nrm = u * cos(ang) + V3(0f, 0f, 1f) * sin(ang)
+            return center(t) + nrm * (0.2f * (1f - t * t * 0.96f)) to nrm
+        }
+        fun tone(t: Float) = MeshBuilder.mix(0x6E6470, 0xE2D6C4, (t * 1.5f).coerceIn(0f, 1f))
+        for (s in 0 until steps) for (i in 0 until sides) {
+            val t0 = s / steps.toFloat()
+            val t1 = (s + 1) / steps.toFloat()
+            val (p00, n00) = ring(t0, i)
+            val (p01, n01) = ring(t0, i + 1)
+            val (p10, n10) = ring(t1, i)
+            val (p11, n11) = ring(t1, i + 1)
+            triN(p00, p01, p11, n00, n01, n11, tone(t0), tone(t0), tone(t1))
+            triN(p00, p11, p10, n00, n11, n10, tone(t0), tone(t1), tone(t1))
+        }
+    }
+
+    /** A burst of ice crystals. */
+    private fun crystals(seed: Int) = MeshBuilder().apply {
+        val rnd = Random(seed)
+        repeat(6) { k ->
+            val a = k * 1.05f + rnd.nextFloat() * 0.4f
+            val main = k == 0
+            push {
+                if (!main) translate(cos(a) * 0.15f, 0f, sin(a) * 0.15f)
+                rotateY(-a)
+                rotateZ(if (main) 0.06f else -0.35f - rnd.nextFloat() * 0.3f)
+                val h = if (main) 0.62f else 0.24f + rnd.nextFloat() * 0.2f
+                val r = if (main) 0.1f else 0.06f
+                prism(5, r * 0.85f, r, -0.06f, h, 0x5FB6EC, 0xBFEBFF)
+                prism(5, r, 0.004f, h, h + r * 2.1f, 0xA6E2FF, 0xEAFBFF)
+            }
+        }
+    }
+
     /** Smooth heap (snow drift, ash). */
     private fun MeshBuilder.mound(r: Float, h: Float, top: Int, foot: Int) {
         val (verts, faces) = MeshBuilder.icosphere(1)
@@ -455,7 +552,9 @@ internal object SceneryArt {
         val pebbles = List(3) { boulder(look.rock, look.rockTop, it * 47 + 21, detail = 0) }
         val reeds = List(2) { reeds(look.grass, it * 53 + 2) }
         val mushrooms = mushrooms(3)
-        val drift = MeshBuilder().apply { mound(0.3f, 0.11f, 0xFFFFFF, 0xDCE8F4) }
+        val crags = List(6) { crag(look.crag, look.cragTop, it * 59 + 7) }
+        val tusks = List(3) { tusk(it * 61 + 5) }
+        val crystals = List(3) { crystals(it * 67 + 11) }
         val logs = logs(5)
         val hay = haystack()
         val barrels = barrels(9)
@@ -511,6 +610,64 @@ internal object SceneryArt {
             }
         }
 
+        // Rock formations frame the field: tall groups close by, higher ones on the horizon. Low on the near side,
+        // where they would stand between the camera and the battle.
+        class Block(val x: Float, val z: Float, val r: Float)
+        val blocks = ArrayList<Block>()
+        fun blocked(x: Float, z: Float, gap: Float) = blocks.any { val dx = x - it.x; val dz = z - it.z; dx * dx + dz * dz < (it.r + gap) * (it.r + gap) }
+        fun crag(x: Float, z: Float, size: Float) {
+            out.solids.stamp(set.crags.pick(rnd), x, -0.02f, z, turn(), size, light())
+            blocks += Block(x, z, size * 0.72f)
+            out.shades += PaintedGround.Shade(x, z, size * 1.25f, 0.6f)
+        }
+        val groups = ArrayList<Block>()
+        val rocky = set.look.dead || set.look.snow
+        repeat(120) {
+            if (groups.size >= if (rocky) 16 else 10) return@repeat
+            val px = -6.5f + rnd.nextFloat() * (w + 13f)
+            val pz = -6.5f + rnd.nextFloat() * (h + 11f)
+            val d = max(max(-px, px - w), max(-pz, pz - h))
+            val south = pz > h
+            if (d < (if (south) 2.6f else 1.7f)) return@repeat
+            val size = (0.95f + rnd.nextFloat() * 0.35f + min(d, 5f) * 0.17f) * (if (south) 0.6f else 1f)
+            if (!free(px, pz, min(size * 0.95f, 1.4f))) return@repeat
+            if (groups.any { val dx = px - it.x; val dz = pz - it.z; dx * dx + dz * dz < 12f }) return@repeat
+            groups += Block(px, pz, size)
+            crag(px, pz, size)
+            val a0 = turn()
+            repeat(2 + rnd.nextInt(3)) { k ->
+                val a = a0 + k * 1.7f + rnd.nextFloat() * 0.5f
+                val s = size * (0.42f + rnd.nextFloat() * 0.34f)
+                val x = px + cos(a) * (size * 0.62f + s * 0.5f)
+                val z = pz + sin(a) * (size * 0.62f + s * 0.5f)
+                val inField = x > -s && x < w + s && z > -s && z < h + s
+                if (!inField && free(x, z, min(s * 0.9f, 1.3f))) crag(x, z, s)
+            }
+        }
+        repeat(if (rocky) 26 else 14) {
+            val a = turn()
+            val px = w / 2f + cos(a) * (w / 2f + 10f + rnd.nextFloat() * 5f)
+            val pz = h / 2f - abs(sin(a)) * (h / 2f + 9f + rnd.nextFloat() * 5f)
+            if (pz < h && free(px, pz, 1.4f) && !blocked(px, pz, 1.2f)) crag(px, pz, 2.3f + rnd.nextFloat() * 1.5f)
+        }
+        // Landmarks of the ashen and frozen lands.
+        if (rocky) repeat(if (set.look.dead) 34 else 40) {
+            val px = -4.5f + rnd.nextFloat() * (w + 9f)
+            val pz = -4f + rnd.nextFloat() * (h + 7f)
+            val d = max(max(-px, px - w), max(-pz, pz - h))
+            if (d < 0.5f || !free(px, pz, 0.5f) || blocked(px, pz, 0.4f)) return@repeat
+            if (set.look.dead && rnd.nextFloat() < 0.6f) {
+                val s = 1.0f + rnd.nextFloat() * 0.8f
+                out.solids.stamp(set.tusks.pick(rnd), px, 0f, pz, turn(), s, light())
+                blocks += Block(px, pz, 0.5f)
+                out.shades += PaintedGround.Shade(px, pz, 0.7f, 0.5f)
+            } else if (set.look.snow) {
+                out.solids.stamp(set.crystals.pick(rnd), px, 0f, pz, turn(), 0.7f + rnd.nextFloat() * 0.7f, 1f)
+                blocks += Block(px, pz, 0.25f)
+                out.shades += PaintedGround.Shade(px, pz, 0.45f, 0.35f)
+            }
+        }
+
         // Trees and boulders standing inside the field.
         for (o in obstacles) {
             val or = Random(o.variant * 7919 + o.x * 131 + o.y)
@@ -533,21 +690,21 @@ internal object SceneryArt {
         for (y in -reach until h + reach) for (x in -reach until w + reach) {
             if (x in 0 until w && y in 0 until h) continue
             val d = max(max(-x, x - (w - 1)), max(-y, y - (h - 1)))
-            val chance = (if (d <= 1) 0.34f else if (d <= 2) 0.75f else 0.95f) * (0.4f + 0.6f * density)
+            val chance = (if (set.look.dead) 0.3f else if (d <= 1) 0.34f else if (d <= 2) 0.75f else 0.95f) * (0.4f + 0.6f * density)
             if (rnd.nextFloat() < chance) {
                 val px = x + 0.15f + rnd.nextFloat() * 0.7f
                 val pz = y + 0.15f + rnd.nextFloat() * 0.7f
-                if (free(px, pz, 0.42f)) tree(px, pz, 1.05f + rnd.nextFloat() * 0.4f + min(d, 4) * 0.07f, near = d <= 2)
+                if (free(px, pz, 0.42f) && !blocked(px, pz, 0.12f)) tree(px, pz, 1.05f + rnd.nextFloat() * 0.4f + min(d, 4) * 0.07f, near = d <= 2)
             }
             if (d > 3) continue
             repeat(if (d <= 1) 3 else 2) {
                 if (rnd.nextFloat() > 0.62f * density) return@repeat
                 val px = x + rnd.nextFloat()
                 val pz = y + rnd.nextFloat()
-                if (!free(px, pz, 0.1f)) return@repeat
+                if (!free(px, pz, 0.1f) || blocked(px, pz, 0.05f)) return@repeat
                 if (rnd.nextFloat() < 0.4f && free(px, pz, 0.32f)) bush(px, pz, 0.8f + rnd.nextFloat() * 0.6f) else undergrowth(px, pz, 0.9f + rnd.nextFloat() * 0.4f)
             }
-            if (d <= 2 && rnd.nextFloat() < 0.12f && free(x + 0.5f, y + 0.5f, 0.45f)) {
+            if (d <= 2 && rnd.nextFloat() < 0.12f && free(x + 0.5f, y + 0.5f, 0.45f) && !blocked(x + 0.5f, y + 0.5f, 0.4f)) {
                 val farms = theme == LevelTheme.MEADOW || theme == LevelTheme.AUTUMN
                 when {
                     farms && rnd.nextFloat() < 0.35f -> out.solids.stamp(set.hay, x + 0.5f, 0f, y + 0.5f, turn(), 1.15f)
@@ -569,7 +726,7 @@ internal object SceneryArt {
                 val pz = fz + rnd.nextFloat() * step
                 fx += step
                 if (px > -reach && px < w + reach && pz > -reach && pz < h + reach) continue
-                if (rnd.nextFloat() > 0.55f + 0.4f * density || !free(px, pz, 0.7f)) continue
+                if (rnd.nextFloat() > (0.55f + 0.4f * density) * (if (set.look.dead) 0.4f else 1f) || !free(px, pz, 0.7f) || blocked(px, pz, 0.2f)) continue
                 val pine = !set.look.dead && rnd.nextFloat() < set.look.pineShare
                 val proto = (if (pine) set.farPines else set.canopies).pick(rnd)
                 out.chunk(out.far, px, pz).stamp(proto, px, 0f, pz, turn(), 1.55f + rnd.nextFloat() * 0.45f, light())
@@ -600,7 +757,6 @@ internal object SceneryArt {
                     roll < 0.085f * density -> out.plants.stamp(set.grass.pick(rnd), px, 0f, pz, turn(), 0.8f + rnd.nextFloat() * 0.4f, light())
                     roll < 0.103f * density -> out.plants.stamp(set.flowers.pick(rnd), px, 0f, pz, turn(), 0.75f)
                     roll < 0.112f * density -> out.solids.stamp(set.pebbles.pick(rnd), px, -0.01f, pz, turn(), 0.05f + rnd.nextFloat() * 0.05f)
-                    set.look.snow && roll < 0.128f * density -> out.solids.stamp(set.drift, px, -0.01f, pz, turn(), 0.5f + rnd.nextFloat() * 0.6f)
                 }
             }
             z += 0.34f

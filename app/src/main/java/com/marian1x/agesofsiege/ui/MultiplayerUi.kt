@@ -11,10 +11,10 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,11 +26,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -47,10 +48,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.annotation.RequiresApi
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.marian1x.agesofsiege.core.Difficulty
@@ -75,7 +74,7 @@ internal fun TextFieldRow(
 ) {
     OutlinedTextField(
         value = value, onValueChange = onChange, singleLine = true,
-        label = { Text(label) },
+        label = { GameText(label) },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         visualTransformation = if (keyboardType == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
         colors = OutlinedTextFieldDefaults.colors(
@@ -99,7 +98,7 @@ fun MultiplayerPanel(c: GameController) {
     GameDialog("Play with a friend", width = 520, onClose = close) {
         if (session == null || (session.phase == MpSession.Phase.ENDED && session.setup == null && !session.isHost)) {
             if (session?.phase == MpSession.Phase.ENDED) {
-                Text(session.status, color = Color(0xFFFFB070), fontSize = 13.sp)
+                GameText(session.status, color = Color(0xFFFFB070), fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
             }
             ChipRow(listOf("WI-FI", "FRIENDS LOBBY", "DIRECT", "PARTY 2–4"), connectionMode) { connectionMode = it }
@@ -141,7 +140,7 @@ private fun LocalNetworkPermission(content: @Composable () -> Unit) {
     if (granted) {
         content()
     } else {
-        Text("Allow local network access to host or join a game on the same Wi-Fi.", color = Color.White, fontSize = 14.sp)
+        GameText("Allow local network access to host or join a game on the same Wi-Fi.", color = Color.White, fontSize = 14.sp)
         Spacer(Modifier.height(10.dp))
         if (denialNeedsSettings == true) {
             MenuButton("OPEN SETTINGS", Modifier.fillMaxWidth(), primary = true) {
@@ -186,7 +185,7 @@ private fun HostSetup(c: GameController, name: String, online: Boolean) {
     var raceLevel by remember { mutableStateOf<String?>(null) }
     SectionLabel("Mode")
     ChipRow(MatchMode.entries.map { it.label }, mode.ordinal) { mode = MatchMode.entries[it] }
-    Text(
+    GameText(
         when (mode) {
             MatchMode.VERSUS -> "Each of you rules one end of the realm. Race for loot and storm your friend's base – their towers fight back live."
             MatchMode.COOP -> "Neighbouring capitals. Share soldiers and supplies and defeat the rival lord together."
@@ -202,7 +201,7 @@ private fun HostSetup(c: GameController, name: String, online: Boolean) {
                 raceLevel = if (it == 0) null else levels[it - 1].id
             }
         }
-        raceLevel?.let { id -> Text(com.marian1x.agesofsiege.core.Levels.get(id)?.name ?: "", color = Color.White, fontSize = 12.sp) }
+        raceLevel?.let { id -> GameText(com.marian1x.agesofsiege.core.Levels.get(id)?.name ?: "", color = Color.White, fontSize = 12.sp) }
     } else {
         SectionLabel("Raider strength")
         ChipRow(Difficulty.entries.map { it.label }, difficulty.ordinal) { difficulty = Difficulty.entries[it] }
@@ -216,7 +215,7 @@ private fun HostSetup(c: GameController, name: String, online: Boolean) {
         primary = true,
         enabled = !online || (endpoint != null && validRelayHostKey(hostKey.trim())),
     ) { c.hostMatch(name, mode, difficulty, pace, endpoint, hostKey.trim(), raceLevel = if (mode == MatchMode.RACE) raceLevel else null) }
-    Text("Your single-player game stays saved and untouched.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+    GameText("Your single-player game stays saved and untouched.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
@@ -242,16 +241,16 @@ private fun JoinSetup(c: GameController, name: String) {
     var ip by remember { mutableStateOf("") }
     SectionLabel("Games on this Wi-Fi")
     if (discovery.found.isEmpty()) {
-        Text("Looking for games… (ask your friend to press HOST GAME)", color = TextDim, fontSize = 12.sp)
+        GameText("Looking for games… (ask your friend to press HOST GAME)", color = TextDim, fontSize = 12.sp)
     }
     for (g in discovery.found) {
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF232A39))
+            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(PanelCardBg)
                 .clickable { c.joinMatch(name, g.host, g.port) }.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("⚔ ${g.name}", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text("JOIN", fontFamily = GameFont, color = Gold, fontSize = 16.sp)
+            GameText("⚔ ${g.name}", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            GameText("JOIN", fontFamily = GameFont, color = Gold, fontSize = 16.sp)
         }
     }
     SectionLabel("Or type the host's address")
@@ -268,13 +267,13 @@ private fun JoinSetup(c: GameController, name: String) {
 @Composable
 private fun Lobby(c: GameController, s: MpSession) {
     val context = LocalContext.current
-    Text(s.status, color = Color.White, fontSize = 15.sp)
+    GameText(s.status, color = Color.White, fontSize = 15.sp)
     Spacer(Modifier.height(8.dp))
     if (s.isHost) {
         if (s.isOnline) {
             s.onlineInvite?.let { invite ->
                 var copied by remember(invite) { mutableStateOf(false) }
-                Text("Ask your friend to open Direct online → Join a game and paste the invite.", color = TextDim, fontSize = 12.sp)
+                GameText("Ask your friend to open Direct online → Join a game and paste the invite.", color = TextDim, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
                 MenuButton(if (copied) "INVITE COPIED" else "COPY INVITE", Modifier.fillMaxWidth()) {
                     context.getSystemService(ClipboardManager::class.java)
@@ -284,7 +283,7 @@ private fun Lobby(c: GameController, s: MpSession) {
             }
         } else {
             val ips = remember { localIpAddresses(context) }
-            Text(
+            GameText(
                 if (ips.isEmpty()) "Connect to Wi-Fi so your friend can find you."
                 else "Your friend can also join by typing: ${ips.joinToString(" or ", transform = s::joinAddress)}",
                 color = TextDim, fontSize = 12.sp,
@@ -292,17 +291,17 @@ private fun Lobby(c: GameController, s: MpSession) {
         }
         s.setup?.let { setup ->
             SectionLabel("Match")
-            Text(matchLabel(setup), color = Color.White, fontSize = 13.sp)
+            GameText(matchLabel(setup), color = Color.White, fontSize = 13.sp)
             for (p in setup.players) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(if (p.slot == 0) Color(0xFF6FA0FF) else Color(0xFFFF8A7A)))
                     Spacer(Modifier.padding(4.dp))
-                    Text(p.name + if (p.slot == 0) " (you)" else "", color = Color.White, fontSize = 14.sp)
+                    GameText(p.name + if (p.slot == 0) " (you)" else "", color = Color.White, fontSize = 14.sp)
                 }
             }
         }
     } else s.setup?.let { setup ->
-        Text(matchLabel(setup), color = TextDim, fontSize = 12.sp)
+        GameText(matchLabel(setup), color = TextDim, fontSize = 12.sp)
     }
     Spacer(Modifier.height(14.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -327,7 +326,7 @@ internal fun MatchBadge(c: GameController, modifier: Modifier = Modifier) {
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (connected) Color(0xFF7CFC9A) else Color(0xFFFFB070)))
         Spacer(Modifier.padding(3.dp))
-        Text(
+        GameText(
             view.setup.realmFormat?.let { "Realm ${it.label}" } ?: ((if (view.mode == MatchMode.VERSUS) "⚔ vs " else "🤝 ") + other.name),
             color = Color.White, fontSize = 13.sp, fontFamily = GameFont,
         )
@@ -363,8 +362,8 @@ internal fun WaitingForFriend(c: GameController) {
                 s.onGameServer && c.party?.online != true -> "Reconnecting to the game server…"
                 else -> "Waiting for ${otherName ?: "your friend"}…"
             }
-            Text(title, fontFamily = GameFont, fontSize = 22.sp, color = Gold)
-            Text(
+            GameText(title, fontFamily = GameFont, fontSize = 22.sp, color = Gold)
+            GameText(
                 when {
                     ended -> s.status
                     s.onGameServer -> "The match resumes automatically when the connection returns."
@@ -382,7 +381,7 @@ internal fun WaitingForFriend(c: GameController) {
                 MenuButton("LEAVE MATCH", danger = true) { c.leaveMatch() }
             }
             if (!ended && (!s.isHost || s.isOnline) && s.status.isNotBlank()) {
-                Text(s.status, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                GameText(s.status, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }

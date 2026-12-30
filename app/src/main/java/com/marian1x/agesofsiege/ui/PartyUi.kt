@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,15 +57,15 @@ private fun SeasonWorkshop(session: PartySession, onBack: () -> Unit) {
     SectionLabel("Season workshop")
     val city = session.seasonCity
     if (city != null) {
-        Text("${city.seasonId} · Workshop level ${city.level}", color = GoldLight, fontSize = 17.sp, fontFamily = GameFont)
-        Text("Warehouse · up to ${city.storageCap} of each resource", color = TextDim, fontSize = 12.sp)
+        GameText("${city.seasonId} · Workshop level ${city.level}", color = GoldLight, fontSize = 17.sp, fontFamily = GameFont)
+        GameText("Warehouse · up to ${city.storageCap} of each resource", color = TextDim, fontSize = 12.sp)
         CostRow(city.resources, true, fontSize = 14)
-        Text("Per minute", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        GameText("Per minute", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         CostRow(city.perMinute, true, fontSize = 12)
         val cost = city.upgradeCost
         if (city.upgradeRemainingMs > 0) {
             val remaining = (city.upgradeRemainingMs + 999) / 1000
-            Text("Upgrade completes in ${remaining / 60}m ${remaining % 60}s", color = GoldLight, fontSize = 14.sp,
+            GameText("Upgrade completes in ${remaining / 60}m ${remaining % 60}s", color = GoldLight, fontSize = 14.sp,
                 modifier = Modifier.padding(vertical = 6.dp))
         } else if (cost != null) {
             val affordable = city.resources.gold >= cost.gold && city.resources.wood >= cost.wood && city.resources.stone >= cost.stone
@@ -80,12 +79,12 @@ private fun SeasonWorkshop(session: PartySession, onBack: () -> Unit) {
                 enabled = session.online && affordable && !session.seasonUpgradePending,
             ) { session.upgradeSeasonWorkshop() }
         } else {
-            Text("Maximum workshop level", color = GoldLight, fontSize = 14.sp)
+            GameText("Maximum workshop level", color = GoldLight, fontSize = 14.sp)
         }
     } else if (session.seasonIssue == null) {
-        Text("Loading your city…", color = TextDim, fontSize = 13.sp)
+        GameText("Loading your city…", color = TextDim, fontSize = 13.sp)
     }
-    session.seasonIssue?.let { Text(it, color = Danger, fontSize = 13.sp) }
+    session.seasonIssue?.let { GameText(it, color = Danger, fontSize = 13.sp) }
     Spacer(Modifier.height(6.dp))
     MenuButton("BACK TO PARTIES", Modifier.fillMaxWidth(), icon = GameIcon.BACK, onClick = onBack)
 }
@@ -97,7 +96,7 @@ private fun playerColor(slot: Int) = Color(0xFF000000 or CoopInfo.COLORS[slot.co
 internal fun PartyPanel(c: GameController) {
     val context = LocalContext.current
     if (!GameServerAccess.available(context)) {
-        Text(
+        GameText(
             "Party battles run on your game server. Open FRIENDS LOBBY once and add the server's lobby code, then come back here.",
             color = Color.White, fontSize = 14.sp,
         )
@@ -106,7 +105,7 @@ internal fun PartyPanel(c: GameController) {
     val session = remember { c.openParty() }
     val party = session.party
     if (!session.online) {
-        Text(session.status, color = if (session.state == PartySession.State.OFFLINE) Color(0xFFFFB070) else TextDim, fontSize = 13.sp)
+        GameText(session.status, color = if (session.state == PartySession.State.OFFLINE) Color(0xFFFFB070) else TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(6.dp))
     }
     var showSeason by remember { mutableStateOf(false) }
@@ -128,14 +127,14 @@ internal fun PartyPanel(c: GameController) {
         }
         if (format == null) {
             LevelChips(levelId) { levelId = it }
-            Text(Levels.get(levelId)?.let { "${it.id} · ${it.name}" }.orEmpty(), color = Color.White, fontSize = 13.sp)
+            GameText(Levels.get(levelId)?.let { "${it.id} · ${it.name}" }.orEmpty(), color = Color.White, fontSize = 13.sp)
         } else {
             val detail = when {
                 session.online && !session.realmSupported -> "Update the game server to host Realm matches."
                 format == RealmFormat.TEAMS -> "Four players in two teams. Send supplies and reinforcements to your ally."
                 else -> "Two to four players. Every other capital is an opponent."
             }
-            Text(detail, color = TextDim, fontSize = 12.sp)
+            GameText(detail, color = TextDim, fontSize = 12.sp)
         }
         Spacer(Modifier.height(8.dp))
         MenuButton("CREATE PARTY", Modifier.fillMaxWidth(), primary = true, enabled = session.online && (format == null || session.realmSupported)) {
@@ -148,7 +147,7 @@ internal fun PartyPanel(c: GameController) {
         return
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("PARTY ${party.code}", fontFamily = GameFont, fontSize = 26.sp, color = Gold, modifier = Modifier.weight(1f))
+        GameText("PARTY ${party.code}", fontFamily = GameFont, fontSize = 26.sp, color = Gold, modifier = Modifier.weight(1f))
         MenuButton("COPY") {
             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Party code", party.code))
             c.partyMessage("Party code copied", false)
@@ -166,9 +165,9 @@ internal fun PartyPanel(c: GameController) {
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(14.dp).clip(CircleShape).background(playerColor(m.slot)))
             Spacer(Modifier.width(8.dp))
-            Text(m.name + if (m.slot == party.yourSlot) " (you)" else "", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            if (format == RealmFormat.TEAMS) Text("TEAM ${format.team(m.slot) + 1}  ", color = TextDim, fontSize = 11.sp)
-            if (m.slot == party.hostSlot) Text("HOST", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            GameText(m.name + if (m.slot == party.yourSlot) " (you)" else "", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            if (format == RealmFormat.TEAMS) GameText("TEAM ${format.team(m.slot) + 1}  ", color = TextDim, fontSize = 11.sp)
+            if (m.slot == party.hostSlot) GameText("HOST", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(8.dp).clip(CircleShape).background(if (m.connected) Color(0xFF7CFC9A) else Color(0xFFFFB070)))
         }
@@ -177,14 +176,14 @@ internal fun PartyPanel(c: GameController) {
         SectionLabel("Battlefield")
         val level = Levels.get(party.levelId)
         if (session.isHost && party.phase == PartyPhase.LOBBY) LevelChips(party.levelId) { session.setLevel(it) }
-        Text(level?.let { "${it.id} · ${it.name} – ${it.waveCount} waves" } ?: party.levelId, color = Color.White, fontSize = 13.sp)
+        GameText(level?.let { "${it.id} · ${it.name} – ${it.waveCount} waves" } ?: party.levelId, color = Color.White, fontSize = 13.sp)
     } else if (party.members.size < format.minimum) {
-        Text("Needs ${format.minimum} players to start.", color = TextDim, fontSize = 13.sp)
+        GameText("Needs ${format.minimum} players to start.", color = TextDim, fontSize = 13.sp)
     }
     Spacer(Modifier.height(12.dp))
     when {
-        party.phase == PartyPhase.BATTLE -> Text("The battle is running – it opens automatically.", color = TextDim, fontSize = 13.sp)
-        !session.isHost -> Text("Waiting for the host to start…", color = TextDim, fontSize = 13.sp)
+        party.phase == PartyPhase.BATTLE -> GameText("The battle is running – it opens automatically.", color = TextDim, fontSize = 13.sp)
+        !session.isHost -> GameText("Waiting for the host to start…", color = TextDim, fontSize = 13.sp)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MenuButton("LEAVE PARTY", Modifier.weight(1f)) { session.leaveParty() }
@@ -215,14 +214,14 @@ internal fun TeamPanel(c: GameController, modifier: Modifier = Modifier) {
     val party = c.party?.party
     Panel(modifier) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Text("CO-OP", color = Gold, fontFamily = GameFont, fontSize = 13.sp)
+            GameText("CO-OP", color = Gold, fontFamily = GameFont, fontSize = 13.sp)
             for ((slot, name) in co.names.withIndex()) {
                 val connected = party?.members?.firstOrNull { it.slot == slot }?.connected ?: true
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 1.dp)) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(playerColor(slot)))
                     Spacer(Modifier.width(6.dp))
-                    Text(name + if (slot == co.slot) " (you)" else "", color = if (connected) Color.White else TextDim, fontSize = 12.sp)
-                    if (!connected) Text("  away", color = Color(0xFFFFB070), fontSize = 11.sp)
+                    GameText(name + if (slot == co.slot) " (you)" else "", color = if (connected) Color.White else TextDim, fontSize = 12.sp)
+                    if (!connected) GameText("  away", color = Color(0xFFFFB070), fontSize = 11.sp)
                 }
             }
         }
@@ -246,13 +245,13 @@ internal fun CoopWaiting(c: GameController) {
             Modifier.clip(RoundedCornerShape(14.dp)).background(PanelBg).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(text, fontFamily = GameFont, fontSize = 20.sp, color = Gold)
-            Text(
+            GameText(text, fontFamily = GameFont, fontSize = 20.sp, color = Gold)
+            GameText(
                 if (co.names.size <= 2) "The battle is paused until everyone is back." else "Hold on – the battle resumes by itself.",
                 color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
             )
             Spacer(Modifier.height(8.dp))
-            Text(
+            GameText(
                 "LEAVE BATTLE", color = Color.White, fontFamily = GameFont, fontSize = 14.sp,
                 modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFF8E3030))
                     .clickable { c.leaveBattle() }.padding(horizontal = 14.dp, vertical = 6.dp),

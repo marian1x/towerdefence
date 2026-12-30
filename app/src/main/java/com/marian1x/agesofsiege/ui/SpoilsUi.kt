@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,7 +91,7 @@ fun SpoilsDialog(c: GameController) {
         }
     }
     GameDialog("Spoils of War", width = 640) {
-        Text(
+        GameText(
             "Wave ${hud.wave - 1} repelled! Choose one boon for the rest of this battle. The next wave waits for you.",
             color = TextDim,
             fontSize = 12.sp,
@@ -154,8 +153,8 @@ private fun SpoilsCard(boon: Boon, stacks: Int, detail: String?, modifier: Modif
             VectorIcon(boonIcon(boon), color = accent, size = 22.dp)
         }
         Spacer(Modifier.height(5.dp))
-        Text(kindLabel(boon.kind), color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        Text(
+        GameText(kindLabel(boon.kind), color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        GameText(
             boon.title,
             color = GoldLight,
             fontFamily = GameFont,
@@ -164,14 +163,14 @@ private fun SpoilsCard(boon: Boon, stacks: Int, detail: String?, modifier: Modif
             lineHeight = 18.sp,
         )
         Spacer(Modifier.height(4.dp))
-        Text(boon.description, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
+        GameText(boon.description, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
         if (detail != null) {
             Spacer(Modifier.height(3.dp))
-            Text(detail, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            GameText(detail, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.weight(1f).height(6.dp))
         if (boon.repeatable) {
-            Text(if (stacks > 0) "Taken ×$stacks" else "Can be taken again", color = TextDim, fontSize = 10.sp)
+            GameText(if (stacks > 0) "Taken ×$stacks" else "Can be taken again", color = TextDim, fontSize = 10.sp)
         } else {
             // One pip per rank: filled = owned, bright = the rank you get now.
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -184,7 +183,7 @@ private fun SpoilsCard(boon: Boon, stacks: Int, detail: String?, modifier: Modif
                     Box(Modifier.size(if (k == stacks) 9.dp else 7.dp).clip(CircleShape).background(color))
                 }
                 Spacer(Modifier.width(2.dp))
-                Text("Rank ${stacks + 1}/${boon.maxStacks}", color = TextDim, fontSize = 10.sp)
+                GameText("Rank ${stacks + 1}/${boon.maxStacks}", color = TextDim, fontSize = 10.sp)
             }
         }
     }
@@ -200,22 +199,20 @@ internal fun SpoilsStrip(spoils: Map<Boon, Int>, modifier: Modifier = Modifier, 
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         if (label != null) {
-            Text(label.uppercase(), color = TextDim, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
+            GameText(label.uppercase(), color = TextDim, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
         }
         for ((boon, n) in spoils) {
             val accent = boonAccent(boon.kind)
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(PanelCardBg)
-                    .border(0.75.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                    .tray(PanelCardBg, 6.dp, rim = accent.copy(alpha = 0.55f))
                     .padding(horizontal = 4.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 VectorIcon(boonIcon(boon), color = accent, size = 10.dp)
                 if (n > 1) {
                     Spacer(Modifier.width(2.dp))
-                    Text("$n", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    GameText("$n", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -232,15 +229,13 @@ internal fun SpoilsSummary(spoils: List<Pair<Boon, Int>>) {
             val accent = boonAccent(boon.kind)
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(PanelCardBg)
-                    .border(0.75.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    .tray(PanelCardBg, 8.dp, rim = accent.copy(alpha = 0.6f))
                     .padding(horizontal = 7.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 VectorIcon(boonIcon(boon), color = accent, size = 13.dp)
                 Spacer(Modifier.width(4.dp))
-                Text(if (n > 1) "${boon.title} ×$n" else boon.title, color = Color.White, fontSize = 12.sp)
+                GameText(if (n > 1) "${boon.title} ×$n" else boon.title, color = Color.White, fontSize = 12.sp)
             }
         }
     }

@@ -11,8 +11,12 @@ Nothing here needs the Blender UI.
 | `tools/blender/build_assets.py` | What still comes straight from the Kenney packs: selection ring, realm camp, cache and ruins |
 | `tools/art/ground_texture.py` | The painted ground texture (needs only Python + numpy) |
 
-Trees, bushes, rocks and flowers are grown at runtime by `engine/Scenery.kt`; roads, ponds and grass are painted by the
-shader in `engine/PaintedGround.kt`.
+Trees, bushes, rocks, the cliffs around the field, tusks, ice crystals and flowers are grown at runtime by
+`engine/Scenery.kt`; roads, ponds, the lakes (ice, lava) around the field and grass are painted by the shader in
+`engine/PaintedGround.kt`. The campaign map's land and trees come from `game/RealmView.kt`.
+
+The interface kit is `ui/UiTheme.kt`: `Modifier.raised(Face.…)` for buttons, cards and panels, `Modifier.tray` for sunken
+boxes, `GameText` for lettering (outlined when it uses `GameFont`) and `GameBar` for progress bars.
 
 ## Tools (installed portable, outside the repo)
 | Tool | Location | Used for |

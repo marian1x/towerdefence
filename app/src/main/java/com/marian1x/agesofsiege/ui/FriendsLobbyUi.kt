@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -91,7 +90,7 @@ internal fun FriendsLobbyPanel(controller: GameController) {
             }
         }
     }
-    error?.let { Text(it, color = Danger, fontSize = 12.sp) }
+    error?.let { GameText(it, color = Danger, fontSize = 12.sp) }
 }
 
 @Composable
@@ -136,35 +135,35 @@ private fun ConnectedLobby(
         }
     }
 
-    Text(server.endpoint.toString(), color = Gold, fontSize = 16.sp)
+    GameText(server.endpoint.toString(), color = Gold, fontSize = 16.sp)
     val active = lobby
     if (active != null) {
-        Text(active.status, color = TextDim, fontSize = 12.sp)
+        GameText(active.status, color = TextDim, fontSize = 12.sp)
         if (active.connected) {
             SectionLabel("Online as $name")
             val incoming = active.incoming
             val outgoing = active.outgoing
             if (incoming != null) {
-                Text("${incoming.name} invited you to ${incoming.mode?.label}.", color = Color.White, fontSize = 14.sp)
+                GameText("${incoming.name} invited you to ${incoming.mode?.label}.", color = Color.White, fontSize = 14.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MenuButton("ACCEPT", Modifier.weight(1f), primary = true) { active.accept(incoming) }
                     MenuButton("DECLINE", Modifier.weight(1f)) { active.decline(incoming) }
                 }
             } else if (outgoing != null) {
-                Text("Waiting for ${outgoing.name} to accept…", color = Color.White, fontSize = 14.sp)
+                GameText("Waiting for ${outgoing.name} to accept…", color = Color.White, fontSize = 14.sp)
                 MenuButton("CANCEL INVITE") { active.decline(outgoing) }
             }
             SectionLabel("Match mode")
             ChipRow(MatchMode.entries.map { it.label }, mode.ordinal) { mode = MatchMode.entries[it] }
             SectionLabel("Players")
-            if (active.players.isEmpty()) Text("No other players are online.", color = TextDim, fontSize = 12.sp)
+            if (active.players.isEmpty()) GameText("No other players are online.", color = TextDim, fontSize = 12.sp)
             for (player in active.players) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(player.name, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    GameText(player.name, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     MenuButton("INVITE", enabled = player.available && incoming == null && outgoing == null) {
                         active.invite(player, mode)
                     }

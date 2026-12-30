@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -26,10 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,13 +42,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.border
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.font.FontWeight
 import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.core.ColonyFocus
 import com.marian1x.agesofsiege.core.Content
@@ -97,7 +96,7 @@ fun WorldMapScreen(c: GameController) {
                     Spacer(Modifier.height(6.dp))
                     CameraControls(c)
                 }
-                Text(
+                GameText(
                     "Drag to pan · pinch to zoom",
                     color = Color.White, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.BottomStart)
@@ -120,14 +119,14 @@ private fun SidePanel(c: GameController, camp: Campaign) {
             .border(1.dp, Color(0xFF4F5660), RoundedCornerShape(12.dp))
             .verticalScroll(rememberScrollState()).padding(12.dp),
     ) {
-        Text(hud.settings.lordName, fontFamily = GameFont, fontSize = 19.sp, color = Gold)
-        Text(
+        GameText(hud.settings.lordName, fontFamily = GameFont, fontSize = 19.sp, color = Gold)
+        GameText(
             "${evo.era.label} · Galaxy ${GameController.roman(evo.galaxy)} · Outposts ${evo.outposts}",
             color = Color(0xFF000000L or evo.era.accentRgb.toLong()),
             fontSize = 11.sp,
         )
         if (evo.era == Era.CYBERPUNK) {
-            Text(
+            GameText(
                 if (evo.arkLaunched) "Orbital Ark: LAUNCHED" else "Orbital Ark: Stage ${evo.arkStage}/5",
                 color = Color(0xFFF0ABFC),
                 fontSize = 11.sp,
@@ -142,19 +141,19 @@ private fun SidePanel(c: GameController, camp: Campaign) {
             RealmResource(ResourceKind.WOOD, hud.wood)
             RealmResource(ResourceKind.STONE, hud.stone)
         }
-        Text(
+        GameText(
             "Army ${hud.armyTotal}/${hud.armyCap} · ${hud.readyTroops} at base · ${hud.away} away",
             color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
         )
         if (hud.phase == Phase.ACTIVE) {
-            Text("⚠ Wave ${hud.wave} is attacking your base!", color = Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+            GameText("⚠ Wave ${hud.wave} is attacking your base!", color = Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
         } else {
-            Text("Next wave in ${hud.countdown}s", color = TextDim, fontSize = 12.sp)
+            GameText("Next wave in ${hud.countdown}s", color = TextDim, fontSize = 12.sp)
         }
         Spacer(Modifier.height(8.dp))
         val sel = hud.realmSel
         if (sel == null) {
-            Text("Tap the land to choose a destination.", color = Color.White, fontSize = 14.sp)
+            GameText("Tap the land to choose a destination.", color = Color.White, fontSize = 14.sp)
         } else {
             SelectionCard(c, sel.first, sel.second) { hud.realmSel = null }
         }
@@ -163,7 +162,7 @@ private fun SidePanel(c: GameController, camp: Campaign) {
         if (hud.reports.isNotEmpty()) {
             SectionLabel("Reports")
             for ((text, good) in hud.reports.take(8)) {
-                Text("• $text", color = if (good) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp))
+                GameText("• $text", color = if (good) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp))
             }
         }
     }
@@ -173,7 +172,7 @@ private fun SidePanel(c: GameController, camp: Campaign) {
 private fun RealmResource(kind: ResourceKind, amount: Int) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         ResourceIcon(kind, Modifier.size(13.dp))
-        Text(amount.toString(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        GameText(amount.toString(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -288,19 +287,19 @@ private fun RivalStatus(c: GameController) {
     val known = r.contact || camp.world.isExplored(camp.world.rivalHome.first, camp.world.rivalHome.second)
     SectionLabel("Rival")
     when {
-        !known -> Text("A rival lord rules somewhere to the east. Explore to find them.", color = TextDim, fontSize = 12.sp)
-        r.vassal -> Text("${r.name} is your vassal and pays tribute.", color = Color(0xFF9CE8A8), fontSize = 13.sp)
+        !known -> GameText("A rival lord rules somewhere to the east. Explore to find them.", color = TextDim, fontSize = 12.sp)
+        r.vassal -> GameText("${r.name} is your vassal and pays tribute.", color = Color(0xFF9CE8A8), fontSize = 13.sp)
         else -> {
-            Text("${r.name} · ${r.era.shortLabel}", color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
-            Text("Capital defense ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
+            GameText("${r.name} · ${r.era.shortLabel}", color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
+            GameText("Capital defense ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
             val knownBases = camp.world.pois.count { it.id in r.frontier.bases && camp.world.isExplored(it.x, it.y) }
-            Text("Discovered rival bases: $knownBases", color = TextDim, fontSize = 12.sp)
+            GameText("Discovered rival bases: $knownBases", color = TextDim, fontSize = 12.sp)
             val raid = r.frontier.raid
             when {
-                raid != null -> Text("Raid from ${raid.origin} · ~${raid.secondsRemaining(camp.settings.pace)}s to your base",
+                raid != null -> GameText("Raid from ${raid.origin} · ~${raid.secondsRemaining(camp.settings.pace)}s to your base",
                     color = Color(0xFFFFA18F), fontSize = 12.sp)
-                camp.base.pendingRivalUnits > 0 -> Text("Rival troops will join the next wave.", color = Color(0xFFFFA18F), fontSize = 12.sp)
-                r.contact -> Text("Rival musters again in ~${(r.raidTimer / camp.settings.pace.mult).toInt().coerceAtLeast(0)}s",
+                camp.base.pendingRivalUnits > 0 -> GameText("Rival troops will join the next wave.", color = Color(0xFFFFA18F), fontSize = 12.sp)
+                r.contact -> GameText("Rival musters again in ~${(r.raidTimer / camp.settings.pace.mult).toInt().coerceAtLeast(0)}s",
                     color = TextDim, fontSize = 12.sp)
             }
         }
@@ -318,25 +317,25 @@ private fun MatchStatus(c: GameController) {
     val players = c.mp?.realmPlayers.orEmpty().ifEmpty { view.players }
     for (other in players.filter { it.slot != view.mySlot }) {
         val isOnline = if (format != null) other.connected else connected
-        Text(
+        GameText(
             other.name + if (format != null && view.setup.allied(view.mySlot, other.slot)) " · Ally" else "",
             fontFamily = GameFont, fontSize = 16.sp,
             color = if (view.isOpponent(other.slot)) Color(0xFFFF8A7A) else Color(0xFF9FC8FF),
         )
-        Text("Capital ⚔ ${other.defense.toInt()} · ${other.army} soldiers home · wave ${other.wave}", color = Color.White, fontSize = 12.sp)
+        GameText("Capital ⚔ ${other.defense.toInt()} · ${other.army} soldiers home · wave ${other.wave}", color = Color.White, fontSize = 12.sp)
         val presence = when {
             other.left -> "○ left the match"
             isOnline -> "● connected"
             connected -> "○ away"
             else -> "○ not connected – game paused"
         }
-        Text(presence, color = if (isOnline) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp)
+        GameText(presence, color = if (isOnline) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp)
     }
     if (view.mode == MatchMode.COOP) {
         val r = camp.rival
         SectionLabel("Common enemy")
-        Text(r.name, color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
-        Text(if (r.vassal) "Defeated – you won together!" else "Capital defense ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
+        GameText(r.name, color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
+        GameText(if (r.vassal) "Defeated – you won together!" else "Capital defense ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
     }
 }
 
@@ -356,7 +355,7 @@ private fun Legend() {
 private fun LegendItem(icon: GameIcon, color: Color, text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         VectorIcon(icon, color = color, size = 13.dp)
-        Text(text, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+        GameText(text, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
     }
 }
 
@@ -380,7 +379,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
     val counts = remember(x, y) { mutableStateMapOf<String, Int>() }
     var chosenFocus by remember(x, y) { mutableStateOf(ColonyFocus.RESOURCE) }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF232A39)).padding(10.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PanelCardBg).padding(10.dp)) {
         val title = when {
             isHome -> "Your capital"
             colony != null -> "${colony.name} · Lv.${colony.level}"
@@ -390,34 +389,34 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             !explored -> "Unexplored land"
             else -> terrain.name.lowercase().replaceFirstChar { it.uppercase() }
         }
-        Text(title, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
+        GameText(title, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
         if (target?.left == true) {
-            Text("This player left the match.", color = TextDim, fontSize = 12.sp)
+            GameText("This player left the match.", color = TextDim, fontSize = 12.sp)
             return@Column
         }
         if (colony != null) {
             val accent = Color(0xFF000000L or colony.focus.accentRgb.toLong())
-            Text("${colony.focus.label} · ${colony.focus.summary}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            GameText("${colony.focus.label} · ${colony.focus.summary}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             val upCost = EvolutionContent.colonyUpgradeCost(colony.level)
             if (upCost != null) {
                 val (canUp, upReason) = camp.canUpgradeColony(colony.id)
                 CostRow(upCost, camp.base.res.canAfford(upCost), fontSize = 11)
                 if (!canUp && upReason != null) {
-                    Text(upReason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                    GameText(upReason, color = Color(0xFFFFB070), fontSize = 10.sp)
                 }
                 Spacer(Modifier.height(6.dp))
                 MenuButton("UPGRADE TO LV.${colony.level + 1}", Modifier.fillMaxWidth(), primary = canUp, enabled = canUp) {
                     c.upgradeColony(colony.id)
                 }
             } else {
-                Text("Maximum city level (${EvolutionContent.MAX_COLONY_LEVEL}/${EvolutionContent.MAX_COLONY_LEVEL}) reached.", color = Success, fontSize = 12.sp)
+                GameText("Maximum city level (${EvolutionContent.MAX_COLONY_LEVEL}/${EvolutionContent.MAX_COLONY_LEVEL}) reached.", color = Success, fontSize = 12.sp)
             }
             return@Column
         }
         when {
             isHome -> {
-                Text("Your keep and its defenders.", color = TextDim, fontSize = 12.sp)
+                GameText("Your keep and its defenders.", color = TextDim, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MenuButton("ENTER BASE", Modifier.weight(1f), primary = true) { c.openBase() }
@@ -426,11 +425,11 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
                 return@Column
             }
             explored && !terrain.passable -> {
-                Text("Impassable terrain.", color = TextDim, fontSize = 12.sp)
+                GameText("Impassable terrain.", color = TextDim, fontSize = 12.sp)
                 return@Column
             }
             isAlly -> {
-                Text("Your ally. Send soldiers to join their garrison, or share resources.", color = TextDim, fontSize = 12.sp)
+                GameText("Your ally. Send soldiers to join their garrison, or share resources.", color = TextDim, fontSize = 12.sp)
                 SectionLabel("Send supplies")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MenuButton("50 gold") { c.sendSupplies(com.marian1x.agesofsiege.core.Cost(gold = 50)) }
@@ -440,7 +439,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             }
         }
         if (isAlly) Unit
-        else if (target != null) Text(
+        else if (target != null) GameText(
             "Defense ⚔ ${target.defense.toInt()}. March here to attack their keep.",
             color = TextDim, fontSize = 12.sp,
         )
@@ -450,11 +449,11 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
                 rivalSite.id in camp.rival.frontier.bases -> "Forward base · Send troops to stop it launching raids."
                 else -> "Captured camp · Take it before the rival builds a base."
             }
-            Text(description, color = TextDim, fontSize = 12.sp)
+            GameText(description, color = TextDim, fontSize = 12.sp)
             if (camp.rival.vassal) return@Column
         }
         else if (poi != null) PoiDetails(camp, poi)
-        else Text(if (explored) "Send scouts to reveal the land around it, or found a satellite city." else "Unknown. Send soldiers to scout.", color = TextDim, fontSize = 12.sp)
+        else GameText(if (explored) "Send scouts to reveal the land around it, or found a satellite city." else "Unknown. Send soldiers to scout.", color = TextDim, fontSize = 12.sp)
 
         // Multi-city expansion: allow founding a Satellite City on any explored passable tile or cleared POI.
         val settleableTile = view == null && explored && rivalSite == null &&
@@ -467,12 +466,10 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF1A202D))
-                    .border(0.75.dp, if (canFound) Gold.copy(alpha = 0.65f) else PanelBorderSoft, RoundedCornerShape(10.dp))
+                    .tray(PanelCardBg, 10.dp, rim = if (canFound) Gold.copy(alpha = 0.65f) else PanelBorderSoft)
                     .padding(8.dp),
             ) {
-                Text(
+                GameText(
                     "FOUND SATELLITE CITY (${camp.evolution.colonies.size}/$cap)",
                     color = GoldLight,
                     fontFamily = GameFont,
@@ -486,23 +483,21 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
                         Box(
                             Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (on) col.copy(alpha = 0.28f) else SteelBottom)
-                                .border(1.dp, if (on) col else PanelBorderSoft, RoundedCornerShape(6.dp))
+                                .tray(if (on) col.copy(alpha = 0.28f) else SteelBottom, 6.dp, rim = if (on) col else PanelBorderSoft)
                                 .clickable { UiSound.click(); chosenFocus = f }
                                 .padding(vertical = 4.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(f.shortLabel, color = if (on) col else TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            GameText(f.shortLabel, color = if (on) col else TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
                 Spacer(Modifier.height(3.dp))
-                Text(chosenFocus.summary, color = TextDim, fontSize = 10.sp)
+                GameText(chosenFocus.summary, color = TextDim, fontSize = 10.sp)
                 Spacer(Modifier.height(4.dp))
                 CostRow(cost, camp.base.res.canAfford(cost), fontSize = 10)
                 if (!canFound && foundReason != null) {
-                    Text(foundReason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                    GameText(foundReason, color = Color(0xFFFFB070), fontSize = 10.sp)
                 }
                 Spacer(Modifier.height(5.dp))
                 MenuButton("FOUND ${chosenFocus.shortLabel.uppercase()} CITY", Modifier.fillMaxWidth(), primary = canFound, enabled = canFound) {
@@ -513,10 +508,10 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
         if (rivalSite == null && poi?.cleared == true && poi.kind != PoiKind.RIVAL_CAPITAL) return@Column
         if (poi?.kind == PoiKind.RIVAL_CAPITAL && camp.rival.vassal) return@Column
 
-        camp.etaSeconds(x, y)?.let { Text("March time: ~${it}s each way", color = TextDim, fontSize = 12.sp) }
+        camp.etaSeconds(x, y)?.let { GameText("March time: ~${it}s each way", color = TextDim, fontSize = 12.sp) }
         SectionLabel("Choose soldiers")
         if (hud.garrison.values.sum() == 0) {
-            Text("No soldiers at home. Recruit at the Barracks (ARMY).", color = Color(0xFFFFC59A), fontSize = 12.sp)
+            GameText("No soldiers at home. Recruit at the Barracks (ARMY).", color = Color(0xFFFFC59A), fontSize = 12.sp)
             return@Column
         }
         for (u in Content.units) {
@@ -526,9 +521,9 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
                 val name = EvolutionContent.unitName(camp.evolution.era, u.id)
                 Image(painterResource(unitIcon(u.id)), name, Modifier.size(34.dp))
-                Text("$name ($have)", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                GameText("$name ($have)", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 StepButton("−") { counts[u.id] = (n - 1).coerceAtLeast(0) }
-                Text("$n", color = Gold, fontFamily = GameFont, fontSize = 16.sp, modifier = Modifier.width(28.dp).padding(horizontal = 6.dp))
+                GameText("$n", color = Gold, fontFamily = GameFont, fontSize = 16.sp, modifier = Modifier.width(28.dp).padding(horizontal = 6.dp))
                 StepButton("+") { counts[u.id] = (n + 1).coerceAtMost(have) }
             }
         }
@@ -538,7 +533,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
         val defense = target?.takeUnless { isAlly }?.defense?.toInt()
             ?: rivalSite?.let { camp.rivalBaseDefense(it.id).toInt() }
             ?: poi?.let { if (it.kind == PoiKind.RIVAL_CAPITAL) camp.rival.defense else it.power }?.toInt() ?: 0
-        Text(
+        GameText(
             "Squad power ⚔ $power" + if (defense > 0) "  vs  defense ⚔ $defense" else "",
             color = if (defense == 0 || power >= defense) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 13.sp,
             modifier = Modifier.padding(top = 4.dp),
@@ -567,11 +562,11 @@ private fun PoiDetails(camp: Campaign, poi: Poi) {
         poi.loot.stone.takeIf { it > 0 }?.let { "$it stone" },
     ).joinToString(", ")
     when (poi.kind) {
-        PoiKind.CACHE -> Text(if (poi.cleared) "Already looted." else "Unguarded supplies: $lootText", color = TextDim, fontSize = 12.sp)
+        PoiKind.CACHE -> GameText(if (poi.cleared) "Already looted." else "Unguarded supplies: $lootText", color = TextDim, fontSize = 12.sp)
         PoiKind.CAMP, PoiKind.RUINS ->
-            if (poi.cleared) Text("Cleared.", color = Color(0xFF9CE8A8), fontSize = 12.sp)
-            else Text("Guarded (defense ⚔ ${poi.power.toInt()}). Loot: $lootText", color = TextDim, fontSize = 12.sp)
-        PoiKind.RIVAL_CAPITAL -> Text(
+            if (poi.cleared) GameText("Cleared.", color = Color(0xFF9CE8A8), fontSize = 12.sp)
+            else GameText("Guarded (defense ⚔ ${poi.power.toInt()}). Loot: $lootText", color = TextDim, fontSize = 12.sp)
+        PoiKind.RIVAL_CAPITAL -> GameText(
             if (camp.mp?.mode == MatchMode.VERSUS)
                 "Defense ⚔ ${camp.rival.defense.toInt()}. Your army storms ${camp.rival.name}'s base for real – their towers and soldiers fight back. Every attacker who reaches the keep steals 5% of their resources."
             else "Defense ⚔ ${camp.rival.defense.toInt()}. Win 3 assaults to make ${camp.rival.name} your vassal. Each victory plunders their treasury.",
@@ -585,5 +580,5 @@ private fun StepButton(label: String, onClick: () -> Unit) {
     Box(
         Modifier.size(30.dp).clip(CircleShape).background(Color(0xFF39425A)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Color.White, fontSize = 16.sp) }
+    ) { GameText(label, color = Color.White, fontSize = 16.sp) }
 }

@@ -1681,11 +1681,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         // Hand-painted mainland: organic roads, grass, mud and forest floor in one shader, framed by forest.
         val k0 = g.keep
         val palette = if (g.level != null) PaintedGround.palette(theme) else PaintedGround.palette(era)
-        paintedGround.prepare(g.tiles, g.width, g.height, g.gates, k0.x, k0.y, k0.w, k0.h, palette)
+        val hasArk = g.level == null && (era == Era.CYBERPUNK || campaign.evolution.arkStage > 0)
+        // (The Orbital Ark needs the land next to the base for its launch pad.)
+        paintedGround.prepare(
+            g.tiles, g.width, g.height, g.gates, k0.x, k0.y, k0.w, k0.h, palette, lakeSeed = if (hasArk) null else terrainSeed,
+        )
         val groundEntity = r3d.createRenderable(paintedGround.mesh, paintedGround.instance, shadows = false)
         r3d.scene.addEntity(groundEntity)
         levelPieces += groundEntity to null
-        val hasArk = g.level == null && (era == Era.CYBERPUNK || campaign.evolution.arkStage > 0)
         val scenery = SceneryArt.build(
             growth, g.tiles, g.width, g.height, g.obstacles.map { SceneryArt.Obstacle(it.x, it.y, it.kind, it.variant) }, terrainSeed, density,
             // Nothing grows on the launch pad of the Orbital Ark.

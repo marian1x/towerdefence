@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -79,9 +78,9 @@ internal fun ArcadeScreen(c: GameController) {
                         previousBest != null -> "  Previous rules best $previousBest."
                         else -> ""
                     }
-                    Text(mode.hint + record, color = TextDim, fontSize = 12.sp)
+                    GameText(mode.hint + record, color = TextDim, fontSize = 12.sp)
                 }
-                Text(
+                GameText(
                     "Earn one War Council Glory on your first scored finish each day.",
                     color = GoldLight, fontSize = 11.sp,
                 )
@@ -138,7 +137,7 @@ internal fun ArcadeScreen(c: GameController) {
             else -> null
         }
         if (feedback != null && result == null) {
-            Text(
+            GameText(
                 feedback, color = mode.accent, fontSize = 14.sp, style = TextStyle(shadow = TitleShadow),
                 modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(11.dp),
             )
@@ -146,7 +145,7 @@ internal fun ArcadeScreen(c: GameController) {
         if (paused) {
             GameDialog("Paused", width = 360, onClose = stage::togglePause) {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(mode.hint, color = TextDim, fontSize = 13.sp)
+                    GameText(mode.hint, color = TextDim, fontSize = 13.sp)
                     MenuButton("RESUME", Modifier.fillMaxWidth(), icon = GameIcon.PLAY) { stage.togglePause() }
                     MenuButton("RESTART", Modifier.fillMaxWidth()) { c.startArcade(mode) }
                     MenuButton("CHOOSE GAME", Modifier.fillMaxWidth(), icon = GameIcon.BACK) { c.backFromArcade() }
@@ -156,15 +155,15 @@ internal fun ArcadeScreen(c: GameController) {
         if (result != null) {
             GameDialog(if (result.newBest) "New personal best" else mode.title, width = 390, onClose = c::backFromArcade) {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("${result.score} points", color = mode.accent, fontFamily = GameFont, fontSize = 24.sp)
-                    Text("Personal best ${result.best}", color = TextDim, fontSize = 14.sp)
+                    GameText("${result.score} points", color = mode.accent, fontFamily = GameFont, fontSize = 24.sp)
+                    GameText("Personal best ${result.best}", color = TextDim, fontSize = 14.sp)
                     val summary = when (mode) {
                         ArcadeMode.ARTILLERY -> "Biggest blast · ${result.chain} targets"
                         ArcadeMode.GOLD -> "Longest streak · ${result.chain} chests"
                         ArcadeMode.RAMPAGE -> "Boost cores collected · ${result.boosts}"
                     }
-                    if (result.score > 0) Text(summary, color = TextDim, fontSize = 14.sp)
-                    if (result.glory > 0) Text("+${result.glory} War Council Glory", color = GloryColor, fontSize = 14.sp)
+                    if (result.score > 0) GameText(summary, color = TextDim, fontSize = 14.sp)
+                    if (result.glory > 0) GameText("+${result.glory} War Council Glory", color = GloryColor, fontSize = 14.sp)
                     MenuButton("PLAY AGAIN", Modifier.fillMaxWidth(), icon = GameIcon.PLAY) { c.startArcade(mode) }
                     MenuButton("CHOOSE GAME", Modifier.fillMaxWidth(), icon = GameIcon.BACK) { c.backFromArcade() }
                 }
@@ -186,7 +185,7 @@ private fun ArcadeHud(stage: ArcadeStage, mode: ArcadeMode, modifier: Modifier) 
             }
         }
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
+            GameText(
                 if (stage.fever) "FEVER · 2×" else mode.title,
                 color = mode.accent, fontFamily = GameFont, fontSize = 17.sp,
             )
@@ -198,9 +197,9 @@ private fun ArcadeHud(stage: ArcadeStage, mode: ArcadeMode, modifier: Modifier) 
             }
         }
         Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.End) {
-            Text("${stage.score}", fontFamily = GameFont, color = Color.White, fontSize = 18.sp,
+            GameText("${stage.score}", fontFamily = GameFont, color = Color.White, fontSize = 18.sp,
                 style = TextStyle(shadow = TitleShadow))
-            Text("${stage.seconds}s", fontFamily = GameFont, color = mode.accent, fontSize = 13.sp)
+            GameText("${stage.seconds}s", fontFamily = GameFont, color = mode.accent, fontSize = 13.sp)
         }
     }
 }

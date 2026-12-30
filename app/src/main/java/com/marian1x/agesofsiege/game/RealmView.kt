@@ -20,6 +20,7 @@ import com.marian1x.agesofsiege.engine.RealmMist
 import com.marian1x.agesofsiege.engine.Renderer3D
 import com.marian1x.agesofsiege.engine.V3
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -28,7 +29,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * The zoomed-out 3D realm: low-poly terrain generated from [World], forests, fog-of-war clouds,
+ * The zoomed-out 3D realm: smooth painted terrain generated from [World], forests, fog-of-war clouds,
  * landmarks for points of interest, both capitals and marching armies. Lives in [Renderer3D.realmScene].
  */
 class RealmView internal constructor(
@@ -43,7 +44,7 @@ class RealmView internal constructor(
         /** Cells of open sea drawn around the continent. */
         private const val MARGIN = 4
         /** Terrain vertices per cell edge. */
-        private const val RES = 3
+        private const val RES = 4
         const val WATER_Y = -0.2f
         const val MIN_DIST = 9f
         const val MAX_DIST = 80f
@@ -127,14 +128,19 @@ class RealmView internal constructor(
         }
     }
 
-    /** Bilinear blend of a per-cell value at world position (cell centers are the sample points). */
+    private fun ease(t: Float) = t * t * (3f - 2f * t)
+
+    /** Smooth noise 0..1 with features [size] world units wide. */
+    private fun noise(wx: Float, wz: Float, size: Float, salt: Int) = blend(wx * CELL / size, wz * CELL / size) { x, y -> hash(x, y, salt) }
+
+    /** Soft blend of a per-cell value at world position (cell centers are the sample points). */
     private inline fun blend(wx: Float, wz: Float, f: (Int, Int) -> Float): Float {
         val fx = wx / CELL - 0.5f
         val fy = wz / CELL - 0.5f
         val x0 = floor(fx).toInt()
         val y0 = floor(fy).toInt()
-        val tx = fx - x0
-        val ty = fy - y0
+        val tx = ease(fx - x0)
+        val ty = ease(fy - y0)
         val a = f(x0, y0) * (1 - tx) + f(x0 + 1, y0) * tx
         val b = f(x0, y0 + 1) * (1 - tx) + f(x0 + 1, y0 + 1) * tx
         return a * (1 - ty) + b * ty
@@ -217,55 +223,68 @@ class RealmView internal constructor(
             val wz = (j.toFloat() / RES - MARGIN) * CELL
             val base = blend(wx, wz) { x, y -> cellBaseHeight(x, y, world) }
             val rough = blend(wx, wz) { x, y -> cellRoughness(x, y, world) }
-            val broad = blend(wx * 0.62f, wz * 0.62f) { x, y -> hash(x, y, 3) }
-            val grain = hash(i, j, 17)
-            heights[j * gx + i] = base + (2f * (broad * 0.82f + grain * 0.18f) - 1f) * rough
+            val broad = noise(wx, wz, 3.2f, 3)
+            // Fine ridges only where the land is rough; the plains stay soft.
+            val ridge = noise(wx, wz, 1.3f, 17)
+            heights[j * gx + i] = base + (2f * (broad * 0.7f + ridge * 0.3f) - 1f) * rough
         }
     }
 
-    private fun terrainColor(world: World, wx: Float, wz: Float, h: Float, ny: Float, i: Int, j: Int): Int {
-        val x = wx / CELL - 0.5f
-        val y = wz / CELL - 0.5f
+    private fun terrainColor(world: World, wx: Float, wz: Float, h: Float, ny: Float): Int {
+        // Wavy borders between the regions instead of straight cell edges.
+        val x = (wx + (noise(wx, wz, 1.7f, 31) - 0.5f) * 1.1f) / CELL - 0.5f
+        val y = (wz + (noise(wx, wz, 1.7f, 37) - 0.5f) * 1.1f) / CELL - 0.5f
         val ix = floor(x).toInt()
         val iy = floor(y).toInt()
         fun palette(cx: Int, cy: Int): Int = when {
-            !world.inBounds(cx, cy) -> 0xD4BD86
+            !world.inBounds(cx, cy) -> 0xD9BE82
             else -> when (world.terrainAt(cx, cy)) {
-                Terrain.WATER -> 0xD4BD86
-                Terrain.GRASS -> 0x86AB63
-                Terrain.FOREST -> 0x517E55
-                Terrain.HILLS -> 0xA7A574
-                Terrain.MOUNTAIN -> 0xAAA9A8
+                Terrain.WATER -> 0xD9BE82
+                Terrain.GRASS -> 0x6A9648
+                Terrain.FOREST -> 0x47803F
+                Terrain.HILLS -> 0xA3A052
+                Terrain.MOUNTAIN -> 0x958F96
             }
         }
-        val south = MeshBuilder.mix(palette(ix, iy), palette(ix + 1, iy), x - ix)
-        val north = MeshBuilder.mix(palette(ix, iy + 1), palette(ix + 1, iy + 1), x - ix)
-        val blended = MeshBuilder.mix(south, north, y - iy)
-        val slope = ((0.94f - ny) * 2.4f).coerceIn(0f, 0.88f)
-        val rocky = MeshBuilder.mix(blended, 0x938C83, slope)
-        val snow = ((h - 1.42f) / 0.52f).coerceIn(0f, 1f)
-        val high = MeshBuilder.mix(rocky, 0xE2E9EC, snow)
-        val sand = ((0.09f - h) / 0.32f).coerceIn(0f, 1f)
-        val coast = MeshBuilder.mix(high, 0xCCB983, sand)
-        return MeshBuilder.shade(coast, 0.97f + hash(i, j, 9) * 0.06f)
+        val fx = ease(x - ix)
+        val south = MeshBuilder.mix(palette(ix, iy), palette(ix + 1, iy), fx)
+        val north = MeshBuilder.mix(palette(ix, iy + 1), palette(ix + 1, iy + 1), fx)
+        val blended = MeshBuilder.mix(south, north, ease(y - iy))
+        val slope = ((0.9f - ny) * 2.6f).coerceIn(0f, 0.9f)
+        val rocky = MeshBuilder.mix(blended, 0x7F7884, slope)
+        val snow = ((h - 1.5f + (noise(wx, wz, 1.1f, 41) - 0.5f) * 0.7f) / 0.3f).coerceIn(0f, 1f)
+        val high = MeshBuilder.mix(rocky, 0xF2F6FA, snow)
+        val sand = ((0.03f - h) / 0.16f).coerceIn(0f, 1f)
+        val coast = MeshBuilder.mix(high, 0xDCC184, sand)
+        // Broad light and dark patches, like brushed paint.
+        return MeshBuilder.shade(coast, 0.82f + noise(wx, wz, 2.6f, 9) * 0.26f + noise(wx, wz, 0.9f, 13) * 0.08f)
     }
 
+    /** One smooth surface: normals and colors live on the vertices, so no facets or checkers show. */
     private fun buildTerrain(world: World): MeshBuilder {
         val b = MeshBuilder()
-        fun pos(i: Int, j: Int) = V3((i.toFloat() / RES - MARGIN) * CELL, heights[j * gx + i], (j.toFloat() / RES - MARGIN) * CELL)
+        val step = CELL / RES
+        fun h(i: Int, j: Int) = heights[j.coerceIn(0, gz - 1) * gx + i.coerceIn(0, gx - 1)]
+        val pos = Array(gx * gz) { k -> V3((k % gx) * step - MARGIN * CELL, heights[k], (k / gx) * step - MARGIN * CELL) }
+        val nrm = Array(gx * gz) { k ->
+            val i = k % gx
+            val j = k / gx
+            V3(h(i - 1, j) - h(i + 1, j), 2f * step, h(i, j - 1) - h(i, j + 1)).normalized()
+        }
+        val col = IntArray(gx * gz) { k -> terrainColor(world, pos[k].x, pos[k].z, pos[k].y, nrm[k].y) }
+        fun tri(p: Int, q: Int, r: Int) = b.triN(pos[p], pos[q], pos[r], nrm[p], nrm[q], nrm[r], col[p], col[q], col[r])
         for (j in 0 until gz - 1) for (i in 0 until gx - 1) {
-            val p00 = pos(i, j); val p10 = pos(i + 1, j); val p01 = pos(i, j + 1); val p11 = pos(i + 1, j + 1)
-            val flip = (i + j) % 2 == 0
-            val tris = if (flip) arrayOf(arrayOf(p00, p01, p11), arrayOf(p00, p11, p10)) else arrayOf(arrayOf(p00, p01, p10), arrayOf(p10, p01, p11))
-            for ((k, t) in tris.withIndex()) {
-                val (a, bb, c) = t
-                val ux = bb.x - a.x; val uy = bb.y - a.y; val uz = bb.z - a.z
-                val vx = c.x - a.x; val vy = c.y - a.y; val vz = c.z - a.z
-                val nx = uy * vz - uz * vy; val ny = uz * vx - ux * vz; val nz = ux * vy - uy * vx
-                val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
-                val h = (a.y + bb.y + c.y) / 3f
-                val color = terrainColor(world, (a.x + bb.x + c.x) / 3f, (a.z + bb.z + c.z) / 3f, h, kotlin.math.abs(ny / len), i * 2 + k, j)
-                b.tri(a.x, a.y, a.z, bb.x, bb.y, bb.z, c.x, c.y, c.z, color)
+            val p00 = j * gx + i
+            val p10 = p00 + 1
+            val p01 = p00 + gx
+            val p11 = p01 + 1
+            // Split along the diagonal that bends less.
+            if (kotlin.math.abs(heights[p00] - heights[p11]) < kotlin.math.abs(heights[p10] - heights[p01])) {
+                tri(p00, p01, p11)
+                tri(p00, p11, p10)
+            } else {
+                tri(p00, p01, p10)
+                tri(p10, p01, p11)
             }
         }
         return b
@@ -314,14 +333,14 @@ class RealmView internal constructor(
             if (t == Terrain.HILLS && rnd.nextFloat() < 0.5f) {
                 val px = x * CELL + 0.4f + rnd.nextFloat() * (CELL - 0.8f)
                 val pz = y * CELL + 0.4f + rnd.nextFloat() * (CELL - 0.8f)
-                b.push { translate(px, heightAt(px, pz), pz); ico(0.16f, 0x5E8A3E, 0, 0.25f, rnd.nextInt(), 0.7f, 0.05f) }
+                b.push { translate(px, heightAt(px, pz), pz); ico(0.16f, 0x5E8A3E, 1, 0.25f, rnd.nextInt(), 0.7f, 0.05f) }
             }
             if (t == Terrain.MOUNTAIN || (t == Terrain.HILLS && rnd.nextFloat() < 0.25f)) {
                 repeat(1 + rnd.nextInt(2)) {
                     val px = x * CELL + 0.3f + rnd.nextFloat() * (CELL - 0.6f)
                     val pz = y * CELL + 0.3f + rnd.nextFloat() * (CELL - 0.6f)
                     val r = 0.14f + rnd.nextFloat() * 0.18f
-                    b.push { translate(px, heightAt(px, pz), pz); ico(r, 0x8F8A84, 0, 0.3f, rnd.nextInt(), 0.75f, r * 0.3f) }
+                    b.push { translate(px, heightAt(px, pz), pz); ico(r, 0x8A8490, 1, 0.3f, rnd.nextInt(), 0.75f, r * 0.3f) }
                 }
             }
         }
@@ -332,14 +351,43 @@ class RealmView internal constructor(
         b.push {
             translate(x, y, z)
             rotateY(rnd.nextFloat() * 6.28f)
-            cone(4, 0.07f * s, 0f, 0.32f * s, 0x6B4A2E)
-            if (rnd.nextFloat() < 0.7f) {
-                val g = if (rnd.nextBoolean()) 0x3F6E36 else 0x4A7D3D
-                prism(5, 0.34f * s, 0f, 0.18f * s, 0.78f * s, g, g, capBottom = false)
-                prism(5, 0.25f * s, 0f, 0.5f * s, 1.05f * s, MeshBuilder.shade(g, 1.08f), g, capBottom = false)
+            cone(5, 0.07f * s, 0f, 0.32f * s, 0x6B4A2E)
+            if (rnd.nextFloat() < 0.6f) {
+                val dark = if (rnd.nextBoolean()) 0x1F5A40 else 0x286A44
+                skirt(this, 0.37f * s, 0.16f * s, 0.66f * s, dark, 0x4E9A56)
+                skirt(this, 0.29f * s, 0.42f * s, 0.9f * s, dark, 0x5CAA5C)
+                skirt(this, 0.2f * s, 0.68f * s, 1.16f * s, dark, 0x74BE62)
             } else {
-                ico(0.3f * s, if (rnd.nextBoolean()) 0x5E9A3F else 0x6FA645, 0, 0.18f, rnd.nextInt(), 0.95f, 0.55f * s)
+                val light = if (rnd.nextBoolean()) 0x8CC83E else 0x74B83A
+                crown(this, 0f, 0.6f * s, 0f, 0.34f * s, 0x2F7034, light)
+                crown(this, 0.2f * s, 0.46f * s, 0.08f * s, 0.22f * s, 0x2F7034, light)
             }
+        }
+    }
+
+    /** One tier of a pine: a smooth cone, dark underneath and light at the tip. */
+    private fun skirt(b: MeshBuilder, r: Float, y0: Float, y1: Float, low: Int, high: Int) {
+        val n = 8
+        val tip = V3(0f, y1, 0f)
+        for (i in 0 until n) {
+            fun at(k: Int): V3 = V3(cos(k * MeshBuilder.TAU / n) * r, y0, sin(k * MeshBuilder.TAU / n) * r)
+            fun normal(k: Float): V3 = V3(cos(k * MeshBuilder.TAU / n), 0.6f, sin(k * MeshBuilder.TAU / n)).normalized()
+            b.triN(at(i + 1), at(i), tip, normal(i + 1f), normal(i.toFloat()), normal(i + 0.5f), low, low, high)
+        }
+    }
+
+    private val ball = MeshBuilder.icosphere(1)
+
+    /** A round crown lit from above. */
+    private fun crown(b: MeshBuilder, x: Float, y: Float, z: Float, r: Float, low: Int, high: Int) {
+        val (verts, faces) = ball
+        val c = V3(x, y, z)
+        fun tone(v: V3) = MeshBuilder.mix(low, high, (v.y * 0.5f + 0.5f).coerceIn(0f, 1f))
+        for (f in faces) {
+            val p = verts[f[0]]
+            val q = verts[f[1]]
+            val s = verts[f[2]]
+            b.triN(c + p * r, c + q * r, c + s * r, p, q, s, tone(p), tone(q), tone(s))
         }
     }
 

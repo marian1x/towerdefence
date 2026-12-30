@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -17,16 +16,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,13 +39,21 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.R
@@ -52,36 +62,77 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// ------------------------------------------------------------------ Medieval Palette
+// ------------------------------------------------------------------ Palette
 
-internal val PanelBg = Color(0xEC18161E)
-internal val PanelBgTop = Color(0xF225212E)
-internal val PanelBgBottom = Color(0xF2141219)
-internal val PanelCardBg = Color(0xFF24202C)
-internal val PanelBorder = Color(0xFF7B623D)
-internal val PanelBorderSoft = Color(0x66C7A36B)
-internal val PanelInnerHighlight = Color(0x28FFE7B8)
+/** The dark line around every button, card and title. */
+internal val Ink = Color(0xFF14142E)
 
-internal val Gold = Color(0xFFFFCA4F)
-internal val GoldLight = Color(0xFFFFE594)
-internal val GoldDark = Color(0xFFAD7416)
-internal val Danger = Color(0xFFFF5E4D)
-internal val DangerDark = Color(0xFF7A1F1A)
-internal val Success = Color(0xFF6FE08A)
-internal val SuccessDark = Color(0xFF1F5E36)
-internal val SteelTop = Color(0xFF393E4F)
-internal val SteelBottom = Color(0xFF232734)
-internal val SteelLedge = Color(0xFF151822)
-internal val GloryColor = Color(0xFFC99BFF)
-internal val GloryBg = Color(0xF032234C)
-internal val TextDim = Color(0xC2EAE2D2)
-internal val InkDark = Color(0xFF1C150C)
+internal val PanelBg = Color(0xF52C3373)
+internal val PanelBgTop = Color(0xFF46509E)
+internal val PanelBgBottom = Color(0xFF2E3577)
+internal val PanelLip = Color(0xFF1E2356)
+internal val PanelCardBg = Color(0xFF242A60)
+internal val PanelBorder = Color(0xFF7683D6)
+internal val PanelBorderSoft = Color(0x807683D6)
+
+internal val Gold = Color(0xFFFFC83A)
+internal val GoldLight = Color(0xFFFFE070)
+internal val GoldDark = Color(0xFFC8730F)
+internal val Danger = Color(0xFFFF5B4F)
+internal val DangerDark = Color(0xFF8E1C22)
+internal val Success = Color(0xFF74E86A)
+internal val SuccessDark = Color(0xFF1E7A34)
+internal val SteelTop = Color(0xFF6474D2)
+internal val SteelBottom = Color(0xFF3E4BA0)
+internal val GloryColor = Color(0xFFE3A8FF)
+internal val GloryBg = Color(0xFF6A35B8)
+internal val TextDim = Color(0xFFC4CCF4)
+internal val InkDark = Color(0xFF3A1D04)
 
 /** Lilita One (SIL Open Font License) – chunky display font for titles and numbers. */
 internal val GameFont = FontFamily(Font(R.font.lilita_one))
 
-internal val TitleShadow = Shadow(Color(0xCC000000), Offset(0f, 3f), 6f)
-internal val LabelShadow = Shadow(Color(0xAA000000), Offset(0f, 1.5f), 3f)
+internal val TitleShadow = Shadow(Color(0x99000000), Offset(0f, 5f), 4f)
+internal val LabelShadow = Shadow(Color(0xCC14142E), Offset(0f, 3f), 4f)
+
+/**
+ * Text of the game. Anything in [GameFont] gets a dark ink outline with a heavier foot, like lettering on a toy
+ * box; dark text on gold and plain body text stay as they are.
+ */
+@Composable
+internal fun GameText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.White,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    val outlined = fontFamily == GameFont && color != InkDark
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text,
+        if (!outlined) modifier else modifier.drawBehind {
+            val l = layout ?: return@drawBehind
+            val em = l.layoutInput.style.fontSize.toPx()
+            val pen = Stroke(width = em * 0.2f, join = StrokeJoin.Round)
+            drawText(l, Ink, Offset(0f, em * 0.075f), drawStyle = pen)
+            drawText(l, Ink, drawStyle = pen)
+        },
+        color = color, fontSize = fontSize, fontWeight = fontWeight ?: if (fontFamily == null) FontWeight.Medium else null,
+        fontFamily = fontFamily, letterSpacing = letterSpacing, textAlign = textAlign, lineHeight = if (lineHeight == TextUnit.Unspecified && fontSize.isSp) fontSize * 1.32f else lineHeight,
+        overflow = overflow, softWrap = softWrap, maxLines = maxLines, minLines = minLines,
+        onTextLayout = { layout = it }, style = style,
+    )
+}
 
 // ------------------------------------------------------------------ Vector Icon Library
 
@@ -99,9 +150,16 @@ internal fun VectorIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier.size(size)) {
+        // Ink silhouette: the icon stamped around itself, a little lower at the foot.
+        if (color != InkDark && color.alpha > 0.6f) {
+            val o = this.size.minDimension * 0.055f
+            for ((dx, dy) in inkOffsets) translate(dx * o, dy * o) { drawGameIcon(icon, Ink) }
+        }
         drawGameIcon(icon, color)
     }
 }
+
+private val inkOffsets = listOf(-1f to -1f, 0f to -1.3f, 1f to -1f, -1.3f to 0f, 1.3f to 0f, -1f to 1.2f, 1f to 1.2f, 0f to 1.9f)
 
 internal fun DrawScope.drawGameIcon(icon: GameIcon, color: Color) {
     val w = size.width
@@ -134,9 +192,9 @@ internal fun DrawScope.drawGameIcon(icon: GameIcon, color: Color) {
                 size = Size(r * 1.44f, r * 1.05f),
                 cornerRadius = CornerRadius(r * 0.22f),
             )
-            drawCircle(Color(0xCC18161E), r * 0.17f, Offset(cx, cy + r * 0.25f))
+            drawCircle(Color(0xFF14142E), r * 0.17f, Offset(cx, cy + r * 0.25f))
             drawLine(
-                Color(0xCC18161E),
+                Color(0xFF14142E),
                 Offset(cx, cy + r * 0.25f), Offset(cx, cy + r * 0.56f),
                 strokeWidth = stroke * 0.8f, cap = StrokeCap.Round,
             )
@@ -344,8 +402,8 @@ internal fun DrawScope.drawGameIcon(icon: GameIcon, color: Color) {
         GameIcon.SKULL -> {
             drawCircle(color, r * 0.68f, Offset(cx, cy - r * 0.12f))
             drawRoundRect(color, Offset(cx - r * 0.4f, cy + r * 0.34f), Size(r * 0.8f, r * 0.44f), CornerRadius(r * 0.12f))
-            drawCircle(Color(0xEE18161E), r * 0.18f, Offset(cx - r * 0.26f, cy - r * 0.08f))
-            drawCircle(Color(0xEE18161E), r * 0.18f, Offset(cx + r * 0.26f, cy - r * 0.08f))
+            drawCircle(Color(0xFF14142E), r * 0.18f, Offset(cx - r * 0.26f, cy - r * 0.08f))
+            drawCircle(Color(0xFF14142E), r * 0.18f, Offset(cx + r * 0.26f, cy - r * 0.08f))
         }
         GameIcon.GLORY -> {
             val p = Path().apply {
@@ -386,7 +444,7 @@ internal fun DrawScope.drawGameIcon(icon: GameIcon, color: Color) {
             for (x in listOf(-0.72f, -0.18f, 0.36f)) {
                 drawRect(color, Offset(cx + r * x, cy - r * 0.68f), Size(r * 0.36f, r * 0.46f))
             }
-            drawRoundRect(Color(0xEE18161E), Offset(cx - r * 0.22f, cy + r * 0.24f), Size(r * 0.44f, r * 0.58f), CornerRadius(r * 0.22f))
+            drawRoundRect(Color(0xFF14142E), Offset(cx - r * 0.22f, cy + r * 0.24f), Size(r * 0.44f, r * 0.58f), CornerRadius(r * 0.22f))
         }
     }
 }
@@ -404,7 +462,82 @@ internal fun starPath(cx: Float, cy: Float, outerR: Float, innerR: Float): Path 
 
 // ------------------------------------------------------------------ Styled Surfaces & Buttons
 
-/** Medieval beveled dark-slate panel with bronze/gold border, top sheen, and ornate corner brackets. */
+/** Colors of a raised surface: sunlit top, face, and the darker lip it stands on. */
+internal class Face(val top: Color, val bottom: Color, val lip: Color) {
+    companion object {
+        val Panel = Face(PanelBgTop, PanelBgBottom, PanelLip)
+        val Gold = Face(Color(0xFFFFDC5E), Color(0xFFFFAE26), GoldDark)
+        val Blue = Face(Color(0xFF5CB4FF), Color(0xFF2F7DEB), Color(0xFF1A4CA6))
+        val Red = Face(Color(0xFFFF7A66), Color(0xFFDE3A36), Color(0xFF8E1C22))
+        val Green = Face(Color(0xFF8BE85C), Color(0xFF3DB540), Color(0xFF1E7A34))
+        val Purple = Face(Color(0xFFC27BFF), Color(0xFF8A44E0), Color(0xFF552399))
+        val Grey = Face(Color(0xFF8088A6), Color(0xFF5E6686), Color(0xFF3D4460))
+    }
+}
+
+/**
+ * A raised cartoon surface: ink outline, glossy face with a light upper half and a highlight in the corner, and a
+ * thick lip below. [pressed] sinks the face onto its lip. Content is clipped to the outline.
+ */
+internal fun Modifier.raised(face: Face, corner: Dp = 12.dp, lip: Dp = 3.dp, pressed: Boolean = false, rim: Color? = null): Modifier =
+    clip(RoundedCornerShape(corner)).drawWithCache {
+        val line = 1.75.dp.toPx()
+        val foot = if (pressed) lip.toPx() * 0.3f else lip.toPx()
+        val r = minOf(corner.toPx(), size.minDimension / 2f)
+        val inner = (r - line).coerceAtLeast(0f)
+        val w = size.width - 2f * line
+        val h = size.height - 2f * line - foot
+        // Buttons have a hard glint across the middle; big panels fade smoothly.
+        val body = if (h < 90.dp.toPx()) Brush.verticalGradient(
+            0f to lerp(face.top, Color.White, 0.12f), 0.48f to face.top, 0.52f to lerp(face.top, face.bottom, 0.65f), 1f to face.bottom,
+            startY = line, endY = line + h,
+        ) else Brush.verticalGradient(listOf(face.top, face.bottom), startY = line, endY = line + h)
+        val edge = 1.25.dp.toPx()
+        val light = rim ?: lerp(face.top, Color.White, 0.55f)
+        val shine = Brush.verticalGradient(0f to light, 0.55f to light.copy(alpha = if (rim == null) 0f else 0.7f), startY = line, endY = line + h)
+        onDrawBehind {
+            drawRoundRect(Ink, cornerRadius = CornerRadius(r))
+            drawRoundRect(face.lip, Offset(line, line), Size(w, h + foot), CornerRadius(inner))
+            drawRoundRect(body, Offset(line, line), Size(w, h), CornerRadius(inner))
+            drawRoundRect(shine, Offset(line + edge / 2f, line + edge / 2f), Size(w - edge, h - edge), CornerRadius((inner - edge / 2f).coerceAtLeast(0f)), style = Stroke(edge))
+        }
+    }
+
+/** A shallow tray for list rows and stats: flat [color], ink outline and a thin [rim] in the accent color. */
+internal fun Modifier.tray(color: Color, corner: Dp = 10.dp, rim: Color = PanelBorderSoft): Modifier =
+    clip(RoundedCornerShape(corner)).drawWithCache {
+        val line = 1.5.dp.toPx()
+        val r = minOf(corner.toPx(), size.minDimension / 2f)
+        onDrawBehind {
+            drawRoundRect(Ink, cornerRadius = CornerRadius(r))
+            drawRoundRect(color.compositeOver(PanelCardBg), Offset(line, line), Size(size.width - 2 * line, size.height - 2 * line), CornerRadius((r - line).coerceAtLeast(0f)))
+            drawRoundRect(
+                rim, Offset(line * 1.5f, line * 1.5f), Size(size.width - 3 * line, size.height - 3 * line),
+                CornerRadius((r - line * 1.5f).coerceAtLeast(0f)), Stroke(line),
+            )
+        }
+    }
+
+/** Progress and health bar: inked trough, glossy fill. */
+@Composable
+internal fun GameBar(fraction: Float, face: Face, modifier: Modifier = Modifier, height: Dp = 12.dp) {
+    Canvas(modifier.height(height)) {
+        val line = 1.5.dp.toPx()
+        val r = size.height / 2f
+        drawRoundRect(Ink, cornerRadius = CornerRadius(r))
+        val h = size.height - 2 * line
+        val w = (size.width - 2 * line) * fraction.coerceIn(0f, 1f)
+        drawRoundRect(Color(0xFF2A2F5C), Offset(line, line), Size(size.width - 2 * line, h), CornerRadius(h / 2f))
+        if (w > 1f) {
+            val c = CornerRadius(minOf(h, w) / 2f)
+            drawRoundRect(face.bottom, Offset(line, line), Size(w, h), c)
+            drawRoundRect(face.top, Offset(line, line), Size(w, h * 0.55f), c)
+            if (w > h) drawRoundRect(Color(0x88FFFFFF), Offset(line + h * 0.35f, line + h * 0.14f), Size(w - h * 0.7f, h * 0.18f), CornerRadius(h * 0.09f))
+        }
+    }
+}
+
+/** Raised panel behind HUD groups and dialogs; [accent] colors its inner rim. */
 @Composable
 internal fun Panel(
     modifier: Modifier = Modifier,
@@ -412,45 +545,11 @@ internal fun Panel(
     cornerRadius: Dp = 14.dp,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
-    Box(
-        modifier
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom)))
-            .border(1.2.dp, Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.45f))), shape)
-            .drawBehind {
-                // Subtle warm inner top bevel line.
-                drawLine(
-                    PanelInnerHighlight,
-                    Offset(size.width * 0.08f, 2f),
-                    Offset(size.width * 0.92f, 2f),
-                    strokeWidth = 1.5f,
-                )
-                // Ornate medieval corner rivets & tiny filigree brackets when panel is large enough.
-                if (size.width >= 90f && size.height >= 44f) {
-                    val m = 5.5f
-                    val arm = minOf(10f, size.minDimension * 0.16f)
-                    val bracketCol = accent.copy(alpha = 0.65f)
-                    val rivetCol = GoldLight.copy(alpha = 0.55f)
-                    val corners = listOf(
-                        Triple(Offset(m, m), 1f, 1f),
-                        Triple(Offset(size.width - m, m), -1f, 1f),
-                        Triple(Offset(m, size.height - m), 1f, -1f),
-                        Triple(Offset(size.width - m, size.height - m), -1f, -1f),
-                    )
-                    for ((c, dx, dy) in corners) {
-                        drawLine(bracketCol, c, Offset(c.x + dx * arm, c.y), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                        drawLine(bracketCol, c, Offset(c.x, c.y + dy * arm), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                        drawCircle(rivetCol, 1.7f, Offset(c.x + dx * 2.2f, c.y + dy * 2.2f))
-                    }
-                }
-            },
-    ) {
-        content()
-    }
+    val lip = if (cornerRadius >= 14.dp) 4.dp else 2.5.dp
+    Box(modifier.raised(Face.Panel, cornerRadius, lip, rim = accent).padding(bottom = lip)) { content() }
 }
 
-/** Tactile 3D-beveled game button with press spring and optional leading vector icon. */
+/** Chunky game button with a press that sinks onto its lip and an optional leading icon. */
 @Composable
 internal fun MenuButton(
     text: String,
@@ -465,93 +564,45 @@ internal fun MenuButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.96f else 1f, tween(80), label = "btnScale")
-    val shape = RoundedCornerShape(12.dp)
-
-    val topCol = when {
-        !enabled -> Color(0xFF34313C)
-        primary -> GoldLight
-        danger -> Color(0xFFD1483E)
-        success -> Color(0xFF42A163)
-        else -> SteelTop
+    val down = pressed && enabled
+    val scale by animateFloatAsState(if (down) 0.97f else 1f, tween(80), label = "btnScale")
+    val face = when {
+        !enabled -> Face.Grey
+        primary -> Face.Gold
+        danger -> Face.Red
+        success -> Face.Green
+        else -> Face.Blue
     }
-    val botCol = when {
-        !enabled -> Color(0xFF24212B)
-        primary -> Color(0xFFE09E24)
-        danger -> Color(0xFF8C251E)
-        success -> Color(0xFF256D3F)
-        else -> SteelBottom
-    }
-    val ledgeCol = when {
-        !enabled -> Color(0xFF17151C)
-        primary -> GoldDark
-        danger -> DangerDark
-        success -> SuccessDark
-        else -> SteelLedge
-    }
-    val borderCol = when {
-        !enabled -> Color(0x33FFFFFF)
-        primary -> Color(0xFFFFF2C2)
-        danger -> Color(0x88FF9A8E)
-        success -> Color(0x889EFFB8)
-        else -> PanelBorderSoft
-    }
-    val textColor = when {
-        !enabled -> Color(0x70FFFFFF)
-        primary -> InkDark
-        else -> Color.White
-    }
-
+    val textColor = if (enabled) Color.White else Color(0xFFC8CCDC)
+    val lip = 4.dp
     Box(
         modifier
             .scale(scale)
-            .clip(shape)
-            .background(ledgeCol)
-            .padding(bottom = if (pressed && enabled) 1.dp else 3.dp)
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(topCol, botCol)))
-            .border(1.dp, borderCol, shape)
+            .raised(face, 12.dp, lip, pressed = down)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
                 UiSound.click()
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = if (down) 12.dp else 9.dp, bottom = if (down) 10.dp else 13.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
-                VectorIcon(icon, color = textColor, size = 18.dp)
+                VectorIcon(icon, color = textColor, size = 20.dp)
                 Spacer(Modifier.width(7.dp))
             }
-            Text(
-                text,
-                fontFamily = GameFont,
-                fontSize = 17.sp,
-                color = textColor,
-                maxLines = 1,
-                style = if (primary || !enabled) TextStyle.Default else TextStyle(shadow = LabelShadow),
-            )
+            GameText(text, fontFamily = GameFont, fontSize = 17.sp, color = textColor, maxLines = 1)
             if (badge != null) {
                 Spacer(Modifier.width(7.dp))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (primary) InkDark.copy(alpha = 0.22f) else Gold)
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                ) {
-                    Text(
-                        badge,
-                        fontFamily = GameFont,
-                        fontSize = 11.sp,
-                        color = if (primary) InkDark else InkDark,
-                    )
+                Box(Modifier.raised(Face.Red, 9.dp, 0.dp).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                    GameText(badge, fontFamily = GameFont, fontSize = 11.sp, color = Color.White)
                 }
             }
         }
     }
 }
 
-/** Circular HUD control button with vector icon or compact text (e.g. "2×", "N"). */
+/** Round HUD button with an icon or a short text (e.g. "2×", "N"). */
 @Composable
 internal fun RoundButton(
     label: String = "",
@@ -560,39 +611,33 @@ internal fun RoundButton(
     actionLabel: String? = null,
     icon: GameIcon? = null,
     size: Dp = 42.dp,
+    face: Face? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, tween(80), label = "roundScale")
-    val fg = if (highlight) InkDark else Color.White
+    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, tween(80), label = "roundScale")
+    val lip = 3.dp
     Box(
         Modifier
             .size(size)
             .scale(scale)
-            .clip(CircleShape)
-            .background(if (highlight) GoldDark else SteelLedge)
-            .padding(bottom = if (pressed) 1.dp else 2.5.dp)
-            .clip(CircleShape)
-            .background(
-                if (highlight) Brush.verticalGradient(listOf(GoldLight, Gold))
-                else Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
-            )
-            .border(1.2.dp, if (highlight) Color(0xFFFFF2C2) else PanelBorder, CircleShape)
+            .raised(face ?: if (highlight) Face.Gold else Face.Panel, size * 0.3f, lip, pressed)
             .clickable(interactionSource = interaction, indication = null, onClickLabel = actionLabel) {
                 UiSound.click()
                 onClick()
-            },
+            }
+            .padding(bottom = if (pressed) 0.dp else lip),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) {
-            VectorIcon(icon, color = fg, size = size * 0.46f)
+            VectorIcon(icon, color = Color.White, size = size * 0.54f)
         } else {
-            Text(label, color = fg, fontFamily = GameFont, fontSize = 15.sp)
+            GameText(label, color = Color.White, fontFamily = GameFont, fontSize = 15.sp)
         }
     }
 }
 
-/** Compact pill navigation button (e.g. ARMY, REALM, SPECIALIZE). */
+/** Compact navigation button (e.g. ARMY, REALM, SPECIALIZE). */
 @Composable
 internal fun NavButton(
     label: String,
@@ -602,63 +647,47 @@ internal fun NavButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, tween(80), label = "navScale")
-    val shape = RoundedCornerShape(12.dp)
-    val fg = if (highlight) InkDark else Color.White
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(80), label = "navScale")
     Row(
         Modifier
             .scale(scale)
-            .clip(shape)
-            .background(if (highlight) GoldDark else SteelLedge)
-            .padding(bottom = if (pressed) 1.dp else 2.dp)
-            .clip(shape)
-            .background(
-                if (highlight) Brush.verticalGradient(listOf(GoldLight, Gold))
-                else Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
-            )
-            .border(1.2.dp, if (highlight) Color(0xFFFFF2C2) else Gold.copy(alpha = 0.65f), shape)
+            .raised(if (highlight) Face.Gold else Face.Blue, 10.dp, 3.dp, pressed)
             .clickable(interactionSource = interaction, indication = null) {
                 UiSound.click()
                 onClick()
             }
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .padding(start = 11.dp, end = 11.dp, top = 6.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            VectorIcon(icon, color = if (highlight) InkDark else Gold, size = 15.dp)
+            VectorIcon(icon, color = Color.White, size = 16.dp)
             Spacer(Modifier.width(6.dp))
         }
-        Text(label, fontFamily = GameFont, fontSize = 14.sp, color = fg)
+        GameText(label, fontFamily = GameFont, fontSize = 14.sp, color = Color.White)
     }
 }
 
-/** Ornamental medieval title crest for the Main Menu. */
+/** The game's logo on the main menu. */
 @Composable
 internal fun GameTitleEmblem(modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        val shape = RoundedCornerShape(9.dp, 9.dp, 17.dp, 17.dp)
-        Box(
-            Modifier.size(39.dp).clip(shape)
-                .background(Brush.verticalGradient(listOf(Color(0xFFC15445), Color(0xFF662F31))))
-                .border(1.5.dp, GoldLight, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            VectorIcon(GameIcon.CASTLE, color = GoldLight, size = 22.dp)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(54.dp).raised(Face.Red, 15.dp, 4.dp, rim = GoldLight).padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
+            VectorIcon(GameIcon.CASTLE, color = GoldLight, size = 34.dp)
         }
-        Text(
-            "Ages of Siege", fontFamily = GameFont, fontSize = 34.sp, lineHeight = 37.sp, color = GoldLight,
-            letterSpacing = 0.2.sp, style = TextStyle(shadow = TitleShadow),
+        GameText(
+            "Ages of Siege", fontFamily = GameFont, fontSize = 40.sp, lineHeight = 44.sp, color = Color(0xFFFFD84A),
+            letterSpacing = 0.4.sp, maxLines = 1,
         )
     }
 }
 
-/** Ornamental horizontal gold divider inside dialogs. */
+/** Thin divider inside dialogs. */
 @Composable
 internal fun OrnamentalDivider(modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
             .height(1.5.dp)
-            .background(Brush.horizontalGradient(listOf(Color.Transparent, PanelBorder, Gold.copy(alpha = 0.7f), PanelBorder, Color.Transparent))),
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, PanelBorder, PanelBorder, Color.Transparent))),
     )
 }

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,19 +46,17 @@ fun EvolutionDialog(c: GameController) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(PanelCardBg)
-                .border(1.dp, eraAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .tray(PanelCardBg, 10.dp, rim = eraAccent.copy(alpha = 0.55f))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(currentEra.label.uppercase(), color = eraAccent, fontFamily = GameFont, fontSize = 18.sp)
-                Text(currentEra.tagline, color = TextDim, fontSize = 11.sp)
+                GameText(currentEra.label.uppercase(), color = eraAccent, fontFamily = GameFont, fontSize = 18.sp)
+                GameText(currentEra.tagline, color = TextDim, fontSize = 11.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                if (camp.mp == null) Text("OFFLINE · PAUSES WHEN CLOSED", color = Success, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text(
+                if (camp.mp == null) GameText("OFFLINE · PAUSES WHEN CLOSED", color = Success, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                GameText(
                     "Outposts: ${evo.outposts} · Prestige +${(evo.galaxy - 1) * 10}%",
                     color = GoldLight,
                     fontSize = 10.sp,
@@ -73,10 +70,10 @@ fun EvolutionDialog(c: GameController) {
         if (c.canOpenKeep) {
             val keepCost = EvolutionContent.keepUpgradeCost(evo.keepLevel)
             SectionLabel("Keep Level ${evo.keepLevel}/${EvolutionContent.MAX_KEEP_LEVEL}")
-            Text("HP ${hud.keepHp}/${hud.keepMax} · Keep production ${100 + (evo.keepLevel - 1) * 20}%", color = GoldLight, fontSize = 13.sp)
+            GameText("HP ${hud.keepHp}/${hud.keepMax} · Keep production ${100 + (evo.keepLevel - 1) * 20}%", color = GoldLight, fontSize = 13.sp)
             if (keepCost != null) {
                 val affordable = camp.base.res.canAfford(keepCost)
-                Text("Next level adds 5 HP and 20% of base Keep production.", color = TextDim, fontSize = 12.sp)
+                GameText("Next level adds 5 HP and 20% of base Keep production.", color = TextDim, fontSize = 12.sp)
                 Row(
                     Modifier.fillMaxWidth().padding(top = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -100,20 +97,18 @@ fun EvolutionDialog(c: GameController) {
                 Column(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) col.copy(alpha = 0.24f) else if (reached) PanelCardBg else Color(0x55121018))
-                        .border(if (active) 1.5.dp else 0.75.dp, if (active) col else if (reached) col.copy(alpha = 0.45f) else PanelBorderSoft, RoundedCornerShape(8.dp))
+                        .tray(if (active) col.copy(alpha = 0.24f) else if (reached) PanelCardBg else Color(0x55121018), 8.dp, rim = if (active) col else if (reached) col.copy(alpha = 0.45f) else PanelBorderSoft)
                         .padding(vertical = 5.dp, horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(
+                    GameText(
                         era.shortLabel,
                         color = if (active) col else if (reached) Color.White else TextDim,
                         fontFamily = GameFont,
                         fontSize = 11.sp,
                         maxLines = 1,
                     )
-                    Text(
+                    GameText(
                         "${(era.towerDmgMult * 100).toInt()}%",
                         color = if (reached) GoldLight else TextDim,
                         fontSize = 9.sp,
@@ -140,17 +135,15 @@ fun EvolutionDialog(c: GameController) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PanelCardBg)
-                    .border(1.dp, if (canAdv) nextAccent else PanelBorderSoft, RoundedCornerShape(12.dp))
+                    .tray(PanelCardBg, 12.dp, rim = if (canAdv) nextAccent else PanelBorderSoft)
                     .padding(11.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(nextEra.label, color = nextAccent, fontFamily = GameFont, fontSize = 17.sp)
-                        Text(nextEra.tagline, color = TextDim, fontSize = 11.sp)
+                        GameText(nextEra.label, color = nextAccent, fontFamily = GameFont, fontSize = 17.sp)
+                        GameText(nextEra.tagline, color = TextDim, fontSize = 11.sp)
                         Spacer(Modifier.height(4.dp))
-                        Text(
+                        GameText(
                             "Wave ${camp.base.wave}/${nextEra.minWave} · Structures $built/${nextEra.minStructures}",
                             color = if (camp.base.wave >= nextEra.minWave && built >= nextEra.minStructures) Success else Color(0xFFFFC59A),
                             fontSize = 11.sp,
@@ -169,7 +162,7 @@ fun EvolutionDialog(c: GameController) {
                 }
                 if (!canAdv && reason != null) {
                     Spacer(Modifier.height(4.dp))
-                    Text(reason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                    GameText(reason, color = Color(0xFFFFB070), fontSize = 10.sp)
                 }
             }
         }
@@ -181,13 +174,11 @@ fun EvolutionDialog(c: GameController) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(PanelCardBg)
-                    .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(10.dp))
+                    .tray(PanelCardBg, 10.dp, rim = PanelBorderSoft)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
+                GameText(
                     "Open the Realm map and tap any explored land or cleared ruins to found a Resource, Military, or Research city!",
                     color = TextDim,
                     fontSize = 11.sp,
@@ -205,15 +196,13 @@ fun EvolutionDialog(c: GameController) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PanelCardBg)
-                            .border(0.75.dp, colAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .tray(PanelCardBg, 10.dp, rim = colAccent.copy(alpha = 0.55f))
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("${col.name} · Lv.${col.level}/${EvolutionContent.MAX_COLONY_LEVEL}", color = Color.White, fontFamily = GameFont, fontSize = 13.sp)
-                            Text("${col.focus.label} · ${col.focus.summary}", color = colAccent, fontSize = 10.sp)
+                            GameText("${col.name} · Lv.${col.level}/${EvolutionContent.MAX_COLONY_LEVEL}", color = Color.White, fontFamily = GameFont, fontSize = 13.sp)
+                            GameText("${col.focus.label} · ${col.focus.summary}", color = colAccent, fontSize = 10.sp)
                             if (upCost != null) CostRow(upCost, camp.base.res.canAfford(upCost), fontSize = 9)
                         }
                         Spacer(Modifier.width(6.dp))
@@ -253,23 +242,21 @@ fun EvolutionDialog(c: GameController) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.CROWN, color = if (evo.arkLaunched) GoldLight else arkColor, size = 18.dp)
                 Spacer(Modifier.width(7.dp))
-                Text(
+                GameText(
                     if (evo.arkLaunched) "ORBITAL ARK LAUNCHED!" else "ORBITAL ARK · STAGE ${evo.arkStage}/${arkStages.size}",
                     color = if (evo.arkLaunched) GoldLight else Color(0xFFF0ABFC),
                     fontFamily = GameFont,
                     fontSize = 16.sp,
                     modifier = Modifier.weight(1f),
                 )
-                Text("${(arkFrac * 100).toInt()}%", color = GoldLight, fontFamily = GameFont, fontSize = 14.sp)
+                GameText("${(arkFrac * 100).toInt()}%", color = GoldLight, fontFamily = GameFont, fontSize = 14.sp)
             }
             Spacer(Modifier.height(6.dp))
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0x8808070B))
-                    .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(4.dp)),
+                    .tray(Color(0x8808070B), 4.dp, rim = PanelBorderSoft),
             ) {
                 Box(
                     Modifier
@@ -282,7 +269,7 @@ fun EvolutionDialog(c: GameController) {
             Spacer(Modifier.height(8.dp))
 
             if (evo.arkLaunched) {
-                Text(
+                GameText(
                     "Your Orbital Ark has pierced the cosmos and reached the frontier of Galaxy ${GameController.roman(evo.galaxy + 1)}! Embark on a new seasonal galaxy with a permanent +10% Prestige Income bonus, or keep ruling here.",
                     color = Color.White,
                     fontSize = 12.sp,
@@ -297,20 +284,20 @@ fun EvolutionDialog(c: GameController) {
                 ) { c.embarkNextGalaxy() }
             } else if (nextStage != null) {
                 val (canBuild, arkReason) = camp.canBuildArkStage()
-                Text(
+                GameText(
                     "Stage ${nextStage.stage}: ${nextStage.name}",
                     color = Color.White,
                     fontFamily = GameFont,
                     fontSize = 14.sp,
                 )
-                Text(nextStage.description, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+                GameText(nextStage.description, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         CostRow(nextStage.cost, camp.base.res.canAfford(nextStage.cost), fontSize = 11)
                         if (!canBuild && arkReason != null) {
                             Spacer(Modifier.height(3.dp))
-                            Text(arkReason, color = Color(0xFFFFB070), fontSize = 10.sp)
+                            GameText(arkReason, color = Color(0xFFFFB070), fontSize = 10.sp)
                         }
                     }
                     Spacer(Modifier.width(10.dp))
@@ -329,13 +316,11 @@ fun EvolutionDialog(c: GameController) {
 private fun EraStatPill(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(PanelCardBg)
-            .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(8.dp))
+            .tray(PanelCardBg, 8.dp, rim = PanelBorderSoft)
             .padding(vertical = 5.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(label, color = TextDim, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-        Text(value, color = color, fontFamily = GameFont, fontSize = 13.sp)
+        GameText(label, color = TextDim, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        GameText(value, color = color, fontFamily = GameFont, fontSize = 13.sp)
     }
 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +42,8 @@ fun ArmyPanel(c: GameController) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("${hud.armyTotal} / ${hud.armyCap} troops total", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp, lineHeight = 19.sp)
-                Text(
+                GameText("${hud.armyTotal} / ${hud.armyCap} troops total", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp, lineHeight = 19.sp)
+                GameText(
                     "${hud.readyTroops} at base · ${hud.away} deployed · $slots open slots",
                     color = TextDim, fontSize = 12.sp, lineHeight = 15.sp,
                 )
@@ -58,7 +57,7 @@ fun ArmyPanel(c: GameController) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x33FFC94D)).padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Build a Barracks to recruit troops.", color = Gold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                GameText("Build a Barracks to recruit troops.", color = Gold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 MenuButton("BUILD", primary = true) {
                     hud.overlay = Overlay.NONE
                     c.selectBuild("barracks")
@@ -75,19 +74,19 @@ fun ArmyPanel(c: GameController) {
             val effPower = (u.power * hud.era.troopPowerMult).toInt()
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF232A39)).padding(8.dp),
+                    .background(PanelCardBg).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(painterResource(unitIcon(u.id)), unitTitle, Modifier.size(64.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(unitTitle, fontFamily = GameFont, fontSize = 18.sp, lineHeight = 22.sp, color = Color.White)
-                    Text(
+                    GameText(unitTitle, fontFamily = GameFont, fontSize = 18.sp, lineHeight = 22.sp, color = Color.White)
+                    GameText(
                         "${atBase + deployed} total · $atBase at base · $deployed deployed",
                         color = Gold, fontSize = 13.sp, lineHeight = 17.sp,
                     )
-                    Text(u.description, color = TextDim, fontSize = 12.sp, lineHeight = 15.sp)
-                    Text(
+                    GameText(u.description, color = TextDim, fontSize = 12.sp, lineHeight = 15.sp)
+                    GameText(
                         "HP ${u.hp.toInt()} · DMG $effDmg · ${if (u.range > 1.5f) "ranged" else "melee"} · power $effPower",
                         color = Color.White, fontSize = 12.sp, lineHeight = 15.sp,
                     )

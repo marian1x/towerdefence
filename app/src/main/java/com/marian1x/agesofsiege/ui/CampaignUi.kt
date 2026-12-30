@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,7 +34,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +42,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -83,13 +81,13 @@ import com.marian1x.agesofsiege.game.Overlay
 import com.marian1x.agesofsiege.game.Screen
 import com.marian1x.agesofsiege.game.UiSound
 import com.marian1x.agesofsiege.net.Leaderboards
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 internal fun enemyPortraitRes(id: String): Int = when (id) {
     "outrider" -> R.drawable.ic_enemy_outrider
@@ -103,14 +101,14 @@ internal fun enemyPortraitRes(id: String): Int = when (id) {
 }
 
 private val StarOn = Color(0xFFFFD859)
-private val StarOff = Color(0x45FFFFFF)
+private val StarOff = Color(0xFF5B6498)
 
 @Composable
 internal fun Stars(n: Int, size: Int = 16, max: Int = 3) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         for (i in 0 until max) {
             VectorIcon(
-                icon = if (i < n) GameIcon.STAR else GameIcon.STAR_OUTLINE,
+                icon = GameIcon.STAR,
                 color = if (i < n) StarOn else StarOff,
                 size = size.dp,
             )
@@ -121,27 +119,23 @@ internal fun Stars(n: Int, size: Int = 16, max: Int = 3) {
 @Composable
 private fun Chip(
     text: String,
-    color: Color = SteelBottom,
+    face: Face = Face.Panel,
     textColor: Color = Color.White,
     icon: GameIcon? = null,
-    accent: Color = PanelBorderSoft,
     onClick: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier
-            .clip(shape)
-            .background(color)
-            .border(1.dp, accent, shape)
+            .raised(face, 11.dp, 3.dp)
             .then(if (onClick != null) Modifier.clickable { UiSound.click(); onClick() } else Modifier)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(start = 11.dp, end = 11.dp, top = 6.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            VectorIcon(icon, color = textColor, size = 14.dp)
+            VectorIcon(icon, color = textColor, size = 17.dp)
             Spacer(Modifier.width(5.dp))
         }
-        Text(text, color = textColor, fontFamily = GameFont, fontSize = 14.sp)
+        GameText(text, color = textColor, fontFamily = GameFont, fontSize = 14.sp)
     }
 }
 
@@ -277,46 +271,41 @@ fun CampaignMapScreen(c: GameController) {
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val crestColors = when {
-                    !unlocked -> listOf(Color(0xE036343E), Color(0xE01F1D26))
-                    stars == 3 -> listOf(Color(0xF5E0A228), Color(0xF5996010))
-                    stars > 0 -> listOf(Color(0xF54C9344), Color(0xF52C5E28))
-                    else -> listOf(Color(0xF5C24536), Color(0xF57A2018))
+                val crest = when {
+                    !unlocked -> Face.Grey
+                    stars == 3 -> Face.Gold
+                    stars > 0 -> Face.Green
+                    else -> Face.Red
                 }
-                val crestShape = RoundedCornerShape(10.dp, 10.dp, 22.dp, 22.dp)
                 Box(
                     Modifier
-                        .size(46.dp)
-                        .clip(crestShape)
-                        .background(Brush.verticalGradient(crestColors))
-                        .border(if (isCurrent) 2.2.dp else 1.5.dp, if (isCurrent) GoldLight else PanelBorderSoft, crestShape),
+                        .size(50.dp)
+                        .raised(crest, 15.dp, 4.dp, rim = if (isCurrent) Color.White else null)
+                        .padding(bottom = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (unlocked) {
-                        Text(level.id, color = Color.White, fontFamily = GameFont, fontSize = 15.sp)
+                        GameText(level.id, color = Color.White, fontFamily = GameFont, fontSize = 18.sp)
                     } else {
-                        VectorIcon(GameIcon.LOCK, color = TextDim, size = 18.dp)
+                        VectorIcon(GameIcon.LOCK, color = Color(0xFFDDE1F0), size = 24.dp)
                     }
                 }
                 if (unlocked) {
                     Spacer(Modifier.height(2.dp))
-                    Box(Modifier.scale(if (stamping) stamp.value else 1f)) { Stars(stars, 13) }
+                    Box(Modifier.scale(if (stamping) stamp.value else 1f)) { Stars(stars, 17) }
                 }
                 if (isCurrent) {
                     Spacer(Modifier.height(2.dp))
-                    Text(
+                    GameText(
                         level.name,
-                        color = GoldLight,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontFamily = GameFont,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         softWrap = false,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .wrapContentWidth(unbounded = true)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xE0141219))
-                            .border(0.75.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                            .tray(Color(0xE0141219), 7.dp, rim = Gold.copy(alpha = 0.6f))
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
@@ -337,15 +326,15 @@ fun CampaignMapScreen(c: GameController) {
                 cornerRadius = 16.dp,
             ) {
                 Column(Modifier.padding(horizontal = 26.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("CHAPTER $opened UNLOCKED", color = Gold, fontFamily = GameFont, fontSize = 15.sp)
-                    Text(
+                    GameText("CHAPTER $opened UNLOCKED", color = Gold, fontFamily = GameFont, fontSize = 15.sp)
+                    GameText(
                         Levels.chapters[opened - 1].first.uppercase(),
                         color = GoldLight,
                         fontFamily = GameFont,
                         fontSize = 30.sp,
                         style = androidx.compose.ui.text.TextStyle(shadow = TitleShadow),
                     )
-                    Text(Levels.chapters[opened - 1].second, color = TextDim, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    GameText(Levels.chapters[opened - 1].second, color = TextDim, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -360,32 +349,28 @@ fun CampaignMapScreen(c: GameController) {
                 Row(Modifier.padding(horizontal = 13.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 18.dp)
                     Spacer(Modifier.width(7.dp))
-                    Text("CAMPAIGN", fontFamily = GameFont, fontSize = 19.sp, color = GoldLight)
+                    GameText("CAMPAIGN", fontFamily = GameFont, fontSize = 19.sp, color = GoldLight)
                     Spacer(Modifier.width(10.dp))
                     VectorIcon(GameIcon.STAR, color = StarOn, size = 16.dp)
                     Spacer(Modifier.width(4.dp))
-                    Text("${profile.totalStars}/${Levels.all.size * 3}", color = StarOn, fontFamily = GameFont, fontSize = 16.sp)
+                    GameText("${profile.totalStars}/${Levels.all.size * 3}", color = StarOn, fontFamily = GameFont, fontSize = 16.sp)
                 }
             }
             Spacer(Modifier.weight(1f))
             Chip(
                 text = "${profile.glory} Glory",
-                color = GloryBg,
-                textColor = GloryColor,
+                face = Face.Purple,
                 icon = GameIcon.GLORY,
-                accent = GloryColor.copy(alpha = 0.6f),
             ) { hud.overlay = Overlay.PERKS }
             val questsReady = profile.quests.count { it.done && !it.claimed }
             Chip(
                 text = if (questsReady > 0) "QUESTS ($questsReady)" else "QUESTS",
-                color = if (questsReady > 0) Color(0xF03D3118) else PanelBg,
-                textColor = if (questsReady > 0) GoldLight else Color.White,
+                face = if (questsReady > 0) Face.Gold else Face.Blue,
                 icon = GameIcon.SCROLL,
-                accent = if (questsReady > 0) Gold else PanelBorder,
                 onClick = { hud.overlay = Overlay.QUESTS },
             )
-            Chip("DAILY", color = PanelBg, icon = GameIcon.CALENDAR, accent = PanelBorder, onClick = { hud.overlay = Overlay.DAILY })
-            Chip("FOES", color = PanelBg, icon = GameIcon.SKULL, accent = PanelBorder, onClick = { c.openBestiary("raider") })
+            Chip("DAILY", face = Face.Blue, icon = GameIcon.CALENDAR, onClick = { hud.overlay = Overlay.DAILY })
+            Chip("FOES", face = Face.Blue, icon = GameIcon.SKULL, onClick = { c.openBestiary("raider") })
         }
         // Chapters.
         Column(Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -395,16 +380,16 @@ fun CampaignMapScreen(c: GameController) {
                 val got = Levels.chapter(n).sumOf { profile.stars(it.id) }
                 Panel(accent = if (open) PanelBorder else PanelBorderSoft, cornerRadius = 11.dp) {
                     Row(Modifier.padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("$n · ${ch.first}", color = if (open) Color.White else TextDim, fontFamily = GameFont, fontSize = 14.sp)
+                        GameText("$n · ${ch.first}", color = if (open) Color.White else TextDim, fontFamily = GameFont, fontSize = 14.sp)
                         Spacer(Modifier.width(9.dp))
                         if (open) {
                             VectorIcon(GameIcon.STAR, color = StarOn, size = 12.dp)
                             Spacer(Modifier.width(3.dp))
-                            Text("$got/18", color = StarOn, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            GameText("$got/18", color = StarOn, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         } else {
                             VectorIcon(GameIcon.LOCK, color = TextDim, size = 12.dp)
                             Spacer(Modifier.width(3.dp))
-                            Text("${Levels.chapterStarGate(n)}", color = TextDim, fontSize = 12.sp)
+                            GameText("${Levels.chapterStarGate(n)}", color = TextDim, fontSize = 12.sp)
                         }
                     }
                 }
@@ -412,9 +397,9 @@ fun CampaignMapScreen(c: GameController) {
         }
         Panel(Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(10.dp), accent = Gold.copy(alpha = 0.8f)) {
             Column(Modifier.padding(12.dp).widthIn(max = 264.dp)) {
-                Text("NEXT: ${current.id} ${current.name}", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp)
+                GameText("NEXT: ${current.id} ${current.name}", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp)
                 Spacer(Modifier.height(2.dp))
-                Text(current.intro, color = TextDim, fontSize = 11.sp, maxLines = 2)
+                GameText(current.intro, color = TextDim, fontSize = 11.sp, maxLines = 2)
                 Spacer(Modifier.height(8.dp))
                 MenuButton("PLAY BATTLE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.openBriefing(current) }
             }
@@ -467,13 +452,13 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Stars(profile.stars(level.id), 16)
-                Text(Levels.chapters[level.chapter - 1].first, color = accent, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text(if (level.roads) "Road battle" else "Open field", color = TextDim, fontSize = 11.sp)
+                GameText(Levels.chapters[level.chapter - 1].first, color = accent, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                GameText(if (level.roads) "Road battle" else "Open field", color = TextDim, fontSize = 11.sp)
             }
             CampaignStory.before(level.id)?.let {
-                Text(it, color = GoldLight, fontSize = 13.sp, lineHeight = 17.sp)
+                GameText(it, color = GoldLight, fontSize = 13.sp, lineHeight = 17.sp)
             }
-            Text(level.intro, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp)
+            GameText(level.intro, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp)
         }
         val story = CampaignStory.after(level.id)
         if (story != null && profile.stars(level.id) > 0) {
@@ -492,14 +477,12 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
                 val selected = mode == m
                 Chip(
                     text = m.label,
-                    color = if (selected) Gold else SteelBottom,
-                    textColor = if (selected) InkDark else if (unlocked) Color.White else TextDim,
+                    face = if (selected) Face.Gold else if (unlocked) Face.Blue else Face.Grey,
                     icon = when {
                         !unlocked -> GameIcon.LOCK
                         completed -> GameIcon.CHECK
                         else -> null
                     },
-                    accent = if (selected) Color(0xFFFFF2C2) else PanelBorderSoft,
                 ) { mode = m }
             }
         }
@@ -515,7 +498,7 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
                 "Best wave ${record?.endlessBest ?: 0}. Requires a win."
             else -> ""
         }
-        Text(modeText, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        GameText(modeText, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
 
         SectionLabel("Battle plan")
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -524,11 +507,11 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
             BriefingStat(GameIcon.SHIELD, "${if (mode == LevelMode.IRON) 1 else level.keepHp + 4 * (profile.perks["stonework"] ?: 0)} HP",
                 accent, Modifier.weight(1f))
         }
-        Text("${setup.startingGold} starting gold · 2 stars with at most ${level.twoStarLeaks} leaks",
+        GameText("${setup.startingGold} starting gold · 2 stars with at most ${level.twoStarLeaks} leaks",
             color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp))
-        Text(level.tip, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        GameText(level.tip, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         if (level.unlocks.isNotBlank()) {
-            Text("Unlocks ${level.unlocks}", color = GoldLight, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+            GameText("Unlocks ${level.unlocks}", color = GoldLight, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
         }
         SectionLabel("Raiders (tap for counters & stats)")
         for (id in level.enemyIds) {
@@ -537,9 +520,7 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(PanelCardBg)
-                    .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.55f) else PanelBorderSoft, RoundedCornerShape(9.dp))
+                    .tray(PanelCardBg, 9.dp, rim = if (e.boss) Danger.copy(alpha = 0.55f) else PanelBorderSoft)
                     .clickable { UiSound.click(); inspectedEnemy = id }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -547,30 +528,28 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
                 Box(
                     Modifier
                         .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (e.boss) Color(0x665A1A14) else Color(0x66120F18))
-                        .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft, RoundedCornerShape(8.dp)),
+                        .tray(if (e.boss) Color(0x665A1A14) else Color(0x66120F18), 8.dp, rim = if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft),
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(painterResource(enemyPortraitRes(id)), contentDescription = e.name, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
+                GameText(
                     e.name,
                     color = if (e.boss) Color(0xFFFF8A7A) else Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.width(122.dp),
                 )
-                Text(e.description, color = TextDim, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                GameText(e.description, color = TextDim, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
                 Spacer(Modifier.width(6.dp))
-                Text("INFO", color = GoldLight, fontFamily = GameFont, fontSize = 10.sp)
+                GameText("INFO", color = GoldLight, fontFamily = GameFont, fontSize = 10.sp)
             }
         }
 
         val perks = profile.perks.values.sum()
-        if (perks > 0) Text("War Council perks active ($perks)", color = GloryColor, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-        if ((record?.bestScore ?: 0) > 0) Text("Best score ${record?.bestScore}", color = TextDim, fontSize = 12.sp)
+        if (perks > 0) GameText("War Council perks active ($perks)", color = GloryColor, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        if ((record?.bestScore ?: 0) > 0) GameText("Best score ${record?.bestScore}", color = TextDim, fontSize = 12.sp)
     }
 }
 
@@ -583,7 +562,7 @@ private fun BriefingStat(icon: GameIcon, text: String, accent: Color, modifier: 
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         VectorIcon(icon, color = accent, size = 14.dp)
-        Text(text, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp)
+        GameText(text, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp)
     }
 }
 
@@ -625,14 +604,14 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
                 MenuButton(back, Modifier.weight(1f), primary = s.mode == LevelMode.COOP) { c.leaveBattle() }
             }
     }) {
-        Text("${s.levelId} · ${s.levelName} · ${s.mode.label}", color = TextDim, fontSize = 13.sp)
+        GameText("${s.levelId} · ${s.levelName} · ${s.mode.label}", color = TextDim, fontSize = 13.sp)
         if (s.won && s.mode == LevelMode.NORMAL) {
             CampaignStory.after(s.levelId)?.let { story ->
                 Spacer(Modifier.height(6.dp))
                 val next = Levels.next(s.levelId)
                 StoryCard(story, next == null)
                 if (next != null && !s.hasNext) {
-                    Text("Earn ${Levels.chapterStarGate(next.chapter)} total stars to open ${next.name}.", color = GoldLight, fontSize = 12.sp)
+                    GameText("Earn ${Levels.chapterStarGate(next.chapter)} total stars to open ${next.name}.", color = GoldLight, fontSize = 12.sp)
                 }
             }
         }
@@ -669,7 +648,7 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
                                         .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.45f), Color.Transparent))),
                                 )
                             }
-                            VectorIcon(GameIcon.STAR_OUTLINE, color = StarOff, size = 48.dp)
+                            VectorIcon(GameIcon.STAR, color = StarOff, size = 48.dp)
                             VectorIcon(GameIcon.STAR, color = StarOn, size = 48.dp, modifier = Modifier.scale(scales[i].value))
                         }
                     }
@@ -683,92 +662,90 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
             s.stars == 2 -> "${s.leaks} raider${if (s.leaks == 1) "" else "s"} got through. Stop them all for 3 stars!"
             else -> "${s.leaks} raiders got through. Allow at most ${s.twoStarLeaks} for 2 stars."
         }
-        Text(leakText, color = Color.White, fontSize = 14.sp)
+        GameText(leakText, color = Color.White, fontSize = 14.sp)
 
         if (s.mvpTowerName != null && s.mvpTowerKills > 0) {
             Spacer(Modifier.height(8.dp))
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x38FFCA4F))
-                    .border(1.dp, Gold.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .tray(Color(0x38FFCA4F), 10.dp, rim = Gold.copy(alpha = 0.55f))
                     .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 VectorIcon(GameIcon.CROWN, color = GoldLight, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
-                Text("MVP TOWER", color = Gold, fontFamily = GameFont, fontSize = 12.sp)
+                GameText("MVP TOWER", color = Gold, fontFamily = GameFont, fontSize = 12.sp)
                 Spacer(Modifier.width(8.dp))
-                Text(s.mvpTowerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Text("${s.mvpTowerKills} kills", color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
+                GameText(s.mvpTowerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                GameText("${s.mvpTowerKills} kills", color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
             }
         }
         if (s.bestStreak >= 3) {
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.BOLT, color = Color(0xFFFFA640), size = 15.dp)
                 Spacer(Modifier.width(6.dp))
-                Text("Best multi-kill: ${s.bestStreak} raiders in one blow", color = Color(0xFFFFC27A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                GameText("Best multi-kill: ${s.bestStreak} raiders in one blow", color = Color(0xFFFFC27A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
         if (s.mode.endless) SpoilsSummary(s.spoils)
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Score ", color = TextDim, fontSize = 14.sp)
-            Text("${score.value.toInt()}", color = GoldLight, fontFamily = GameFont, fontSize = 26.sp)
+            GameText("Score ", color = TextDim, fontSize = 14.sp)
+            GameText("${score.value.toInt()}", color = GoldLight, fontFamily = GameFont, fontSize = 26.sp)
             if (s.record?.newBest == true) {
                 Spacer(Modifier.width(10.dp))
-                Chip("NEW BEST", color = SuccessDark, textColor = Success, icon = GameIcon.CROWN, accent = Success.copy(alpha = 0.6f))
+                Chip("NEW BEST", face = Face.Green, icon = GameIcon.CROWN)
             }
         }
         val r = s.record
         if (r != null) {
             if (r.coinsGained > 0) {
-                Text("+${r.coinsGained} Crown Coins · Spend in the Royal Armory", color = GoldLight, fontSize = 13.sp)
+                GameText("+${r.coinsGained} Crown Coins · Spend in the Royal Armory", color = GoldLight, fontSize = 13.sp)
             }
             if (r.gloryGained > 0) {
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     VectorIcon(GameIcon.GLORY, color = GloryColor, size = 14.dp)
                     Spacer(Modifier.width(5.dp))
-                    Text("+${r.gloryGained} Glory for the War Council", color = GloryColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    GameText("+${r.gloryGained} Glory for the War Council", color = GloryColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
             for (a in r.achievements) {
                 Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     VectorIcon(GameIcon.TROPHY, color = GoldLight, size = 14.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("${a.name} — ${a.description}", color = GoldLight, fontSize = 13.sp)
+                    GameText("${a.name} — ${a.description}", color = GoldLight, fontSize = 13.sp)
                 }
             }
             for (q in r.quests) {
                 Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     VectorIcon(GameIcon.CHECK, color = Success, size = 14.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("Quest done: ${c.profile.questText(q)} (claim in Quests)", color = Success, fontSize = 12.sp)
+                    GameText("Quest done: ${c.profile.questText(q)} (claim in Quests)", color = Success, fontSize = 12.sp)
                 }
             }
             if (r.firstWin && s.hasNext) {
                 Spacer(Modifier.height(4.dp))
-                Text("New battle unlocked!", color = Success, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                GameText("New battle unlocked!", color = Success, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
-        s.race?.let { Text(it.text, color = if (it.youWon) Success else Color(0xFFFFB070), fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
+        s.race?.let { GameText(it.text, color = if (it.youWon) Success else Color(0xFFFFB070), fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
         if (s.mode == LevelMode.COOP) {
             SectionLabel("Team")
             val team = s.team
-            if (team == null) Text("Collecting results…", color = TextDim, fontSize = 12.sp)
+            if (team == null) GameText("Collecting results…", color = TextDim, fontSize = 12.sp)
             else for (p in team.sortedByDescending { it.kills }) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF000000 or com.marian1x.agesofsiege.game.CoopInfo.COLORS[p.slot.coerceIn(0, 3)].toLong())))
                     Spacer(Modifier.width(8.dp))
-                    Text(p.name, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("${p.kills} kills · ${p.gold} gold", color = TextDim, fontSize = 12.sp)
+                    GameText(p.name, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    GameText("${p.kills} kills · ${p.gold} gold", color = TextDim, fontSize = 12.sp)
                 }
             }
         }
         if (s.board != null && !Leaderboards.available(LocalContext.current)) {
-            Text("Add a friends lobby to compare scores with friends.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            GameText("Add a friends lobby to compare scores with friends.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         }
 
         if (s.board != null) {
@@ -788,11 +765,11 @@ fun PerksDialog(c: GameController) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             VectorIcon(GameIcon.GLORY, color = GloryColor, size = 20.dp)
             Spacer(Modifier.width(6.dp))
-            Text("${profile.glory} Glory", color = GloryColor, fontFamily = GameFont, fontSize = 22.sp)
+            GameText("${profile.glory} Glory", color = GloryColor, fontFamily = GameFont, fontSize = 22.sp)
             Spacer(Modifier.width(10.dp))
-            Text("Earned from stars, Heroic/Iron wins, achievements and quests.", color = TextDim, fontSize = 12.sp)
+            GameText("Earned from stars, Heroic/Iron wins, achievements and quests.", color = TextDim, fontSize = 12.sp)
         }
-        Text("Perks apply to campaign battles (not to the Daily Challenge or races).", color = TextDim, fontSize = 12.sp)
+        GameText("Perks apply to campaign battles (not to the Daily Challenge or races).", color = TextDim, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         for (p in Perks.all) {
             val lvl = profile.perk(p.id)
@@ -800,27 +777,25 @@ fun PerksDialog(c: GameController) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 3.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(PanelCardBg)
-                    .border(1.dp, if (lvl >= p.maxLevel) GloryColor.copy(alpha = 0.5f) else PanelBorderSoft, RoundedCornerShape(11.dp))
+                    .tray(PanelCardBg, 11.dp, rim = if (lvl >= p.maxLevel) GloryColor.copy(alpha = 0.5f) else PanelBorderSoft)
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p.name, color = Color.White, fontFamily = GameFont, fontSize = 15.sp)
+                        GameText(p.name, color = Color.White, fontFamily = GameFont, fontSize = 15.sp)
                         Spacer(Modifier.width(8.dp))
                         for (i in 0 until p.maxLevel) {
                             Box(Modifier.padding(end = 3.dp).size(9.dp).clip(CircleShape).background(if (i < lvl) GloryColor else Color(0x40FFFFFF)))
                         }
                     }
-                    Text(p.description, color = TextDim, fontSize = 12.sp)
+                    GameText(p.description, color = TextDim, fontSize = 12.sp)
                 }
                 Spacer(Modifier.width(8.dp))
                 if (lvl < p.maxLevel) {
                     MenuButton("+${p.cost}", enabled = profile.glory >= p.cost, icon = GameIcon.GLORY) { c.buyPerk(p.id) }
                 } else {
-                    Chip("MAX", color = GloryBg, textColor = GloryColor, accent = GloryColor.copy(alpha = 0.5f))
+                    Chip("MAX", face = Face.Purple)
                 }
             }
         }
@@ -846,37 +821,28 @@ fun QuestsDialog(c: GameController) {
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 3.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(PanelCardBg)
-                    .border(1.dp, if (q.done && !q.claimed) Gold.copy(alpha = 0.7f) else PanelBorderSoft, RoundedCornerShape(11.dp))
+                    .tray(PanelCardBg, 11.dp, rim = if (q.done && !q.claimed) Gold.copy(alpha = 0.7f) else PanelBorderSoft)
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(profile.questText(q), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    GameText(profile.questText(q), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(5.dp))
-                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x66000000))) {
-                        Box(
-                            Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth((q.progress.toFloat() / q.target).coerceIn(0f, 1f))
-                                .background(Brush.horizontalGradient(listOf(Gold, GoldLight))),
-                        )
-                    }
-                    Text("${q.progress}/${q.target}", color = TextDim, fontSize = 11.sp)
+                    GameBar(q.progress.toFloat() / q.target, Face.Green, Modifier.fillMaxWidth(), height = 11.dp)
+                    GameText("${q.progress}/${q.target}", color = TextDim, fontSize = 11.sp)
                 }
                 Spacer(Modifier.width(10.dp))
                 when {
                     q.claimed -> VectorIcon(GameIcon.CHECK, color = Success, size = 22.dp)
                     q.done -> MenuButton("+1", primary = true, icon = GameIcon.GLORY) { c.claimQuest(q) }
                     else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("+1 ", color = TextDim, fontFamily = GameFont, fontSize = 13.sp)
+                        GameText("+1 ", color = TextDim, fontFamily = GameFont, fontSize = 13.sp)
                         VectorIcon(GameIcon.GLORY, color = TextDim, size = 13.dp)
                     }
                 }
             }
         }
-        Text("Finish all three for a bonus Glory.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+        GameText("Finish all three for a bonus Glory.", color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
         SectionLabel("Deeds (${profile.achievements.size}/${Achievements.all.size})")
         for (a in Achievements.all) {
             val got = a.id in profile.achievements
@@ -888,17 +854,17 @@ fun QuestsDialog(c: GameController) {
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(a.name, color = if (got) GoldLight else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(a.description, color = TextDim, fontSize = 11.sp)
+                    GameText(a.name, color = if (got) GoldLight else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    GameText(a.description, color = TextDim, fontSize = 11.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("+${a.glory} ", color = if (got) GloryColor else TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    GameText("+${a.glory} ", color = if (got) GloryColor else TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     VectorIcon(GameIcon.GLORY, color = if (got) GloryColor else TextDim, size = 12.dp)
                 }
             }
         }
         SectionLabel("Battle Record")
-        Text(
+        GameText(
             "${profile.battlesWon} battles won · ${profile.totalKills} raiders defeated · ${profile.totalShatters} shatters · ${profile.bossKills} Warlords slain",
             color = Color.White, fontSize = 12.sp,
         )
@@ -922,30 +888,30 @@ fun DailyDialog(c: GameController) {
         }
     }
     GameDialog("Daily & Weekly", width = 520, onClose = { c.hud.overlay = Overlay.NONE }) {
-        Text("Everyone gets the same battle today. No perks — pure skill.", color = TextDim, fontSize = 13.sp)
+        GameText("Everyone gets the same battle today. No perks — pure skill.", color = TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
-        Text("${setup.level.id} · ${setup.level.name}", color = GoldLight, fontFamily = GameFont, fontSize = 20.sp)
-        Text(setup.level.intro, color = TextDim, fontSize = 12.sp)
+        GameText("${setup.level.id} · ${setup.level.name}", color = GoldLight, fontFamily = GameFont, fontSize = 20.sp)
+        GameText(setup.level.intro, color = TextDim, fontSize = 12.sp)
         SectionLabel("Today's rules")
         for (m in setup.modifiers) {
             Row(Modifier.padding(vertical = 2.dp)) {
-                Text(m.label, color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(134.dp))
-                Text(m.description, color = Color.White, fontSize = 13.sp)
+                GameText(m.label, color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(134.dp))
+                GameText(m.description, color = Color.White, fontSize = 13.sp)
             }
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (best != null) "Your best today: $best" else "Not played yet today", color = if (best != null) GoldLight else TextDim, fontSize = 14.sp)
+            GameText(if (best != null) "Your best today: $best" else "Not played yet today", color = if (best != null) GoldLight else TextDim, fontSize = 14.sp)
             Spacer(Modifier.weight(1f))
             if (profile.dailyStreak > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     VectorIcon(GameIcon.FLAME, color = Color(0xFFFF9B5A), size = 15.dp)
                     Spacer(Modifier.width(4.dp))
-                    Text("${profile.dailyStreak}-day streak", color = Color(0xFFFF9B5A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    GameText("${profile.dailyStreak}-day streak", color = Color(0xFFFF9B5A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
-        Text("New challenge in ${left / 3600}h ${(left % 3600) / 60}m", color = TextDim, fontSize = 11.sp)
+        GameText("New challenge in ${left / 3600}h ${(left % 3600) / 60}m", color = TextDim, fontSize = 11.sp)
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MenuButton("RANKING", Modifier.weight(1f), icon = GameIcon.TROPHY) { c.openLeaderboard(DailyChallenge.boardId(day), "Daily Challenge") }
@@ -971,22 +937,20 @@ fun LeaderboardDialog(c: GameController) {
     }
     val back = { c.hud.overlay = if (c.battle?.finished == true) Overlay.RESULTS else if (c.hud.screen == Screen.CAMPAIGN && c.hud.briefing != null) Overlay.BRIEFING else Overlay.NONE }
     GameDialog("Friends Ranking", width = 460, onClose = back) {
-        Text(c.hud.leaderboardTitle, color = TextDim, fontSize = 13.sp)
+        GameText(c.hud.leaderboardTitle, color = TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         val list = entries
         when {
-            error != null -> Text(error ?: "", color = Color(0xFFFFB070), fontSize = 13.sp)
-            list == null -> Text("Loading…", color = TextDim, fontSize = 13.sp)
-            list.isEmpty() -> Text("No scores yet. Be the first!", color = Color.White, fontSize = 14.sp)
+            error != null -> GameText(error ?: "", color = Color(0xFFFFB070), fontSize = 13.sp)
+            list == null -> GameText("Loading…", color = TextDim, fontSize = 13.sp)
+            list.isEmpty() -> GameText("No scores yet. Be the first!", color = Color.White, fontSize = 14.sp)
             else -> for ((i, e) in list.withIndex()) {
                 val me = e.name == c.playerName()
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (me) Color(0x554A3C18) else PanelCardBg)
-                        .border(1.dp, if (me) Gold.copy(alpha = 0.65f) else Color.Transparent, RoundedCornerShape(9.dp))
+                        .tray(if (me) Color(0x554A3C18) else PanelCardBg, 9.dp, rim = if (me) Gold.copy(alpha = 0.65f) else Color.Transparent)
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -996,12 +960,12 @@ fun LeaderboardDialog(c: GameController) {
                             VectorIcon(GameIcon.CROWN, color = medalCol, size = 16.dp)
                         }
                     } else {
-                        Text("${i + 1}.", color = TextDim, fontFamily = GameFont, fontSize = 14.sp, modifier = Modifier.width(30.dp))
+                        GameText("${i + 1}.", color = TextDim, fontFamily = GameFont, fontSize = 14.sp, modifier = Modifier.width(30.dp))
                     }
-                    Text(e.name, color = if (me) GoldLight else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    GameText(e.name, color = if (me) GoldLight else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     if (e.stars > 0) Stars(e.stars, 12)
                     Spacer(Modifier.width(8.dp))
-                    Text("${e.score}", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp)
+                    GameText("${e.score}", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp)
                 }
             }
         }
@@ -1029,12 +993,9 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
         ) {
             for (e in entries) {
                 val active = e.id == selectedId
-                val chipShape = RoundedCornerShape(9.dp)
                 Row(
                     Modifier
-                        .clip(chipShape)
-                        .background(if (active) Gold else SteelBottom)
-                        .border(1.dp, if (active) GoldLight else PanelBorderSoft, chipShape)
+                        .tray(if (active) Gold else SteelBottom, 9.dp, rim = if (active) GoldLight else PanelBorderSoft)
                         .clickable { UiSound.click(); selectedId = e.id }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1045,7 +1006,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(Modifier.width(5.dp))
-                    Text(
+                    GameText(
                         e.name,
                         color = if (active) InkDark else Color.White,
                         fontFamily = GameFont,
@@ -1059,9 +1020,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(PanelCardBg)
-                .border(1.dp, if (enemy.boss) Danger.copy(alpha = 0.65f) else PanelBorder, RoundedCornerShape(12.dp))
+                .tray(PanelCardBg, 12.dp, rim = if (enemy.boss) Danger.copy(alpha = 0.65f) else PanelBorder)
                 .padding(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1091,7 +1050,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
                             VectorIcon(GameIcon.SKULL, color = Danger, size = 16.dp)
                             Spacer(Modifier.width(5.dp))
                         }
-                        Text(
+                        GameText(
                             enemy.name,
                             color = if (enemy.boss) Color(0xFFFF9A8A) else GoldLight,
                             fontFamily = GameFont,
@@ -1115,7 +1074,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text(enemy.description, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
+            GameText(enemy.description, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
             Spacer(Modifier.height(10.dp))
             // 4 stat tiles.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1125,7 +1084,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
                 BestiaryStat("KEEP DMG", "-${enemy.keepDamage}", Color(0xFFFF8F80), Modifier.weight(1f))
             }
             Spacer(Modifier.height(10.dp))
-            Text("BEST COUNTERS", color = Gold, fontFamily = GameFont, fontSize = 12.sp)
+            GameText("BEST COUNTERS", color = Gold, fontFamily = GameFont, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (tower in counters.first) {
@@ -1133,7 +1092,7 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(5.dp))
-            Text(counters.second, color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+            GameText(counters.second, color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
         }
         Spacer(Modifier.height(12.dp))
         MenuButton("CLOSE", Modifier.fillMaxWidth(), icon = GameIcon.CHECK) { onClose() }
@@ -1142,15 +1101,13 @@ fun BestiaryDialog(initialEnemyId: String, onClose: () -> Unit) {
 
 @Composable
 private fun BestiaryBadge(text: String, bg: Color, fg: Color) {
-    Text(
+    GameText(
         text,
         color = fg,
         fontSize = 10.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
-            .border(0.75.dp, fg.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+            .tray(bg, 6.dp, rim = fg.copy(alpha = 0.4f))
             .padding(horizontal = 7.dp, vertical = 3.dp),
     )
 }
@@ -1159,15 +1116,13 @@ private fun BestiaryBadge(text: String, bg: Color, fg: Color) {
 private fun BestiaryStat(label: String, value: String, valueColor: Color, modifier: Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0x55120F18))
-            .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(8.dp))
+            .tray(Color(0x55120F18), 8.dp, rim = PanelBorderSoft)
             .padding(vertical = 6.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(label, color = TextDim, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        GameText(label, color = TextDim, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(2.dp))
-        Text(value, color = valueColor, fontFamily = GameFont, fontSize = 15.sp)
+        GameText(value, color = valueColor, fontFamily = GameFont, fontSize = 15.sp)
     }
 }
 
@@ -1207,7 +1162,7 @@ internal fun StarTracker(c: GameController) {
         Stars(stars, 11)
         if (hud.leaks > 0) {
             Spacer(Modifier.width(3.dp))
-            Text("-${hud.leaks}", color = Color(0xFFFFB070), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            GameText("-${hud.leaks}", color = Color(0xFFFFB070), fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1223,7 +1178,7 @@ internal fun BossBar(c: GameController, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.SKULL, color = if (boss.enraged) Danger else Color(0xFFFFB0A0), size = 12.dp)
                 Spacer(Modifier.width(5.dp))
-                Text(
+                GameText(
                     boss.def.name.uppercase() + if (boss.enraged) " · ENRAGED" else "",
                     color = if (boss.enraged) Danger else Color(0xFFFFC0B2),
                     fontFamily = GameFont,
@@ -1231,9 +1186,7 @@ internal fun BossBar(c: GameController, modifier: Modifier = Modifier) {
                 )
             }
             Spacer(Modifier.height(3.dp))
-            Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xAA000000))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(f).background(Brush.horizontalGradient(listOf(DangerDark, Danger))))
-            }
+            GameBar(f, Face.Red, Modifier.fillMaxWidth(), height = 13.dp)
         }
     }
 }
@@ -1248,15 +1201,15 @@ internal fun RacePanel(c: GameController, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.SWORDS, color = Color(0xFFFF9A6E), size = 13.dp)
                 Spacer(Modifier.width(5.dp))
-                Text("vs ${r.opponent}", color = Color.White, fontFamily = GameFont, fontSize = 14.sp)
+                GameText("vs ${r.opponent}", color = Color.White, fontFamily = GameFont, fontSize = 14.sp)
             }
             val status = when (r.outcome) {
                 null -> "Wave ${r.wave} · Keep ${r.keepHp}/${r.keepMax} · ${r.score} pts"
                 else -> if (r.outcome == com.marian1x.agesofsiege.core.Outcome.WON) "Finished! ${r.score} pts" else "Their Keep fell (wave ${r.wave})"
             }
-            Text(status, color = TextDim, fontSize = 11.sp)
+            GameText(status, color = TextDim, fontSize = 11.sp)
             Spacer(Modifier.height(5.dp))
-            Text(
+            GameText(
                 "SEND RAIDERS ×${r.tokens}",
                 color = if (r.tokens > 0) InkDark else TextDim,
                 fontFamily = GameFont,
@@ -1267,7 +1220,7 @@ internal fun RacePanel(c: GameController, modifier: Modifier = Modifier) {
                     .clickable { c.sendRaceSquad() }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )
-            Text("Sent ${r.sent} · received ${r.received}", color = TextDim, fontSize = 10.sp)
+            GameText("Sent ${r.sent} · received ${r.received}", color = TextDim, fontSize = 10.sp)
         }
     }
 }
@@ -1282,20 +1235,12 @@ internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
             val secs = hud.abilitySeconds[a] ?: 0
             val armed = (hud.mode as? InputMode.Cast)?.ability == a
             val big = a == Ability.VOLLEY
-            val s = if (big) 54.dp else 46.dp
+            val s = if (big) 58.dp else 50.dp
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     Modifier
                         .size(s)
-                        .clip(CircleShape)
-                        .background(if (ready >= 1f) GoldDark else SteelLedge)
-                        .padding(bottom = 2.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (armed) Brush.verticalGradient(listOf(Color(0xFF7A361C), Color(0xFF42190B)))
-                            else Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
-                        )
-                        .border(1.5.dp, if (armed) Color(0xFFFF8A5A) else if (ready >= 1f) GoldLight else PanelBorderSoft, CircleShape)
+                        .raised(if (armed) Face.Red else if (ready >= 1f) Face.Gold else Face.Grey, s / 2, 3.dp)
                         .clickable { c.armAbility(a) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1308,23 +1253,21 @@ internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
                             },
                         ),
                         contentDescription = a.label,
-                        modifier = Modifier.size(s * 0.86f),
+                        modifier = Modifier.padding(bottom = 3.dp).size(s * 0.84f),
                     )
                     Canvas(Modifier.size(s)) {
                         if (ready < 1f) drawArc(Color(0xB80A090E), -90f + 360f * ready, 360f * (1f - ready), true, Offset.Zero, size)
                     }
                     if (ready < 1f && secs > 0) {
-                        Text("${secs}s", color = Color.White, fontFamily = GameFont, fontSize = 12.sp)
+                        GameText("$secs", color = Color.White, fontFamily = GameFont, fontSize = 20.sp)
                     }
                 }
                 Spacer(Modifier.height(1.dp))
-                Text(
+                GameText(
                     a.label.uppercase(),
                     color = if (armed) Color(0xFFFFA87A) else if (ready >= 1f) GoldLight else TextDim,
                     fontFamily = GameFont,
-                    fontSize = 8.sp,
-                    // Readable on snow as well.
-                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(0f, 2f), 6f)),
+                    fontSize = 10.sp,
                 )
             }
         }

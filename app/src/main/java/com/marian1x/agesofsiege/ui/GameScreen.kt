@@ -1,7 +1,6 @@
 package com.marian1x.agesofsiege.ui
 
 import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -25,18 +24,17 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,7 +45,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,14 +68,17 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
 import com.marian1x.agesofsiege.R
 import com.marian1x.agesofsiege.core.Armor
 import com.marian1x.agesofsiege.core.Content
@@ -97,11 +97,11 @@ import com.marian1x.agesofsiege.game.SelectedInfo
 import com.marian1x.agesofsiege.game.TutorialStep
 import com.marian1x.agesofsiege.game.UiSound
 import com.marian1x.agesofsiege.game.WaveBannerNotice
-import kotlinx.coroutines.delay
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 
 @Composable
 fun GameScreen(c: GameController) {
@@ -200,7 +200,7 @@ private fun Toasts(c: GameController) {
                     c.dismissToast(t)
                 }
                 Panel(accent = Color(t.color).copy(alpha = 0.7f), cornerRadius = 10.dp) {
-                    Text(
+                    GameText(
                         t.text,
                         color = Color(t.color),
                         fontWeight = FontWeight.Bold,
@@ -217,12 +217,13 @@ private fun Toasts(c: GameController) {
 
 @Composable
 private fun WorldOverlay(c: GameController) {
+    val context = LocalContext.current
     val textPaint = remember {
         Paint().apply {
             isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = ResourcesCompat.getFont(context, R.font.lilita_one)
             textAlign = Paint.Align.CENTER
-            setShadowLayer(4f, 0f, 2f, android.graphics.Color.argb(220, 0, 0, 0))
+            strokeJoin = Paint.Join.ROUND
         }
     }
     val pos = remember { FloatArray(2) }
@@ -232,8 +233,9 @@ private fun WorldOverlay(c: GameController) {
         val tick = c.frame.intValue // redraw every frame
         val r = c.r3d
         val g = c.game
-        val barW = 32.dp.toPx()
-        val barH = 4.5.dp.toPx()
+        val barW = 36.dp.toPx()
+        val barH = 5.dp.toPx()
+        val line = 1.75.dp.toPx()
 
         // Subtle animated enemy path preview from active gates during PREP or Wall mazing.
         val buildingWall = (c.hud.mode as? InputMode.Build)?.defId == "wall"
@@ -318,10 +320,12 @@ private fun WorldOverlay(c: GameController) {
             if (!r.worldToScreen(e.x, GameController.enemyVisualScale(e.def) * 1.05f + 0.12f, e.y, pos)) continue
             val w = barW * (0.85f + 0.25f * e.def.scale)
             val left = pos[0] - w / 2
-            drawRoundRect(Color(0xDD110F16), Offset(left - 1.5f, pos[1] - 1.5f), Size(w + 3f, barH + 3f), CornerRadius(3f))
+            // Ink trough, glossy fill: green, then amber, then red.
+            drawRoundRect(Ink, Offset(left - line, pos[1] - line), Size(w + 2 * line, barH + 2 * line), CornerRadius(line * 1.6f))
             val f = (e.hp / e.maxHp).coerceIn(0f, 1f)
-            val col = if (f > 0.5f) Success else if (f > 0.25f) Gold else Danger
-            drawRoundRect(col, Offset(left, pos[1]), Size(w * f, barH), CornerRadius(2f))
+            val face = if (f > 0.5f) Face.Green else if (f > 0.25f) Face.Gold else Face.Red
+            drawRoundRect(face.bottom, Offset(left, pos[1]), Size(w * f, barH), CornerRadius(line * 0.6f))
+            drawRoundRect(face.top, Offset(left, pos[1]), Size(w * f, barH * 0.5f), CornerRadius(line * 0.6f))
 
             // Left status pips: chilled ice, burning flame, brittle violet.
             var leftCursor = left - barH * 1.05f
@@ -416,10 +420,20 @@ private fun WorldOverlay(c: GameController) {
         for (t in c.floatingTexts) {
             if (!r.worldToScreen(t.x, t.y, t.z, pos)) continue
             val a = (t.life / t.maxLife).coerceIn(0f, 1f)
+            // Numbers pop in large, then settle while they rise and fade.
+            val pop = 1f + 0.55f * ((a - 0.78f) / 0.22f).coerceIn(0f, 1f)
+            val alpha = (255 * minOf(1f, a * 2f)).toInt()
+            val canvas = drawContext.canvas.nativeCanvas
+            textPaint.textSize = (if (t.big) 23.sp else 15.sp).toPx() * pop
+            textPaint.style = Paint.Style.STROKE
+            textPaint.strokeWidth = textPaint.textSize * 0.24f
+            textPaint.color = INK_ARGB
+            textPaint.alpha = alpha
+            canvas.drawText(t.text, pos[0], pos[1] + textPaint.textSize * 0.05f, textPaint)
+            textPaint.style = Paint.Style.FILL
             textPaint.color = t.color
-            textPaint.alpha = (255 * minOf(1f, a * 2f)).toInt()
-            textPaint.textSize = (if (t.big) 20.sp else 13.sp).toPx()
-            drawContext.canvas.nativeCanvas.drawText(t.text, pos[0], pos[1], textPaint)
+            textPaint.alpha = alpha
+            canvas.drawText(t.text, pos[0], pos[1], textPaint)
         }
         // Coins fly from fallen raiders to the gold counter (top-left).
         val target = Offset(36.dp.toPx(), 28.dp.toPx())
@@ -435,6 +449,8 @@ private fun WorldOverlay(c: GameController) {
         }
     }
 }
+
+private const val INK_ARGB = 0xFF14142E.toInt()
 
 private fun DrawScope.drawChevron(center: Offset, s: Float) {
     val p = Path().apply {
@@ -455,7 +471,7 @@ private fun Hud(c: GameController) {
         if (hud.intro) {
             Panel(Modifier.align(Alignment.Center), accent = Gold, cornerRadius = 16.dp) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
+                    GameText(
                         hud.battleName.uppercase(),
                         color = GoldLight,
                         fontFamily = GameFont,
@@ -464,7 +480,7 @@ private fun Hud(c: GameController) {
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("Tap anywhere to begin", color = TextDim, fontSize = 12.sp)
+                    GameText("Tap anywhere to begin", color = TextDim, fontSize = 12.sp)
                 }
             }
             return@Box
@@ -553,7 +569,7 @@ private fun Hud(c: GameController) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column {
-                            Text(
+                            GameText(
                                 if (preview.valid) "${nameOf(preview.defId)} · tap again or BUILD" else (preview.reason ?: "Can't build here"),
                                 color = if (preview.valid) GoldLight else Danger,
                                 fontFamily = GameFont,
@@ -561,31 +577,27 @@ private fun Hud(c: GameController) {
                                 maxLines = 1,
                             )
                             if (statLine != null) {
-                                Text(statLine, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                GameText(statLine, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                         if (preview.valid) {
                             Box(
                                 Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Brush.verticalGradient(listOf(GoldLight, Gold)))
-                                    .border(1.dp, Color(0xFFFFF2C2), RoundedCornerShape(8.dp))
+                                    .raised(Face.Green, 9.dp, 3.dp)
                                     .clickable { UiSound.click(); c.confirmBuildPreview() }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    .padding(start = 13.dp, end = 13.dp, top = 5.dp, bottom = 8.dp),
                             ) {
-                                Text("BUILD", color = InkDark, fontFamily = GameFont, fontSize = 12.sp)
+                                GameText("BUILD", fontFamily = GameFont, fontSize = 14.sp)
                             }
                         }
                         Box(
                             Modifier
-                                .size(26.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(SteelBottom)
-                                .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(7.dp))
+                                .size(32.dp)
+                                .raised(Face.Red, 9.dp, 3.dp)
                                 .clickable { UiSound.click(); c.cancelBuildPreview() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            VectorIcon(GameIcon.CLOSE, color = TextDim, size = 12.dp)
+                            VectorIcon(GameIcon.CLOSE, size = 15.dp, modifier = Modifier.padding(bottom = 3.dp))
                         }
                     }
                 }
@@ -599,9 +611,9 @@ private fun Hud(c: GameController) {
                     }
                     Panel(Modifier.padding(bottom = 4.dp), accent = Gold.copy(alpha = 0.7f), cornerRadius = 8.dp) {
                         Row(Modifier.padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(text, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            GameText(text, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             Spacer(Modifier.width(8.dp))
-                            Text(
+                            GameText(
                                 "✕",
                                 color = Danger,
                                 fontFamily = GameFont,
@@ -669,7 +681,7 @@ private fun WaveNoticeBanner(notice: WaveBannerNotice, onDismiss: () -> Unit, mo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 14.dp)
                 Spacer(Modifier.width(6.dp))
-                Text(
+                GameText(
                     notice.title,
                     color = accent,
                     fontFamily = GameFont,
@@ -679,7 +691,7 @@ private fun WaveNoticeBanner(notice: WaveBannerNotice, onDismiss: () -> Unit, mo
                 Spacer(Modifier.width(6.dp))
                 VectorIcon(if (notice.isBoss) GameIcon.SKULL else GameIcon.SWORDS, color = accent, size = 14.dp)
             }
-            Text(
+            GameText(
                 notice.subtitle,
                 color = if (notice.isBoss) Color(0xFFFFD0C8) else TextDim,
                 fontSize = 10.sp,
@@ -701,12 +713,11 @@ private fun ResourceChip(kind: ResourceKind, amount: Int, pulse: Int = 0) {
         bounce.snapTo(1.38f)
         bounce.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 600f))
     }
-    Panel(accent = if (kind == ResourceKind.GOLD) Gold.copy(alpha = 0.75f) else PanelBorder, cornerRadius = 10.dp) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ResourceIcon(kind, Modifier.size(15.dp).scale(bounce.value))
-            Spacer(Modifier.width(5.dp))
-            Text("$amount", color = if (kind == ResourceKind.GOLD) GoldLight else Color.White, fontFamily = GameFont, fontSize = 15.sp)
+    Box(contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.padding(start = 13.dp).tray(PanelCardBg, 11.dp, rim = PanelBorderSoft).padding(start = 20.dp, end = 11.dp, top = 5.dp, bottom = 5.dp)) {
+            GameText("$amount", color = if (kind == ResourceKind.GOLD) GoldLight else Color.White, fontFamily = GameFont, fontSize = 17.sp)
         }
+        ResourceIcon(kind, Modifier.size(30.dp).scale(bounce.value))
     }
 }
 
@@ -714,24 +725,43 @@ private fun ResourceChip(kind: ResourceKind, amount: Int, pulse: Int = 0) {
 fun ResourceIcon(kind: ResourceKind, modifier: Modifier) {
     Canvas(modifier) {
         val s = size.minDimension
+        val line = s * 0.075f
         when (kind) {
             ResourceKind.GOLD -> {
-                drawCircle(GoldDark, s / 2)
-                drawCircle(Gold, s / 2 * 0.84f)
-                drawCircle(Color(0xFFFFF0B8), s / 2 * 0.42f, center = Offset(s * 0.42f, s * 0.42f))
+                val c = Offset(s / 2f, s / 2f)
+                drawCircle(Ink, s * 0.5f, c)
+                drawCircle(Color(0xFFD9820F), s * 0.5f - line, c)
+                drawCircle(Color(0xFFFFC22E), s * 0.5f - line, c - Offset(0f, line * 0.45f))
+                drawCircle(Color(0xFFF09A18), s * 0.29f, c)
+                drawCircle(Color(0xFFFFE27A), s * 0.26f, c + Offset(0f, line * 0.35f))
+                // A little crown, stamped into the coin.
+                val crown = Path().apply {
+                    moveTo(s * 0.35f, s * 0.62f); lineTo(s * 0.33f, s * 0.42f); lineTo(s * 0.43f, s * 0.51f); lineTo(s * 0.5f, s * 0.37f)
+                    lineTo(s * 0.57f, s * 0.51f); lineTo(s * 0.67f, s * 0.42f); lineTo(s * 0.65f, s * 0.62f); close()
+                }
+                drawPath(crown, Color(0xFFD9820F))
+                drawArc(Color(0xAAFFFFFF), 200f, 60f, false, Offset(line * 1.9f, line * 1.7f), Size(s - line * 3.8f, s - line * 3.8f), style = Stroke(line * 0.8f, cap = StrokeCap.Round))
             }
             ResourceKind.WOOD -> {
-                drawRoundRect(Color(0xFF7A4E28), Offset(0f, s * 0.22f), Size(s, s * 0.56f), CornerRadius(s * 0.28f))
-                drawCircle(Color(0xFFE2B57E), s * 0.24f, center = Offset(s * 0.78f, s * 0.5f))
-                drawCircle(Color(0xFFB07A44), s * 0.12f, center = Offset(s * 0.78f, s * 0.5f))
+                for ((dy, tone) in listOf(0.14f to Color(0xFFB87840), 0.46f to Color(0xFFA5662F))) {
+                    drawRoundRect(Ink, Offset(0f, s * dy), Size(s, s * 0.42f), CornerRadius(s * 0.2f))
+                    drawRoundRect(tone, Offset(line, s * dy + line), Size(s - 2 * line, s * 0.42f - 2 * line), CornerRadius(s * 0.13f))
+                    drawLine(Color(0x55FFFFFF), Offset(s * 0.2f, s * dy + line * 1.9f), Offset(s * 0.58f, s * dy + line * 1.9f), line * 0.8f, StrokeCap.Round)
+                    drawCircle(Color(0xFFF1CD92), s * 0.13f, Offset(s * 0.8f, s * (dy + 0.21f)))
+                    drawCircle(Color(0xFFB87840), s * 0.05f, Offset(s * 0.8f, s * (dy + 0.21f)))
+                }
             }
             ResourceKind.STONE -> {
                 val p = Path().apply {
-                    moveTo(s * 0.1f, s * 0.8f); lineTo(s * 0.25f, s * 0.3f); lineTo(s * 0.6f, s * 0.15f)
-                    lineTo(s * 0.92f, s * 0.45f); lineTo(s * 0.85f, s * 0.85f); close()
+                    moveTo(s * 0.08f, s * 0.8f); lineTo(s * 0.2f, s * 0.34f); lineTo(s * 0.55f, s * 0.13f)
+                    lineTo(s * 0.88f, s * 0.4f); lineTo(s * 0.92f, s * 0.84f); close()
                 }
-                drawPath(p, Color(0xFF8D939B))
-                drawLine(Color(0xFFD7DBE0), Offset(s * 0.3f, s * 0.35f), Offset(s * 0.6f, s * 0.22f), strokeWidth = s * 0.08f)
+                drawPath(p, Color(0xFF8E98B0))
+                val top = Path().apply {
+                    moveTo(s * 0.2f, s * 0.34f); lineTo(s * 0.55f, s * 0.13f); lineTo(s * 0.88f, s * 0.4f); lineTo(s * 0.52f, s * 0.5f); close()
+                }
+                drawPath(top, Color(0xFFD3DAE8))
+                drawPath(p, Ink, style = Stroke(line, join = androidx.compose.ui.graphics.StrokeJoin.Round))
             }
         }
     }
@@ -743,17 +773,16 @@ private fun WaveBanner(c: GameController, modifier: Modifier) {
     Panel(modifier, accent = Gold.copy(alpha = 0.7f), cornerRadius = 11.dp) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 13.dp)
-                Spacer(Modifier.width(4.dp))
-                Text(
+                VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 18.dp)
+                Spacer(Modifier.width(5.dp))
+                GameText(
                     if (hud.totalWaves > 0) "W${hud.wave}/${hud.totalWaves}" else "W${hud.wave}",
-                    color = GoldLight,
                     fontFamily = GameFont,
-                    fontSize = 14.sp,
+                    fontSize = 17.sp,
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(7.dp))
                 if (hud.phase == Phase.PREP) {
-                    Text("${hud.countdown}s", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    GameText("${hud.countdown}s", color = TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(5.dp))
                     val pulseCall = hud.tutorialStep == TutorialStep.CALL_WAVE
                     val callScale = if (pulseCall) {
@@ -767,43 +796,25 @@ private fun WaveBanner(c: GameController, modifier: Modifier) {
                     Box(
                         Modifier
                             .scale(callScale)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Brush.verticalGradient(listOf(GoldLight, Gold)))
-                            .border(if (pulseCall) 1.5.dp else 0.75.dp, Color(0xFFFFF2C2), RoundedCornerShape(7.dp))
+                            .raised(Face.Green, 9.dp, 2.5.dp)
                             .clickable { UiSound.click(); c.callWave() }
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                            .padding(start = 9.dp, end = 9.dp, top = 3.dp, bottom = 6.dp),
                     ) {
-                        Text("CALL +${hud.countdown}", color = InkDark, fontFamily = GameFont, fontSize = 10.sp)
+                        GameText("CALL +${hud.countdown}", fontFamily = GameFont, fontSize = 12.sp)
                     }
                 } else {
-                    Text("${hud.enemiesLeft} left", color = Color(0xFFFF9B7A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    GameText("${hud.enemiesLeft} left", color = Color(0xFFFF9B7A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.width(1.dp).height(14.dp).background(PanelBorderSoft))
                 Spacer(Modifier.width(8.dp))
                 // Compact inline Keep HP bar + Star tracker.
-                VectorIcon(GameIcon.SHIELD, color = Color(0xFF7ED8FF), size = 12.dp)
+                VectorIcon(GameIcon.SHIELD, color = Color(0xFF7ED8FF), size = 17.dp)
                 Spacer(Modifier.width(4.dp))
                 val f = (hud.keepHp / hud.keepMax.toFloat()).coerceIn(0f, 1f)
-                val barColors = if (f > 0.45f) listOf(Color(0xFF42B4F5), Success) else listOf(Color(0xFFD1483E), Gold)
-                Box(
-                    Modifier
-                        .width(74.dp)
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0x8808070B))
-                        .border(0.75.dp, PanelBorderSoft, RoundedCornerShape(4.dp)),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(f)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Brush.horizontalGradient(barColors)),
-                    )
-                }
+                GameBar(f, if (f > 0.45f) Face.Blue else Face.Red, Modifier.width(78.dp), height = 13.dp)
                 Spacer(Modifier.width(5.dp))
-                Text("${hud.keepHp}", color = Color.White, fontFamily = GameFont, fontSize = 12.sp)
+                GameText("${hud.keepHp}", color = Color.White, fontFamily = GameFont, fontSize = 15.sp)
                 if (hud.inBattle) {
                     Spacer(Modifier.width(6.dp))
                     StarTracker(c)
@@ -827,16 +838,14 @@ private fun WaveBanner(c: GameController, modifier: Modifier) {
                         }
                         Row(
                             Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(PanelCardBg)
-                                .border(0.75.dp, if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft, RoundedCornerShape(6.dp))
+                                .tray(PanelCardBg, 6.dp, rim = if (e.boss) Danger.copy(alpha = 0.7f) else PanelBorderSoft)
                                 .clickable { UiSound.click(); c.openBestiary(id) }
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.size(5.dp).clip(RoundedCornerShape(2.5.dp)).background(dotColor))
                             Spacer(Modifier.width(3.dp))
-                            Text(
+                            GameText(
                                 "${e.name} ×$n",
                                 color = if (e.boss) Color(0xFFFF9A8A) else Color.White,
                                 fontSize = 9.sp,
@@ -864,13 +873,13 @@ private fun TutorialBanner(step: TutorialStep, onSkip: () -> Unit, modifier: Mod
                     .background(Gold)
                     .padding(horizontal = 6.dp, vertical = 3.dp),
             ) {
-                Text("${step.index}/5", color = InkDark, fontFamily = GameFont, fontSize = 11.sp)
+                GameText("${step.index}/5", color = InkDark, fontFamily = GameFont, fontSize = 11.sp)
             }
             Column(Modifier.weight(1f)) {
-                Text(step.title, color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
-                Text(step.hint, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
+                GameText(step.title, color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
+                GameText(step.hint, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
             }
-            Text(
+            GameText(
                 "SKIP",
                 color = TextDim,
                 fontFamily = GameFont,
@@ -916,19 +925,26 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
                 town = true
             }
         }
+        val cards = if (town) townCards else hud.towers.ifEmpty { defenseCards }
         key(town) {
+            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+            // Slightly narrower cards when that shows all of them without scrolling.
+            val fit = (maxWidth - 2.dp - 4.dp * (cards.size - 1)) / cards.size
+            val cardWidth = if (fit >= 74.dp) minOf(fit, 86.dp) else 86.dp
             Row(
-                Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                Modifier.horizontalScroll(rememberScrollState()).padding(end = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                for (id in if (town) townCards else hud.towers.ifEmpty { defenseCards }) {
+                for (id in cards) {
                     val raw = if (town) Content.building(id).cost else Content.tower(id).cost
                     val cost = if (hud.goldOnly) raw.toGold() else raw
                     val selected = (hud.mode as? InputMode.Build)?.defId == id
                     val affordable = hud.gold >= cost.gold && hud.wood >= cost.wood && hud.stone >= cost.stone
                     val tutorialPulse = id == "archer" && hud.tutorialStep == TutorialStep.SELECT_ARCHER
-                    BuildCard(id, cost, selected, affordable, tutorialPulse, era = if (hud.inBattle) Era.MEDIEVAL else hud.era) { c.selectBuild(id) }
+                    BuildCard(id, cost, selected, affordable, tutorialPulse, era = if (hud.inBattle) Era.MEDIEVAL else hud.era, width = cardWidth) { c.selectBuild(id) }
                 }
+            }
             }
         }
     }
@@ -936,21 +952,15 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
 
 @Composable
 private fun BuildCategory(label: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
-            .width(56.dp)
-            .clip(shape)
-            .background(
-                if (selected) Brush.verticalGradient(listOf(GoldLight, Gold))
-                else Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
-            )
-            .border(1.dp, if (selected) Color(0xFFFFF2C2) else PanelBorder, shape)
+            .width(64.dp)
+            .raised(if (selected) Face.Gold else Face.Panel, 10.dp, 3.dp)
             .clickable { UiSound.click(); onClick() }
-            .padding(vertical = 5.dp),
+            .padding(top = 6.dp, bottom = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) InkDark else Color.White, fontFamily = GameFont, fontSize = 11.sp)
+        GameText(label, fontFamily = GameFont, fontSize = 12.sp)
     }
 }
 
@@ -962,9 +972,9 @@ private fun BuildCard(
     affordable: Boolean,
     tutorialPulse: Boolean = false,
     era: Era = Era.MEDIEVAL,
+    width: Dp = 86.dp,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
     val pulseScale = if (tutorialPulse && !selected) {
         val inf = rememberInfiniteTransition(label = "cardPulse")
         inf.animateFloat(
@@ -973,45 +983,42 @@ private fun BuildCard(
             label = "cardScale",
         ).value
     } else 1f
-    val bgBrush = when {
-        selected -> Brush.verticalGradient(listOf(Color(0xF54C3C1B), Color(0xF52A2110)))
-        tutorialPulse -> Brush.verticalGradient(listOf(Color(0xF53B311B), Color(0xF5221C11)))
-        else -> Brush.verticalGradient(listOf(PanelBgTop, PanelBgBottom))
-    }
+    val lines = if (era == Era.MEDIEVAL) 1 else 2
     Column(
         Modifier
             .scale(pulseScale)
-            .width(96.dp)
-            .clip(shape)
-            .background(if (selected || tutorialPulse) GoldDark else SteelLedge)
-            .padding(bottom = 2.dp)
-            .clip(shape)
-            .background(bgBrush)
-            .border(if (selected || tutorialPulse) 1.5.dp else 1.dp, if (selected || tutorialPulse) GoldLight else PanelBorder, shape)
+            .width(width)
+            .raised(if (selected || tutorialPulse) Face.Gold else Face.Panel, 12.dp, 3.5.dp)
             .clickable { UiSound.click(); onClick() }
-            .alpha(if (affordable || selected) 1f else 0.72f)
-            .padding(vertical = 3.dp, horizontal = 3.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BuildIcon(id, Modifier.size(34.dp))
-        Text(
+        // A sunlit window with the tower standing in it; greyed out while it is too expensive.
+        Box(
+            Modifier.fillMaxWidth().height(47.dp).tray(if (affordable) Color(0xFF58B7F2) else Color(0xFF555E86), 9.dp, rim = if (affordable) Color(0xFFA5E2FF) else PanelBorderSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            BuildIcon(id, Modifier.size(45.dp).alpha(if (affordable) 1f else 0.6f))
+        }
+        Spacer(Modifier.height(2.dp))
+        GameText(
             nameOf(id, era),
-            color = if (selected) GoldLight else if (affordable) Color.White else TextDim,
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
+            color = if (affordable || selected) Color.White else TextDim,
+            fontSize = 10.5.sp,
+            lineHeight = 13.sp,
             fontFamily = GameFont,
             textAlign = TextAlign.Center,
-            minLines = 2,
-            maxLines = 2,
+            minLines = lines,
+            maxLines = lines,
             overflow = TextOverflow.Ellipsis,
         )
-        CostRow(cost, affordable, fontSize = 9)
+        CostRow(cost, affordable, fontSize = 12)
     }
 }
 
 @Composable
 internal fun CostRow(cost: Cost, affordable: Boolean, fontSize: Int = 10) {
-    val color = if (affordable) GoldLight else Danger.copy(alpha = 0.95f)
+    val color = if (affordable) Color.White else Color(0xFFFF8A7E)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1025,11 +1032,11 @@ internal fun CostRow(cost: Cost, affordable: Boolean, fontSize: Int = 10) {
 @Composable
 private fun CostAmount(kind: ResourceKind, amount: Int, color: Color, fontSize: Int) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-        ResourceIcon(kind, Modifier.size(9.dp))
-        Text(
+        ResourceIcon(kind, Modifier.size((fontSize + 1).dp))
+        GameText(
             amount.toString(),
             color = color,
-            fontWeight = FontWeight.Bold,
+            fontFamily = GameFont,
             fontSize = fontSize.sp,
             lineHeight = (fontSize + 2).sp,
             maxLines = 1,
@@ -1062,16 +1069,15 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
     Panel(Modifier.width(206.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 13.dp) {
         Column(Modifier.padding(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(s.name, color = GoldLight, fontFamily = GameFont, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                GameText(s.name, color = GoldLight, fontFamily = GameFont, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 Box(
                     Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(SteelBottom)
+                        .size(30.dp)
+                        .raised(Face.Red, 9.dp, 2.5.dp)
                         .clickable { c.deselect() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    VectorIcon(GameIcon.CLOSE, color = TextDim, size = 11.dp)
+                    VectorIcon(GameIcon.CLOSE, size = 14.dp, modifier = Modifier.padding(bottom = 2.5.dp))
                 }
             }
             val nearby = c.hud.nearbyStructures
@@ -1081,7 +1087,7 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
             }
             if (s.maxLevel > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    Text("LVL ${s.level}/${s.maxLevel}", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    GameText("LVL ${s.level}/${s.maxLevel}", color = TextDim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(6.dp))
                     for (i in 1..s.maxLevel) {
                         Box(
@@ -1095,7 +1101,7 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                 }
             }
             s.ownerName?.let { owner ->
-                Text(
+                GameText(
                     if (s.mine) "Built by you" else "Built by $owner",
                     color = Color(0xFF000000 or s.ownerColor.toLong()),
                     fontSize = 10.sp,
@@ -1103,40 +1109,36 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text(s.stats, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
+            GameText(s.stats, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
             s.nextStats?.let { nextLine ->
                 Spacer(Modifier.height(3.dp))
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x3036B86A))
-                        .border(0.75.dp, Success.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .tray(Color(0x3036B86A), 6.dp, rim = Success.copy(alpha = 0.45f))
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                 ) {
-                    Text(nextLine, color = Success, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
+                    GameText(nextLine, color = Success, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
                 }
             }
             if (s.kind == StructureKind.TOWER) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Rank ${GameController.roman(s.rank)}", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    GameText("Rank ${GameController.roman(s.rank)}", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     Spacer(Modifier.width(6.dp))
-                    Text("${s.kills} kills", color = TextDim, fontSize = 10.sp)
+                    GameText("${s.kills} kills", color = TextDim, fontSize = 10.sp)
                 }
                 val next = s.nextRankXp
                 val prev = Content.rankXp[(s.rank - 1).coerceIn(0, Content.rankXp.size - 1)]
                 val f = if (next == null) 1f else (s.xp - prev).toFloat() / (next - prev)
                 Spacer(Modifier.height(2.dp))
-                Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x70000000))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(f.coerceIn(0f, 1f)).background(Brush.horizontalGradient(listOf(Gold, GoldLight))))
-                }
-                Text(if (next == null) "Max veterancy" else "${s.xp}/$next XP", color = TextDim, fontSize = 9.sp)
+                GameBar(f, Face.Gold, Modifier.fillMaxWidth(), height = 10.dp)
+                GameText(if (next == null) "Max veterancy" else "${s.xp}/$next XP", color = TextDim, fontSize = 9.sp)
                 val specialization = s.specialization
                 if (specialization != null) {
                     val spec = Content.specProfile(s.defId, specialization)
                     Spacer(Modifier.height(3.dp))
-                    Text("${spec.name} · ${spec.benefit}", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
+                    GameText("${spec.name} · ${spec.benefit}", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
                 } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine) {
                     Spacer(Modifier.height(5.dp))
                     NavButton("SPECIALIZE", icon = GameIcon.CROWN, highlight = true) { c.hud.overlay = Overlay.SPECIALIZATION }
@@ -1148,13 +1150,11 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                             val on = p == s.priority
                             Box(
                                 Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (on) Gold else SteelBottom)
-                                    .border(0.75.dp, if (on) GoldLight else PanelBorderSoft, RoundedCornerShape(5.dp))
+                                    .tray(if (on) Gold else SteelBottom, 5.dp, rim = if (on) GoldLight else PanelBorderSoft)
                                     .clickable { UiSound.click(); c.setPriority(p) }
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                             ) {
-                                Text(p.label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (on) InkDark else Color.White)
+                                GameText(p.label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (on) InkDark else Color.White)
                             }
                         }
                     }
@@ -1171,12 +1171,12 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                     if (up != null) {
                         val hud = c.hud
                         val ok = hud.gold >= up.gold && hud.wood >= up.wood && hud.stone >= up.stone
-                        ActionButton("LVL ${s.level + 1}", up, ok, Color(0xFF39935A), SuccessDark, Modifier.weight(1f)) { c.upgradeSelected() }
+                        ActionButton("LVL ${s.level + 1}", up, ok, Face.Green, Modifier.weight(1f)) { c.upgradeSelected() }
                     }
                     if (s.fullRefund) {
-                        ActionButton("UNDO", s.refund, true, Color(0xFF8A6A2D), Color(0xFF4A3A18), Modifier.weight(1f)) { c.sellSelected() }
+                        ActionButton("UNDO", s.refund, true, Face.Gold, Modifier.weight(1f)) { c.sellSelected() }
                     } else {
-                        ActionButton("SELL", s.refund, true, Color(0xFFA6342D), DangerDark, Modifier.weight(1f)) { c.sellSelected() }
+                        ActionButton("SELL", s.refund, true, Face.Red, Modifier.weight(1f)) { c.sellSelected() }
                     }
                 }
             }
@@ -1190,7 +1190,7 @@ private fun SpecializationDialog(c: GameController, s: SelectedInfo) {
     val hud = c.hud
     val affordable = hud.gold >= cost.gold && hud.wood >= cost.wood && hud.stone >= cost.stone
     GameDialog("Specialize ${s.name}", width = 460, onClose = { hud.overlay = Overlay.NONE }) {
-        Text("Choose one permanent doctrine for this ${s.name}.", color = TextDim, fontSize = 13.sp)
+        GameText("Choose one permanent doctrine for this ${s.name}.", color = TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
         CostRow(cost, affordable, fontSize = 13)
         for (choice in TowerSpecialization.entries) {
@@ -1204,9 +1204,7 @@ private fun SpecializationDialog(c: GameController, s: SelectedInfo) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(if (affordable) PanelCardBg else PanelCardBg.copy(alpha = 0.5f))
-                    .border(1.dp, if (affordable) accent.copy(alpha = 0.65f) else PanelBorderSoft, RoundedCornerShape(11.dp))
+                    .tray(if (affordable) PanelCardBg else PanelCardBg.copy(alpha = 0.5f), 11.dp, rim = if (affordable) accent.copy(alpha = 0.65f) else PanelBorderSoft)
                     .clickable(enabled = affordable) { UiSound.click(); c.specializeSelected(choice) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1214,9 +1212,9 @@ private fun SpecializationDialog(c: GameController, s: SelectedInfo) {
                 VectorIcon(GameIcon.CROWN, color = if (affordable) accent else TextDim, size = 18.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(spec.name, color = if (affordable) GoldLight else TextDim, fontFamily = GameFont, fontSize = 16.sp)
+                    GameText(spec.name, color = if (affordable) GoldLight else TextDim, fontFamily = GameFont, fontSize = 16.sp)
                     Spacer(Modifier.height(2.dp))
-                    Text(spec.benefit, color = if (affordable) Color.White else TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+                    GameText(spec.benefit, color = if (affordable) Color.White else TextDim, fontSize = 12.sp, lineHeight = 16.sp)
                 }
             }
         }
@@ -1228,25 +1226,18 @@ private fun ActionButton(
     label: String,
     cost: Cost,
     enabled: Boolean,
-    topColor: Color,
-    ledgeColor: Color,
+    face: Face,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
     Column(
         modifier
-            .clip(shape)
-            .background(if (enabled) ledgeColor else Color(0xFF17151C))
-            .padding(bottom = 2.5.dp)
-            .clip(shape)
-            .background(if (enabled) topColor else topColor.copy(alpha = 0.32f))
-            .border(1.dp, if (enabled) Color(0x55FFFFFF) else Color(0x22FFFFFF), shape)
+            .raised(if (enabled) face else Face.Grey, 11.dp, 3.5.dp)
             .clickable(enabled = enabled) { UiSound.click(); onClick() }
-            .padding(vertical = 6.dp),
+            .padding(top = 5.dp, bottom = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(label, color = if (enabled) Color.White else TextDim, fontFamily = GameFont, fontSize = 12.sp)
-        CostRow(cost, enabled)
+        GameText(label, color = if (enabled) Color.White else TextDim, fontFamily = GameFont, fontSize = 14.sp)
+        CostRow(cost, enabled, fontSize = 11)
     }
 }

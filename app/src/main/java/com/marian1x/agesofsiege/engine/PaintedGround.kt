@@ -13,11 +13,13 @@ import com.marian1x.agesofsiege.core.Tile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 /**
  * The hand-painted battlefield floor: one opaque shader over a painted detail texture (tools/art/ground_texture.py).
@@ -62,14 +64,14 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                 waterDeep = 0x4A84A0, waterShallow = 0x86B8BC, foam = 0xD6E6E2,
             )
             LevelTheme.AUTUMN -> Palette(
-                0x8C8246, 0xB8A262, 0xBE8450, 0.42f, 0x74683A,
+                0xA5823C, 0xD2A95C, 0xCC7C44, 0.42f, 0x86683A,
                 0xCB9A66, 0xE4BB88, 0x8E5830, 0x4C2C18,
                 waterDeep = 0x2F7694, waterShallow = 0x66AEB8,
             )
             LevelTheme.FROST -> Palette(
-                0xC6D6E8, 0xF2F7FC, 0xB2C6DA, 0.35f, 0xA9BED2,
+                0x9FBFE6, 0xF1F3F2, 0x8FB4DE, 0.4f, 0xB4CCE8,
                 0xA59C96, 0xC2BAB2, 0x7F8DA2, 0x4A586E, clouds = 0.3f,
-                waterDeep = 0x86BCE4, waterShallow = 0xB6DCF4, foam = 0xF4FAFF, waterFlow = 0f, strokes = 0.4f,
+                waterDeep = 0x3F86D0, waterShallow = 0x8CC8F4, foam = 0xF4FAFF, waterFlow = 0f, strokes = 0.4f,
             )
             LevelTheme.NIGHT -> Palette(
                 0x2F6050, 0x4C8A6A, 0x5E7A62, 0.3f, 0x254C42,
@@ -82,9 +84,9 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                 waterDeep = 0x3E5E3C, waterShallow = 0x74945A, foam = 0xC8D2A6,
             )
             LevelTheme.EMBER -> Palette(
-                0x51403A, 0x7A6256, 0x3C2E2A, 0.5f, 0x3C2F2B,
-                0x94745E, 0xB08E74, 0x5A2C1A, 0x2A1410, glow = 0xFF6A1E, glowAmount = 0.9f, clouds = 0.3f,
-                waterDeep = 0xE04A10, waterShallow = 0xFF8E2A, foam = 0xFFD68A, waterGlow = 1.6f, waterFlow = 0.35f,
+                0x544C5E, 0x7A7086, 0x453C4C, 0.5f, 0x443C4C,
+                0xA88874, 0xC6A48A, 0x5E2E22, 0x2A1418, glow = 0xFF6A1E, glowAmount = 0.9f, clouds = 0.3f,
+                waterDeep = 0xE84408, waterShallow = 0xFF9420, foam = 0xFFD070, waterGlow = 1f, waterFlow = 0.35f,
                 strokes = 0.6f,
             )
         }
@@ -172,12 +174,13 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
     /** Lays out roads and ponds for a battlefield and applies the chapter's colors. Call [bake] afterwards. */
     fun prepare(
         tiles: Array<Tile>, w: Int, h: Int, gates: List<Pair<Int, Int>>,
-        keepX: Int, keepY: Int, keepW: Int, keepH: Int, p: Palette,
+        keepX: Int, keepY: Int, keepW: Int, keepH: Int, p: Palette, lakeSeed: Int? = null,
     ) {
         maskW = (w + 2 * MARGIN) * RES
         maskH = (h + 2 * MARGIN) * RES
         road = blur(roadField(tiles, w, h, gates, keepX, keepY, keepW, keepH), maskW, maskH, 2)
         water = blur(waterField(tiles, w, h), maskW, maskH, 1)
+        if (lakeSeed != null) addLakes(w, h, Random(lakeSeed))
         instance.setParameter("origin", origin, origin, maskW / RES.toFloat(), maskH / RES.toFloat())
         instance.setParameter("field", 0f, 0f, w.toFloat(), h.toFloat())
         fun lin(name: String, c: Int, a: Float = 1f) = instance.setParameter(
@@ -198,6 +201,44 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
         lin("waterShallow", p.waterShallow)
         lin("foam", p.foam, p.waterGlow)
         instance.setParameter("clouds", p.clouds)
+    }
+
+    /**
+     * Lakes (ice, lava) in the land around the field, clear of every road. Each is a few overlapping circles with a
+     * wavy shore. They only decorate: the battle never reaches them.
+     */
+    private fun addLakes(w: Int, h: Int, rnd: Random) {
+        val lakes = ArrayList<FloatArray>()
+        repeat(150) {
+            if (lakes.size >= 7) return@repeat
+            val r = 1.1f + rnd.nextFloat() * 1.2f
+            val x = -8f + rnd.nextFloat() * (w + 16f)
+            val z = -8f + rnd.nextFloat() * (h + 14f)
+            val d = max(max(-x, x - w), max(-z, z - h))
+            if (d < r * 1.35f + 0.3f) return@repeat
+            if (lakes.any { hypot(x - it[0], z - it[1]) < (r + it[2]) * 1.4f + 1.5f }) return@repeat
+            for (k in 0 until 16) {
+                val a = k * 0.3927f
+                for (q in floatArrayOf(0.5f, 1f)) {
+                    val s = (r * 1.35f + 0.7f) * q
+                    if (roadDistance(x + s * cos(a), z + s * sin(a)) < 0.4f) return@repeat
+                }
+            }
+            lakes += floatArrayOf(x, z, r, rnd.nextFloat() * 6.28f)
+        }
+        for (k in water.indices) {
+            val x = origin + (k % maskW + 0.5f) / RES
+            val z = origin + (k / maskW + 0.5f) / RES
+            var d = water[k]
+            for ((lx, lz, r, a) in lakes) {
+                if (abs(x - lx) > r + 3f || abs(z - lz) > r + 3f) continue
+                val main = hypot(x - lx, z - lz) - r
+                val side = hypot(x - lx - cos(a) * r * 0.7f, z - lz - sin(a) * r * 0.7f) - r * 0.62f
+                val wave = 0.5f + 0.28f * sin(x * 2.9f + 1.7f * sin(z * 1.9f)) + 0.22f * sin(z * 3.7f + 1.3f * sin(x * 2.3f) + 1.1f)
+                d = min(d, min(main, side) + wave * 0.3f)
+            }
+            water[k] = d
+        }
     }
 
     /** Uploads the mask, with [shades] painted under everything that stands on the floor. */

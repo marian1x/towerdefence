@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,7 +72,7 @@ private fun CalloutText(callout: Callout, modifier: Modifier, onDone: () -> Unit
         },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
+        GameText(
             callout.title,
             color = color,
             fontFamily = GameFont,
@@ -82,7 +81,7 @@ private fun CalloutText(callout: Callout, modifier: Modifier, onDone: () -> Unit
             textAlign = TextAlign.Center,
         )
         if (callout.subtitle.isNotBlank()) {
-            Text(
+            GameText(
                 callout.subtitle,
                 color = Color.White,
                 fontSize = 13.sp,
@@ -125,23 +124,23 @@ internal fun WeeklyGauntletCard(c: GameController) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             VectorIcon(GameIcon.FLAME, color = accent, size = 18.dp)
             Spacer(Modifier.width(6.dp))
-            Text("WEEKLY GAUNTLET", color = accent, fontFamily = GameFont, fontSize = 16.sp)
+            GameText("WEEKLY GAUNTLET", color = accent, fontFamily = GameFont, fontSize = 16.sp)
             Spacer(Modifier.weight(1f))
-            Text("ends in ${left / 86_400}d ${(left % 86_400) / 3600}h", color = TextDim, fontSize = 11.sp)
+            GameText("ends in ${left / 86_400}d ${(left % 86_400) / 3600}h", color = TextDim, fontSize = 11.sp)
         }
-        Text(
+        GameText(
             "${setup.level.id} · ${setup.level.name} · endless waves. Same raiders, wagons and Spoils of War for everyone this week.",
             color = Color.White, fontSize = 12.sp,
         )
         for (m in setup.modifiers) {
             Row(Modifier.padding(top = 2.dp)) {
-                Text(m.label, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(120.dp))
-                Text(m.description, color = Color.White, fontSize = 12.sp)
+                GameText(m.label, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(120.dp))
+                GameText(m.description, color = Color.White, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
+            GameText(
                 if (best != null) "Your best: $best" else "Not played this week",
                 color = if (best != null) GoldLight else TextDim, fontSize = 13.sp, modifier = Modifier.weight(1f),
             )

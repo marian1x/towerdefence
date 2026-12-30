@@ -107,8 +107,8 @@ object Looks {
         f(0.06f, 0.08f, 0.16f), fogDensity = 0.024f, bloom = 0.13f, exposure = 14.6f, vibrance = 1.12f)
     val MARSH = Renderer3D.Look(f(0.95f, 0.98f, 0.8f), 72_000f, f(0.5f, -0.85f, -0.45f), 20_000f, 1.02f, 1.04f, 0.05f, -0.05f,
         f(0.55f, 0.6f, 0.5f), fogDensity = 0.03f, exposure = 15.6f, vibrance = 1.12f)
-    val EMBER = Renderer3D.Look(f(1f, 0.6f, 0.38f), 82_000f, f(0.65f, -0.65f, -0.4f), 17_000f, 1.08f, 1.05f, 0.18f, 0.02f,
-        f(0.5f, 0.3f, 0.22f), fogDensity = 0.02f, bloom = 0.11f, exposure = 15.4f, vibrance = 1.08f)
+    val EMBER = Renderer3D.Look(f(1f, 0.8f, 0.68f), 86_000f, f(0.65f, -0.7f, -0.4f), 21_000f, 1.08f, 1.05f, 0.04f, 0.03f,
+        f(0.36f, 0.26f, 0.32f), fogDensity = 0.018f, bloom = 0.11f, exposure = 15.4f, vibrance = 1.08f)
 
     fun of(theme: LevelTheme) = when (theme) {
         LevelTheme.MEADOW -> MEADOW

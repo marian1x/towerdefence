@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -115,7 +114,7 @@ private fun CurtainGates(cur: Curtain, onClosed: () -> Unit, onOpened: () -> Uni
                 VectorIcon(GameIcon.SWORDS, color = Color(0xFF1C140E), size = 34.dp)
             }
             Spacer(Modifier.height(8.dp))
-            Text(
+            GameText(
                 cur.title.uppercase(),
                 color = GoldLight,
                 fontFamily = GameFont,
@@ -124,7 +123,7 @@ private fun CurtainGates(cur: Curtain, onClosed: () -> Unit, onOpened: () -> Uni
                 textAlign = TextAlign.Center,
             )
             if (cur.subtitle.isNotBlank()) {
-                Text(
+                GameText(
                     cur.subtitle,
                     color = accent,
                     fontSize = 14.sp,
