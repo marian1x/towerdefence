@@ -64,6 +64,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -780,7 +781,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         // Opening flight: from the first gate to the Keep.
         val (gx, gy) = game.gates.first()
         cam.startIntro(gx, gy)
-        audio.play("horn", 0.5f)
+        audio.play("horn", 0.6f, minGapMs = 0)
         toast("${setup.level.name} — ${setup.mode.label}", 0xFFFFD34D)
         refreshHud()
     }
@@ -964,7 +965,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             audio.haptic(220, 200)
         }
         record?.achievements?.forEach { toast("🏆 ${it.name} (+${it.glory} Glory)", 0xFFFFD34D) }
-        if (record?.achievements?.isNotEmpty() == true) audio.play("achievement", 0.8f, minGapMs = 0)
+        if (!won && record?.achievements?.isNotEmpty() == true) audio.play("achievement", 0.8f, minGapMs = 0)
         hud.mode = InputMode.Normal
         hud.overlay = Overlay.RESULTS
     }
@@ -1274,7 +1275,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         r.tokens--
         r.sent++
-        audio.play("horn", 0.45f, rate = 1.3f)
+        audio.play("squad", 0.6f)
         toast("Raiders march on ${r.opponent}!", 0xFF7CFC9A)
         hud.raceVersion++
     }
@@ -1884,6 +1885,31 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         gridShown = false
     }
 
+    private var conductTimer = 0f
+    private var warlordHere = false
+
+    /** Tells the soundtrack what is going on: quiet building, the last seconds, a battle, a warlord. */
+    private fun conductMusic(dt: Float) {
+        val music = audio.music
+        music.hushed = hud.overlay == Overlay.PAUSE || (hud.paused && battle != null && !inMatch)
+        conductTimer -= dt
+        if (conductTimer > 0f) return
+        conductTimer = 0.2f
+        val g = game
+        val inBattle = hud.screen == Screen.GAME && hud.curtain == null && battle?.finished != true
+        val fighting = inBattle && g.phase == Phase.ACTIVE && g.enemies.isNotEmpty()
+        music.intensity = when {
+            fighting -> 1f
+            inBattle && battle != null && g.countdown < 5f -> 0.4f
+            else -> 0f
+        }
+        val warlord = fighting && g.enemies.any { it.alive && it.def.boss }
+        val lastStand = fighting && battle != null && g.keepHp * 4 <= g.keepMaxHp
+        music.danger = if (warlord) 1f else if (lastStand) 0.65f else 0f
+        if (warlord && !warlordHere) audio.play("warhorn", 0.9f, minGapMs = 0)
+        warlordHere = warlord
+    }
+
     /** Lazy grey puffs rising from house roofs. */
     private fun chimneySmoke(dt: Float) {
         smokeTimer -= dt
@@ -1947,6 +1973,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         party?.tick(dt)
         if (hud.overlay == Overlay.ARCADE && arcade.run != null) {
             audio.music.intensity = 0f
+            audio.music.danger = 0f
             arcade.finishFrame(dt, prefs.cameraShake)
             r3d.render(frameTimeNanos)
             return
@@ -1991,7 +2018,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         val alpha = ((co?.acc ?: acc) / BaseGame.DT).coerceIn(0f, 1f)
         val simDt = if (!simulating) 0f else dt * timeScale
-        audio.music.intensity = if (hud.screen == Screen.GAME && game.phase == Phase.ACTIVE && game.enemies.isNotEmpty()) 1f else 0f
+        conductMusic(dt)
         cam.syncView(hud.screen, campaign, hud.realmSel)
         if (hud.screen == Screen.GAME) {
             weather(dt)
@@ -2641,60 +2668,70 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private val screenPos = FloatArray(2)
 
+    /** Plays a sound from its place on the battlefield: left or right, softer beyond the screen. */
+    private fun hear(name: String, x: Float, y: Float, volume: Float, rate: Float = 1f, minGapMs: Long = 45L) {
+        var pan = 0f
+        var v = volume
+        if (r3d.worldToScreen(x, 0.5f, y, screenPos)) {
+            pan = screenPos[0] / r3d.width.coerceAtLeast(1) * 2f - 1f
+            if (abs(pan) > 1.15f || screenPos[1] < -0.2f * r3d.height || screenPos[1] > 1.2f * r3d.height) v *= 0.45f
+        }
+        audio.play(name, v, rate, minGapMs, pan)
+    }
+
     /** Sound, vibration and extra effects for every event (on top of the visuals below). */
     private fun juice(ev: GameEvent) {
         val a = audio
         when (ev) {
-            is GameEvent.Shot -> when (ev.visual) {
-                "archer" -> a.play("bow", 0.28f, minGapMs = 70)
-                "ballista" -> a.play("twang", 0.45f, minGapMs = 90)
-                "repeater" -> a.play("bow", 0.22f, rate = 1.45f, minGapMs = 55)
-                "catapult" -> a.play("launch", 0.5f, minGapMs = 120)
-                "frost" -> a.play("chime", 0.18f, rate = 1.3f, minGapMs = 120)
-                "brazier" -> a.play("fire", 0.32f, minGapMs = 110)
-                "spikes" -> a.play("blade", 0.3f, rate = 1.35f, minGapMs = 110)
-                "bombard" -> a.play("boom", 0.42f, rate = 1.3f, minGapMs = 120)
-                "dragon" -> {
-                    a.play("fire", 0.5f, rate = 0.72f, minGapMs = 120)
-                    a.play("roar", 0.14f, rate = 1.5f, minGapMs = 2600)
+            is GameEvent.Shot -> {
+                val s = game.structures[ev.structureId]
+                val x = s?.cx ?: game.keep.cx
+                val y = s?.cy ?: game.keep.cy
+                when (ev.visual) {
+                    "archer" -> hear("bow", x, y, 0.42f, minGapMs = 60)
+                    "ballista" -> hear("twang", x, y, 0.6f, minGapMs = 90)
+                    "repeater" -> hear("repeater", x, y, 0.4f, minGapMs = 50)
+                    "catapult" -> hear("launch", x, y, 0.6f, minGapMs = 120)
+                    "frost" -> hear("chime", x, y, 0.5f, minGapMs = 120)
+                    "brazier" -> hear("fire", x, y, 0.45f, minGapMs = 110)
+                    "spikes" -> hear("spikes", x, y, 0.45f, minGapMs = 110)
+                    "bombard" -> hear("cannon", x, y, 0.6f, minGapMs = 110)
+                    "dragon" -> hear("dragon", x, y, 0.6f, minGapMs = 140)
                 }
             }
-            is GameEvent.Lightning -> a.play("bolt_hit", 0.42f, rate = 1.6f, minGapMs = 90)
+            is GameEvent.Lightning -> ev.points.lastOrNull()?.let { (x, y) -> hear("zap", x, y, 0.6f, minGapMs = 90) }
             is GameEvent.NovaCast -> {
-                a.play("frost_hit", 0.8f, rate = 0.8f, minGapMs = 0)
-                a.play("shatter", 0.45f, rate = 0.75f, minGapMs = 0)
+                hear("nova", ev.x, ev.y, 0.9f, minGapMs = 0)
                 a.haptic(40, 140)
             }
-            is GameEvent.MeteorCast -> a.play("whoosh", 0.8f, rate = 0.6f, minGapMs = 0)
+            is GameEvent.MeteorCast -> hear("meteor_fall", ev.x, ev.y, 0.8f, rate = 1.35f, minGapMs = 0)
             is GameEvent.MeteorImpact -> {
-                a.play("boom", 1f, rate = 0.65f, minGapMs = 0)
-                a.play("fire", 0.6f, rate = 0.7f, minGapMs = 0)
+                hear("meteor_hit", ev.x, ev.y, 1f, minGapMs = 0)
                 a.haptic(110, 230)
             }
             is GameEvent.RallyCast -> {
-                a.play("horn", 0.7f, rate = 1.15f, minGapMs = 0)
+                a.play("rally", 0.85f, minGapMs = 0)
                 a.haptic(40, 140)
             }
             is GameEvent.SquadHired -> {
-                a.play("militia", 0.6f, minGapMs = 0)
-                a.play("blade", 0.5f, minGapMs = 0)
+                hear("squad", ev.x, ev.y, 0.75f, minGapMs = 0)
                 a.haptic(18, 90)
             }
-            is GameEvent.SquadMoved -> a.play("blade", 0.4f, rate = 1.1f)
-            is GameEvent.SquadTrained -> a.play("upgrade", 0.6f)
+            is GameEvent.SquadMoved -> hear("march", ev.x, ev.y, 0.6f)
+            is GameEvent.SquadTrained -> hear("upgrade", ev.x, ev.y, 0.7f)
             is GameEvent.Hit -> when {
-                ev.visual == "spikes" -> Unit
-                ev.visual == "bombard" -> a.play("boom", 0.6f, rate = 0.8f, minGapMs = 90)
-                ev.visual == "dragon" -> a.play("fire", 0.4f, rate = 0.9f, minGapMs = 90)
-                ev.visual == "catapult" -> a.play("boom", 0.5f, minGapMs = 90)
-                ev.visual == "brazier" -> a.play("fire", 0.22f, rate = 1.3f, minGapMs = 90)
-                ev.visual == "frost" -> a.play("frost_hit", 0.3f, minGapMs = 80)
-                ev.type == com.marian1x.agesofsiege.core.DamageType.ANTI_ARMOR -> a.play("bolt_hit", 0.3f, minGapMs = 60)
-                else -> a.play("arrow_hit", 0.22f, minGapMs = 50)
+                ev.visual == "spikes" || ev.visual == "meteor" -> Unit
+                ev.visual == "bombard" -> hear("boom", ev.x, ev.y, 0.6f, minGapMs = 90)
+                ev.visual == "dragon" -> hear("fire", ev.x, ev.y, 0.45f, rate = 0.85f, minGapMs = 90)
+                ev.visual == "catapult" -> hear("boom", ev.x, ev.y, 0.5f, rate = 1.15f, minGapMs = 90)
+                ev.visual == "brazier" -> hear("fire", ev.x, ev.y, 0.28f, rate = 1.3f, minGapMs = 90)
+                ev.visual == "frost" -> hear("frost_hit", ev.x, ev.y, 0.4f, minGapMs = 80)
+                ev.type == com.marian1x.agesofsiege.core.DamageType.ANTI_ARMOR -> hear("bolt_hit", ev.x, ev.y, 0.45f, minGapMs = 60)
+                else -> hear("arrow_hit", ev.x, ev.y, 0.36f, minGapMs = 50)
             }
             is GameEvent.EnemyDied -> {
-                a.play("die", 0.25f, minGapMs = 70)
-                a.play("coins", 0.18f, minGapMs = 110)
+                hear("die", ev.x, ev.y, 0.42f, minGapMs = 70)
+                hear("coins", ev.x, ev.y, 0.3f, minGapMs = 130)
                 if (prefs.damageNumbers && coinFlies.size < 24 && r3d.worldToScreen(ev.x, 0.8f, ev.y, screenPos)) {
                     coinFlies += CoinFly(screenPos[0], screenPos[1])
                 }
@@ -2705,7 +2742,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     if (boss) {
                         b.slowMo = 1.1f
                         b.hitStop = 0.08f
-                        a.play("roar", 0.7f, rate = 0.8f, minGapMs = 0)
+                        hear("big_die", ev.x, ev.y, 1f, minGapMs = 0)
                         a.haptic(120, 230)
                     } else if (g.wave >= g.totalWaves && g.enemies.count { it.alive } <= 1) {
                         b.slowMo = 0.8f // the very last raider
@@ -2721,16 +2758,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 }
             }
             is GameEvent.KeepHit -> {
-                a.play("keep_hit", 0.6f, minGapMs = 80)
+                hear("keep_hit", ev.x, ev.y, 0.75f, minGapMs = 90)
                 a.haptic(35, 140)
                 val g = game
-                if (g.keepHp in 1..(g.keepMaxHp / 4)) a.play("bell", 0.5f, minGapMs = 3000)
+                if (g.keepHp in 1..(g.keepMaxHp / 4)) a.play("bell", 0.5f, minGapMs = 3500)
             }
-            is GameEvent.WaveStarted -> a.play("horn", 0.55f, minGapMs = 0)
-            is GameEvent.WaveCleared -> a.play("wave_clear", 0.55f, minGapMs = 0)
+            is GameEvent.WaveStarted -> a.play("horn", 0.75f, minGapMs = 0)
+            is GameEvent.WaveCleared -> a.play("wave_clear", 0.75f, minGapMs = 0)
             is GameEvent.SpoilsOffered -> {
-                a.play("page", 0.7f, minGapMs = 0)
-                a.play("star", 0.55f, minGapMs = 0)
+                a.play("offer", 0.8f, minGapMs = 0)
             }
             is GameEvent.SpoilsChosen -> {
                 a.play("confirm", 0.7f, minGapMs = 0)
@@ -2740,27 +2776,28 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.Built -> {
                 risingIds += ev.structureId
                 val s = game.structures[ev.structureId]
-                if (s?.kind == StructureKind.WALL) a.play("wall", 0.5f) else a.play("build", 0.6f)
+                val x = s?.cx ?: game.keep.cx
+                val y = s?.cy ?: game.keep.cy
+                if (s?.kind == StructureKind.WALL) hear("wall", x, y, 0.55f) else hear("build", x, y, 0.75f)
                 a.haptic(12, 60)
             }
             is GameEvent.Upgraded -> {
                 a.play("upgrade", 0.6f)
                 game.structures[ev.structureId]?.let { fx.ring(it.cx, 0.15f, it.cy, 22, 0x9FE3FF) }
             }
-            is GameEvent.Specialized -> a.play("confirm", 0.7f)
+            is GameEvent.Specialized -> a.play("specialize", 0.8f, minGapMs = 0)
             is GameEvent.Removed -> a.play("sell", 0.6f)
             is GameEvent.TreasureSighted -> {
-                a.play("coins", 0.75f, minGapMs = 0)
-                a.play("horn", 0.35f, rate = 1.45f, minGapMs = 0)
+                hear("treasure", ev.x, ev.y, 0.8f, minGapMs = 0)
                 a.haptic(25, 110)
             }
-            is GameEvent.TreasureEscaped -> a.play("whoosh", 0.5f, rate = 0.8f, minGapMs = 0)
+            is GameEvent.TreasureEscaped -> hear("whoosh", ev.x, ev.y, 0.5f, rate = 0.8f, minGapMs = 0)
             is GameEvent.RankUp -> a.play("rank_up", 0.5f, minGapMs = 400)
-            is GameEvent.VolleyCast -> a.play("whoosh", 0.6f)
-            is GameEvent.VolleyImpact -> a.play("arrow_hit", 0.6f, minGapMs = 0)
+            is GameEvent.VolleyCast -> hear("volley", ev.x, ev.y, 0.8f, minGapMs = 0)
+            is GameEvent.VolleyImpact -> hear("volley_hit", ev.x, ev.y, 0.8f, minGapMs = 0)
             is GameEvent.TroopRecruited -> a.play("blade", 0.5f)
-            is GameEvent.TroopDied -> a.play("die", 0.35f)
-            is GameEvent.AssaultStarted -> a.play("horn", 0.6f, rate = 0.85f, minGapMs = 0)
+            is GameEvent.TroopDied -> hear("die", ev.x, ev.y, 0.45f, rate = 1.1f)
+            is GameEvent.AssaultStarted -> a.play("warhorn", 0.8f, minGapMs = 0)
             is GameEvent.LevelWon -> {
                 if (ev.stars == 3) toast("Flawless! Not a single raider got through.", 0xFFFFD34D)
                 finishBattle(true)
@@ -2770,7 +2807,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 finishBattle(false)
             }
             is GameEvent.Shatter -> {
-                a.play("shatter", 0.6f, minGapMs = 60)
+                hear("shatter", ev.x, ev.y, 0.65f, minGapMs = 60)
                 fx.burst(ev.x, 0.5f, ev.y, 16, TowerArt.ICE, glow = true, speed = 3.2f, up = 2.6f, size = 0.06f, life = 0.6f, glowIntensity = 3f)
                 fx.shockwave(ev.x, ev.y, 1.55f, 0x9FEFFF, life = 0.36f)
                 flashLight(ev.x, 0.9f, ev.y, 0.55f, 0.92f, 1f, 0.28f, 85_000f, 5.2f)
@@ -2778,12 +2815,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 battle?.hitStop = 0.04f
             }
             is GameEvent.Healed -> {
-                a.play("heal", 0.22f, minGapMs = 500)
+                hear("heal", ev.x, ev.y, 0.5f, minGapMs = 700)
                 fx.ring(ev.x, 0.2f, ev.y, 14, 0x7CFF9A, speed = 1.6f, life = 0.5f)
                 fx.shockwave(ev.x, ev.y, 1.85f, 0x7CFF9A, life = 0.45f)
             }
             is GameEvent.BossEnraged -> {
-                a.play("roar", 0.9f, minGapMs = 0)
+                hear("roar", ev.x, ev.y, 1f, minGapMs = 0)
                 a.haptic(160, 220)
                 shake = max(shake, 0.6f)
                 fx.ring(ev.x, 0.2f, ev.y, 30, 0xFF3A2A, speed = 3.4f, life = 0.7f, glowIntensity = 3.5f)
@@ -2792,29 +2829,28 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 toast("The Warlord is enraged!", 0xFFFF5A4A)
             }
             is GameEvent.BossSummon -> {
-                a.play("horn", 0.35f, rate = 1.5f, minGapMs = 0)
+                hear("roar", ev.x, ev.y, 0.5f, rate = 1.25f, minGapMs = 0)
                 fx.ring(ev.x, 0.2f, ev.y, 16, 0xFF9A3A, speed = 2f)
             }
             is GameEvent.WallSmashed -> {
-                a.play("wall_smash", 0.8f, minGapMs = 0)
+                hear("wall_smash", ev.x, ev.y, 0.9f, minGapMs = 0)
                 shake = max(shake, 0.45f)
                 fx.burst(ev.x, 0.4f, ev.y, 18, Palette.STONE_LIGHT, speed = 3f, up = 3f, size = 0.09f, life = 0.9f)
                 fx.shockwave(ev.x, ev.y, 1.5f, Palette.STONE_LIGHT, life = 0.38f)
             }
             is GameEvent.Split -> {
-                a.play("chop", 0.7f, minGapMs = 0)
-                a.play("creak", 0.5f, minGapMs = 0)
+                hear("chop", ev.x, ev.y, 0.8f, minGapMs = 0)
+                hear("creak", ev.x, ev.y, 0.6f, minGapMs = 0)
                 fx.burst(ev.x, 0.4f, ev.y, 20, Palette.WOOD, speed = 2.8f, up = 3f, size = 0.08f, life = 0.9f)
                 shake = max(shake, 0.3f)
             }
             is GameEvent.TarCast -> {
-                a.play("tar", 0.7f, minGapMs = 0)
+                hear("tar", ev.x, ev.y, 0.75f, minGapMs = 0)
                 fx.burst(ev.x, 0.2f, ev.y, 18, 0x2A1C12, speed = 2f, up = 2f, size = 0.08f, life = 0.7f)
                 fx.shockwave(ev.x, ev.y, 1.7f, 0x5A4030, life = 0.42f)
             }
             is GameEvent.MilitiaArrived -> {
-                a.play("militia", 0.7f, minGapMs = 0)
-                a.play("blade", 0.5f, minGapMs = 0)
+                hear("squad", ev.x, ev.y, 0.75f, minGapMs = 0)
                 fx.ring(ev.x, 0.15f, ev.y, 20, 0x9FE3FF)
             }
             is GameEvent.MilitiaGone -> fx.burst(ev.x, 0.4f, ev.y, 6, 0x9FE3FF, glow = true, speed = 0.8f, up = 1.5f, size = 0.04f, life = 0.5f, glowIntensity = 2f)
@@ -3126,8 +3162,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         hud.callout = Callout(calloutId++, title, "$n raiders in one blow", color, level = (n - 3).coerceAtMost(5))
         floatingTexts += FloatingText(ev.x, 1.7f, ev.y, "×$n", color.toInt(), big = true)
-        audio.play("rank_up", 0.6f, rate = 0.9f + 0.07f * min(n - 3, 6), minGapMs = 0)
-        if (n >= 5) audio.play("horn", 0.3f, rate = 1.35f, minGapMs = 0)
+        audio.play("combo", 0.7f, rate = UiSound.SCALE[(n - 3).coerceIn(0, UiSound.SCALE.size - 1)], minGapMs = 0)
         audio.haptic(18L + 5 * min(n, 10), 110 + 12 * min(n, 10))
     }
 

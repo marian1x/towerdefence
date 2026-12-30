@@ -271,10 +271,12 @@ private fun CardTurner(c: GameController, cards: List<Card>) {
     LaunchedEffect(cards, index) {
         snapshotFlow { c.hud.curtain }.first { it == null }
         delay(if (index == 0) 250 else 60)
-        c.audio.play("whoosh", 0.5f, rate = 1.1f, minGapMs = 0)
+        // The fanfare swells for a second and lands on the open card.
+        c.audio.play("reveal", 0.95f, minGapMs = 0)
+        delay(400)
+        c.audio.play("whoosh", 0.4f, rate = 1.1f, minGapMs = 0)
         launch { punch.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessLow)) }
         flip.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
-        c.audio.play("achievement", 0.9f, minGapMs = 0)
         c.audio.haptic(45, 200)
         punch.snapTo(1.12f)
         punch.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium))

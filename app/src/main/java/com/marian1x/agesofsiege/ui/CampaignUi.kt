@@ -179,12 +179,12 @@ fun CampaignMapScreen(c: GameController) {
             delay(200)
             c.audio.play("whoosh", 0.4f, rate = 1.2f, minGapMs = 0)
             road.animateTo(1f, tween(1400, easing = FastOutSlowInEasing))
-            c.audio.play("horn", 0.45f, minGapMs = 0)
+            c.audio.play("bong", 0.6f, minGapMs = 0)
             c.audio.play("star", 0.5f, minGapMs = 0)
             launch { drop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMediumLow)) }
             if (cl.chapterOpened != null) {
                 delay(250)
-                c.audio.play("victory", 0.5f, minGapMs = 0)
+                c.audio.play("achievement", 0.8f, minGapMs = 0)
                 chapterBanner.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow))
                 delay(1700)
                 chapterBanner.animateTo(0f, tween(300))
@@ -193,7 +193,7 @@ fun CampaignMapScreen(c: GameController) {
         cl.secretOpened?.let { secret ->
             c.flyToSecret(secret)
             delay(700)
-            c.audio.play("rank_up", 0.6f, rate = 0.8f, minGapMs = 0)
+            c.audio.play("secret", 0.9f, minGapMs = 0)
             c.audio.haptic(45, 180)
             secretBanner.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow))
             delay(1900)

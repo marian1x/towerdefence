@@ -1,0 +1,7 @@
+VSCO 2: Community Edition - orchestral samples
+https://github.com/sgossner/VSCO-2-CE
+Released by Versilian Studios LLC under Creative Commons Zero v1.0 Universal (CC0).
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The soundtrack, fanfares and several sound effects of this game are rendered from these
+samples by the scripts in tools/audio. The compositions were written for this game.
