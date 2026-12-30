@@ -598,7 +598,7 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
         s.won -> "VICTORY!"
         else -> "THE KEEP HAS FALLEN"
     }
-    GameDialog(title, width = 490, footer = {
+    GameDialog(title, width = if (s.record != null) 790 else 520, footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (s.race == null && s.mode != LevelMode.COOP) {
                     MenuButton("RETRY", Modifier.weight(1f), primary = !s.won || (s.stars < 3 && !s.hasNext)) { c.retryBattle() }
@@ -612,7 +612,137 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
                 MenuButton(back, Modifier.weight(1f), primary = s.mode == LevelMode.COOP) { c.leaveBattle() }
             }
     }) {
+        val r = s.record
         GameText("${s.levelId} · ${s.levelName} · ${s.mode.label}", color = TextDim, fontSize = 13.sp)
+        // The battle on the left, what it earned on the right: both in sight without scrolling.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f)) {
+                if (!s.mode.endless && s.won) {
+                    val sparklePhase by rememberInfiniteTransition(label = "victorySpark").animateFloat(
+                        0f, 1f,
+                        infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Restart),
+                        label = "spark",
+                    )
+                    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        if (s.stars == 3 && shown.intValue >= 3) {
+                            Canvas(Modifier.fillMaxWidth().height(72.dp)) {
+                                val cx = size.width * 0.5f
+                                val cy = size.height * 0.5f
+                                for (k in 0 until 12) {
+                                    val a = (k / 12.0) * 2.0 * PI + sparklePhase * 2.0 * PI * 0.25
+                                    val r = 46f + 42f * ((k % 3) * 0.45f)
+                                    val pulse = 0.35f + 0.65f * kotlin.math.abs(sin(sparklePhase * PI * 2.0 + k * 0.8)).toFloat()
+                                    val px = cx + cos(a).toFloat() * r * 1.45f
+                                    val py = cy + sin(a).toFloat() * r * 0.52f
+                                    drawCircle(GoldLight.copy(alpha = 0.65f * pulse), 2.5f + 2.5f * pulse, Offset(px, py))
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                            for (i in 0 until 3) {
+                                Box(Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                                    if (scales[i].value > 0.1f) {
+                                        Box(
+                                            Modifier
+                                                .size(58.dp)
+                                                .scale(scales[i].value)
+                                                .clip(CircleShape)
+                                                .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.45f), Color.Transparent))),
+                                        )
+                                    }
+                                    if (scales[i].value < 0.9f) VectorIcon(GameIcon.STAR, color = StarOff, size = 48.dp)
+                                    VectorIcon(GameIcon.STAR, color = StarOn, size = 48.dp, modifier = Modifier.scale(scales[i].value))
+                                }
+                            }
+                        }
+                    }
+                }
+                val leakText = when {
+                    !s.won && !s.mode.endless -> "Wave ${s.wave}${if (s.totalWaves > 0) " of ${s.totalWaves}" else ""}. ${s.leaks} raiders broke through."
+                    s.mode.endless -> "${s.kills} raiders defeated."
+                    s.stars == 3 -> "Flawless — not a single raider reached the Keep!"
+                    s.stars == 2 -> "${s.leaks} raider${if (s.leaks == 1) "" else "s"} got through. Stop them all for 3 stars!"
+                    else -> "${s.leaks} raiders got through. Allow at most ${s.twoStarLeaks} for 2 stars."
+                }
+                GameText(leakText, color = Color.White, fontSize = 14.sp)
+
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GameText("Score ", color = TextDim, fontSize = 14.sp)
+                    GameText("${score.value.toInt()}", color = GoldLight, fontFamily = GameFont, fontSize = 26.sp)
+                    if (s.record?.newBest == true) {
+                        Spacer(Modifier.width(10.dp))
+                        Chip("NEW BEST", face = Face.Green, icon = GameIcon.CROWN)
+                    }
+                }
+                if (s.mvpTowerName != null && s.mvpTowerKills > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .tray(Color(0x38FFCA4F), 10.dp, rim = Gold.copy(alpha = 0.55f))
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        VectorIcon(GameIcon.CROWN, color = GoldLight, size = 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                        GameText("MVP TOWER", color = Gold, fontFamily = GameFont, fontSize = 12.sp)
+                        Spacer(Modifier.width(8.dp))
+                        GameText(s.mvpTowerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        GameText("${s.mvpTowerKills} kills", color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
+                    }
+                }
+                if (s.bestStreak >= 3) {
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        VectorIcon(GameIcon.BOLT, color = Color(0xFFFFA640), size = 15.dp)
+                        Spacer(Modifier.width(6.dp))
+                        GameText("Best multi-kill: ${s.bestStreak} raiders in one blow", color = Color(0xFFFFC27A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                SpoilsSummary(s.spoils)
+            }
+            if (r != null) Column(Modifier.weight(1.25f)) {
+                r.newCard?.let { card ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp).tray(PanelCardBg, 11.dp, rim = cardGlow(card)).padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(painterResource(cardIconRes(card)), contentDescription = null, modifier = Modifier.size(46.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            GameText("NEW ${cardLabel(card)} WON", color = cardGlow(card), fontFamily = GameFont, fontSize = 12.sp)
+                            GameText(card.name, color = Color.White, fontFamily = GameFont, fontSize = 19.sp)
+                        }
+                    }
+                }
+                GrowthSummary(c, r)
+                if (r.coinsGained > 0) {
+                    GameText("+${r.coinsGained} Crown Coins · Spend in the Royal Armory", color = GoldLight, fontSize = 13.sp)
+                }
+                if (r.gloryGained > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        VectorIcon(GameIcon.GLORY, color = GloryColor, size = 14.dp)
+                        Spacer(Modifier.width(5.dp))
+                        GameText("+${r.gloryGained} Glory for the War Council", color = GloryColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                for (a in r.achievements) {
+                    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        VectorIcon(GameIcon.TROPHY, color = GoldLight, size = 14.dp)
+                        Spacer(Modifier.width(6.dp))
+                        GameText("${a.name} — ${a.description}", color = GoldLight, fontSize = 13.sp)
+                    }
+                }
+                for (q in r.quests) {
+                    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        VectorIcon(GameIcon.CHECK, color = Success, size = 14.dp)
+                        Spacer(Modifier.width(6.dp))
+                        GameText("Quest done: ${c.profile.questText(q)} (claim in Quests)", color = Success, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
         if (s.won && s.mode == LevelMode.NORMAL) {
             CampaignStory.after(s.levelId)?.let { story ->
                 Spacer(Modifier.height(6.dp))
@@ -621,134 +751,6 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
                 if (next != null && !s.hasNext) {
                     GameText("Earn ${Levels.chapterStarGate(next.chapter)} total stars to open ${next.name}.", color = GoldLight, fontSize = 12.sp)
                 }
-            }
-        }
-        if (!s.mode.endless && s.won) {
-            val sparklePhase by rememberInfiniteTransition(label = "victorySpark").animateFloat(
-                0f, 1f,
-                infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Restart),
-                label = "spark",
-            )
-            Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                if (s.stars == 3 && shown.intValue >= 3) {
-                    Canvas(Modifier.fillMaxWidth().height(72.dp)) {
-                        val cx = size.width * 0.5f
-                        val cy = size.height * 0.5f
-                        for (k in 0 until 12) {
-                            val a = (k / 12.0) * 2.0 * PI + sparklePhase * 2.0 * PI * 0.25
-                            val r = 46f + 42f * ((k % 3) * 0.45f)
-                            val pulse = 0.35f + 0.65f * kotlin.math.abs(sin(sparklePhase * PI * 2.0 + k * 0.8)).toFloat()
-                            val px = cx + cos(a).toFloat() * r * 1.45f
-                            val py = cy + sin(a).toFloat() * r * 0.52f
-                            drawCircle(GoldLight.copy(alpha = 0.65f * pulse), 2.5f + 2.5f * pulse, Offset(px, py))
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-                    for (i in 0 until 3) {
-                        Box(Modifier.size(62.dp), contentAlignment = Alignment.Center) {
-                            if (scales[i].value > 0.1f) {
-                                Box(
-                                    Modifier
-                                        .size(58.dp)
-                                        .scale(scales[i].value)
-                                        .clip(CircleShape)
-                                        .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.45f), Color.Transparent))),
-                                )
-                            }
-                            VectorIcon(GameIcon.STAR, color = StarOff, size = 48.dp)
-                            VectorIcon(GameIcon.STAR, color = StarOn, size = 48.dp, modifier = Modifier.scale(scales[i].value))
-                        }
-                    }
-                }
-            }
-        }
-        val leakText = when {
-            !s.won && !s.mode.endless -> "Wave ${s.wave}${if (s.totalWaves > 0) " of ${s.totalWaves}" else ""}. ${s.leaks} raiders broke through."
-            s.mode.endless -> "${s.kills} raiders defeated."
-            s.stars == 3 -> "Flawless — not a single raider reached the Keep!"
-            s.stars == 2 -> "${s.leaks} raider${if (s.leaks == 1) "" else "s"} got through. Stop them all for 3 stars!"
-            else -> "${s.leaks} raiders got through. Allow at most ${s.twoStarLeaks} for 2 stars."
-        }
-        GameText(leakText, color = Color.White, fontSize = 14.sp)
-
-        if (s.mvpTowerName != null && s.mvpTowerKills > 0) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .tray(Color(0x38FFCA4F), 10.dp, rim = Gold.copy(alpha = 0.55f))
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                VectorIcon(GameIcon.CROWN, color = GoldLight, size = 18.dp)
-                Spacer(Modifier.width(8.dp))
-                GameText("MVP TOWER", color = Gold, fontFamily = GameFont, fontSize = 12.sp)
-                Spacer(Modifier.width(8.dp))
-                GameText(s.mvpTowerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                GameText("${s.mvpTowerKills} kills", color = GoldLight, fontFamily = GameFont, fontSize = 13.sp)
-            }
-        }
-        if (s.bestStreak >= 3) {
-            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                VectorIcon(GameIcon.BOLT, color = Color(0xFFFFA640), size = 15.dp)
-                Spacer(Modifier.width(6.dp))
-                GameText("Best multi-kill: ${s.bestStreak} raiders in one blow", color = Color(0xFFFFC27A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        if (s.mode.endless) SpoilsSummary(s.spoils)
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GameText("Score ", color = TextDim, fontSize = 14.sp)
-            GameText("${score.value.toInt()}", color = GoldLight, fontFamily = GameFont, fontSize = 26.sp)
-            if (s.record?.newBest == true) {
-                Spacer(Modifier.width(10.dp))
-                Chip("NEW BEST", face = Face.Green, icon = GameIcon.CROWN)
-            }
-        }
-        val r = s.record
-        if (r != null) {
-            r.newCard?.let { card ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 5.dp).tray(PanelCardBg, 11.dp, rim = cardGlow(card)).padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(painterResource(cardIconRes(card)), contentDescription = null, modifier = Modifier.size(46.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        GameText("NEW ${cardLabel(card)} WON", color = cardGlow(card), fontFamily = GameFont, fontSize = 12.sp)
-                        GameText(card.name, color = Color.White, fontFamily = GameFont, fontSize = 19.sp)
-                    }
-                }
-            }
-            if (r.coinsGained > 0) {
-                GameText("+${r.coinsGained} Crown Coins · Spend in the Royal Armory", color = GoldLight, fontSize = 13.sp)
-            }
-            if (r.gloryGained > 0) {
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    VectorIcon(GameIcon.GLORY, color = GloryColor, size = 14.dp)
-                    Spacer(Modifier.width(5.dp))
-                    GameText("+${r.gloryGained} Glory for the War Council", color = GloryColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            for (a in r.achievements) {
-                Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    VectorIcon(GameIcon.TROPHY, color = GoldLight, size = 14.dp)
-                    Spacer(Modifier.width(6.dp))
-                    GameText("${a.name} — ${a.description}", color = GoldLight, fontSize = 13.sp)
-                }
-            }
-            for (q in r.quests) {
-                Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    VectorIcon(GameIcon.CHECK, color = Success, size = 14.dp)
-                    Spacer(Modifier.width(6.dp))
-                    GameText("Quest done: ${c.profile.questText(q)} (claim in Quests)", color = Success, fontSize = 12.sp)
-                }
-            }
-            if (r.firstWin && s.hasNext) {
-                Spacer(Modifier.height(4.dp))
-                GameText("New battle unlocked!", color = Success, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
         s.race?.let { GameText(it.text, color = if (it.youWon) Success else Color(0xFFFFB070), fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }

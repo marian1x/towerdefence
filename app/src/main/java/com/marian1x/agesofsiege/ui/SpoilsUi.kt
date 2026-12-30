@@ -66,6 +66,7 @@ internal fun boonIcon(boon: Boon): GameIcon = when (boon) {
     Boon.BASTION -> GameIcon.SHIELD
     Boon.MENDING -> GameIcon.CASTLE
     Boon.QUICK_COMMAND -> GameIcon.WINGS
+    Boon.DRILL -> GameIcon.SWORDS
 }
 
 private fun kindLabel(kind: BoonKind) = when (kind) {
@@ -75,7 +76,7 @@ private fun kindLabel(kind: BoonKind) = when (kind) {
     BoonKind.COMMAND -> "COMMAND"
 }
 
-/** Endless: pick one of three boons after every few cleared waves. The next wave waits for the choice. */
+/** Pick one of three boons: every few waves in Endless, once halfway through a campaign battle. The next wave waits. */
 @Composable
 fun SpoilsDialog(c: GameController) {
     val hud = c.hud
@@ -92,7 +93,8 @@ fun SpoilsDialog(c: GameController) {
     }
     GameDialog("Spoils of War", width = 640) {
         GameText(
-            "Wave ${hud.wave - 1} repelled! Choose one boon for the rest of this battle. The next wave waits for you.",
+            (if (hud.totalWaves > 0) "Halfway there! The raiders left their loot behind. " else "Wave ${hud.wave - 1} repelled! ") +
+                "Choose one boon for the rest of this battle. The next wave waits for you.",
             color = TextDim,
             fontSize = 12.sp,
         )

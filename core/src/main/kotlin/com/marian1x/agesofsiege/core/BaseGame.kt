@@ -62,13 +62,28 @@ class Structure(
     val cy get() = y + h / 2f
     val towerDef get() = Content.tower(defId)
     val specProfile get() = specialization?.let { Content.specProfile(defId, it) }
+    /** What this type learned at mastery 5 and 10 (campaign battles with the player's own cards). */
+    var masteryTraits: SpecProfile? = null
+        internal set
+    /** Everything this tower can do: its specialization and its mastery together. */
+    val traits: SpecProfile? get() {
+        val learned = masteryTraits ?: return specProfile
+        val spec = specialization ?: return learned
+        if (mergedFrom != spec) {
+            mergedFrom = spec
+            merged = Mastery.merge(Content.specProfile(defId, spec), learned)
+        }
+        return merged
+    }
+    private var mergedFrom: TowerSpecialization? = null
+    private var merged: SpecProfile? = null
     val towerDamage get() = towerDef.damage * Content.levelDamageMult(level) * Content.rankDamageMult(rank) *
-        (specProfile?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage * eraDamageMult * boonDamage
+        (traits?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage * eraDamageMult * boonDamage
     val towerRange get() = (towerDef.range + Content.levelRangeBonus(level) + Content.rankRangeBonus(rank) +
-        (specProfile?.rangeBonus ?: 0f) + boonRange) * eraRangeMult
+        (traits?.rangeBonus ?: 0f) + boonRange) * eraRangeMult
     val towerFireRate get() = towerDef.fireRate * Content.levelRateMult(level) *
-        (specProfile?.fireRateMult ?: 1f) * (1f + auraRate) * (1f + boonRate)
-    val towerSplash get() = if (towerDef.splash > 0f) towerDef.splash + (specProfile?.splashBonus ?: 0f) else 0f
+        (traits?.fireRateMult ?: 1f) * (1f + auraRate) * (1f + boonRate)
+    val towerSplash get() = if (towerDef.splash > 0f) towerDef.splash + (traits?.splashBonus ?: 0f) else 0f
 }
 
 class Enemy(
@@ -188,21 +203,34 @@ class Projectile(
  * A campaign squad guarding a post on the battlefield. Hired once with gold; fallen soldiers are replaced after a
  * while, and the squad can be moved for free or trained to a higher level.
  */
-class Squad(val id: Int, val def: UnitDef, val owner: Int, var x: Float, var y: Float) {
+class Squad(
+    val id: Int, val def: UnitDef, val owner: Int, var x: Float, var y: Float,
+    /** Mastery level of this troop card. */
+    val mastery: Int = 1,
+) {
+    /** Soldiers when complete (a mastered squad has one more). */
+    val size: Int = def.squadSize + if (mastery >= Mastery.MAX_LEVEL) 1 else 0
+    private val seasoned = mastery >= Mastery.FIRST_PERK
+    /** Drilled Ranks (Spoils of War). */
+    internal var drill = 0f
     var level = 1
         internal set
     var kills = 0
         internal set
     /** Soldier in each place (troop id, or -1 while it waits for a replacement) and the seconds left to wait. */
-    internal val soldiers = IntArray(def.squadSize) { -1 }
-    internal val waits = FloatArray(def.squadSize)
+    internal val soldiers = IntArray(size) { -1 }
+    internal val waits = FloatArray(size)
     val alive: Int get() = soldiers.count { it >= 0 }
     /** Seconds until the next replacement arrives (0 = the squad is complete). */
     val nextReplacement: Float get() = soldiers.indices.filter { soldiers[it] < 0 }.minOfOrNull { waits[it] } ?: 0f
-    val might get() = 1f + Content.SQUAD_LEVEL_BONUS * (level - 1)
+    private val strength get() = (1f + Content.SQUAD_LEVEL_BONUS * (level - 1)) * (1f + Mastery.bonus(mastery)) * (1f + drill)
+    /** Damage and health multipliers of its soldiers. */
+    val might get() = strength * if (seasoned && (def.id == "bowman" || def.id == "pikeman")) 1.25f else 1f
+    val toughness get() = strength * if (seasoned && def.id == "swordsman") 1.25f else 1f
+    val respawnSeconds get() = def.respawnSeconds * if (seasoned && def.id == "knight") 0.65f else 1f
 
-    fun postX(place: Int) = x + (place - (def.squadSize - 1) / 2f) * 0.45f
-    fun postY(place: Int) = y + if (def.squadSize == 3 && place == 1) 0.35f else 0f
+    fun postX(place: Int) = x + (place - (size - 1) / 2f) * 0.45f
+    fun postY(place: Int) = y + if (size == 3 && place == 1 || size == 4 && (place == 1 || place == 2)) 0.35f else 0f
 }
 
 class PendingVolley(val x: Float, val y: Float, var timer: Float, val damage: Float, val owner: Int = 0)
@@ -230,6 +258,9 @@ class BattleStats {
     val killsByTower = HashMap<String, Int>()
     val killsByTroop = HashMap<String, Int>()
     val castsByAbility = HashMap<Ability, Int>()
+    /** Mastery points earned by card id. */
+    val masteryPoints = HashMap<String, Int>()
+    internal fun learn(cardId: String, points: Int) { masteryPoints[cardId] = (masteryPoints[cardId] ?: 0) + points }
     var killScore = 0
     var shatters = 0
     var bossKills = 0
@@ -402,6 +433,9 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val stats = BattleStats()
     /** Spoils of War: Endless battles offer a boon every [Spoils.EVERY] waves (solo only). */
     val spoilsEnabled: Boolean = setup != null && setup.mode.endless && setup.players == 1
+    /** Campaign battles with the player's own cards offer one boon halfway (0 = never). The tutorial level stays simple. */
+    val halfwayWave: Int = if (setup?.loadout == null || setup.players != 1 || setup.mode.endless || setup.level.id == "1-1") 0
+        else setup.level.waveCount / 2
     /** Boons taken so far, with how many times each was taken. */
     val boons = LinkedHashMap<Boon, Int>()
     fun boonStacks(b: Boon): Int = boons[b] ?: 0
@@ -498,6 +532,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             c *= 1f - 0.1f * setup.perk("tactics")
             if (setup.has(BattleModifier.STORM)) c *= 0.5f
             c *= 1f - 0.2f * boonStacks(Boon.QUICK_COMMAND)
+            if (setup.loadout != null) {
+                c *= 1f - Mastery.bonus(mastery(a.name))
+                if (a == Ability.METEOR && knows(a, Mastery.MAX_LEVEL)) c *= 0.75f
+            }
         }
         return c
     }
@@ -550,6 +588,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             !(id == "wall" && (roadsOnly || s.has(BattleModifier.NO_WALLS)))
         }
     }
+
+    /** Mastery level of a card in this battle (1 = nothing special, always so with shared gear). */
+    fun mastery(cardId: String): Int = setup?.loadout?.masteryOf(cardId) ?: 1
+    private fun knows(a: Ability, level: Int) = mastery(a.name) >= level
 
     /** Troops the player may hire here. */
     fun availableTroops(): List<String> = setup?.loadout?.troops.orEmpty()
@@ -630,7 +672,9 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             boonStacks(b) < b.maxStacks &&
                 (b.towers.isEmpty() || b.towers.any { it in towers }) &&
                 (b != Boon.QUICK_COMMAND || Ability.entries.any { abilityAllowed(it) }) &&
-                (b != Boon.MENDING || keepHp < keepMaxHp)
+                (b != Boon.MENDING || keepHp < keepMaxHp) &&
+                (b != Boon.BASTION || mode != LevelMode.IRON) &&
+                (b != Boon.DRILL || availableTroops().isNotEmpty())
         }
     }
 
@@ -652,6 +696,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
         for (s in structures.values) if (s.kind == StructureKind.TOWER) applyBoons(s)
         recomputeAuras()
+        if (b == Boon.DRILL) for (s in squads) {
+            s.drill = 0.25f * boonStacks(Boon.DRILL)
+            refit(s)
+        }
         events += GameEvent.SpoilsChosen(b, boonStacks(b), gold)
         return CommandResult.Ok
     }
@@ -676,8 +724,9 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             for (b in banners) {
                 if (dist(b.cx, b.cy, s.cx, s.cy) > b.towerRange + 0.01f) continue
                 val f = 1f + 0.5f * (b.level - 1)
-                d = max(d, b.towerDef.auraDamage * f)
-                r = max(r, b.towerDef.auraRate * f)
+                val learned = if (setup?.loadout == null) 1f else b.perkDamage * (b.masteryTraits?.damageMult ?: 1f)
+                d = max(d, b.towerDef.auraDamage * f * learned)
+                r = max(r, b.towerDef.auraRate * f * learned)
             }
             s.auraDamage = d
             s.auraRate = r
@@ -842,6 +891,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     s.refundUntil = if (phase == Phase.PREP) Int.MAX_VALUE else tick + UNDO_TICKS
                     s.owner = player
                     s.perkDamage = perkDamageFor(cmd.defId)
+                    if (setup?.loadout != null) {
+                        val m = mastery(cmd.defId)
+                        s.perkDamage *= 1f + Mastery.bonus(m)
+                        s.masteryTraits = Mastery.traits(cmd.defId, m)
+                    }
                     addStructure(s)
                     recomputeFlow()
                     if (kind == StructureKind.WALL) stats.wallsBuilt++ else if (kind == StructureKind.TOWER) stats.towersBuilt++
@@ -950,11 +1004,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     else -> {
                         res.gold -= cost
                         s.level++
-                        for (t in troops) if (t.squadId == s.id) {
-                            t.maxHp = t.def.hp * s.might
-                            t.hp = t.maxHp
-                            t.might = s.might
-                        }
+                        refit(s)
                         events += GameEvent.SquadTrained(s.id, s.level, s.x, s.y)
                         CommandResult.Ok
                     }
@@ -994,15 +1044,16 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         val def = Content.unit(unitId)
         if (purses[player].gold < def.squadCost) return CommandResult.Rejected("Not enough gold")
         purses[player].gold -= def.squadCost
-        val s = Squad(nextId++, def, player, x, y)
+        val s = Squad(nextId++, def, player, x, y, mastery(unitId))
+        s.drill = 0.25f * boonStacks(Boon.DRILL)
         squads += s
-        for (place in 0 until def.squadSize) addSoldier(s, place)
+        for (place in 0 until s.size) addSoldier(s, place)
         events += GameEvent.SquadHired(s.id, x, y)
         return CommandResult.Ok
     }
 
     private fun addSoldier(s: Squad, place: Int): Troop {
-        val t = Troop(nextId++, s.def, s.postX(place), s.postY(place), s.def.hp * s.might, 0, 0)
+        val t = Troop(nextId++, s.def, s.postX(place), s.postY(place), s.def.hp * s.toughness, 0, 0)
         t.squadId = s.id
         t.owner = s.owner
         t.maxHp = t.hp
@@ -1011,6 +1062,15 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         s.soldiers[place] = t.id
         troops += t
         return t
+    }
+
+    /** Gives a squad's soldiers its current strength, at full health. */
+    private fun refit(s: Squad) {
+        for (t in troops) if (t.squadId == s.id) {
+            t.maxHp = t.def.hp * s.toughness
+            t.hp = t.maxHp
+            t.might = s.might
+        }
     }
 
     private fun assignPost(t: Troop, s: Squad, place: Int) {
@@ -1025,7 +1085,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (id >= 0) {
                 if (troops.any { it.id == id }) continue
                 s.soldiers[place] = -1
-                s.waits[place] = s.def.respawnSeconds
+                s.waits[place] = s.respawnSeconds
             } else {
                 s.waits[place] -= DT
                 if (s.waits[place] > 0f) continue
@@ -1042,38 +1102,47 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         cooldowns[player][a] = cooldownMax(a)
         stats.abilitiesUsed++
         stats.castsByAbility[a] = (stats.castsByAbility[a] ?: 0) + 1
+        stats.learn(a.name, Mastery.POINTS_CAST)
+        val seasoned = knows(a, Mastery.FIRST_PERK)
+        val mastered = knows(a, Mastery.MAX_LEVEL)
         when (a) {
             Ability.NOVA -> {
                 var frozen = 0
                 for (e in enemies) if (e.alive && dist(e.x, e.y, x, y) <= a.radius) {
-                    e.frozenTimer = max(e.frozenTimer, if (e.def.boss) Content.NOVA_BOSS_SECONDS else Content.NOVA_SECONDS)
+                    e.frozenTimer = max(e.frozenTimer, (if (e.def.boss) Content.NOVA_BOSS_SECONDS else Content.NOVA_SECONDS) + (if (seasoned) 1f else 0f))
                     e.slowTimer = max(e.slowTimer, Content.NOVA_CHILL_SECONDS)
                     frozen++
+                }
+                if (mastered) for (e in enemies) if (e.alive && dist(e.x, e.y, x, y) <= a.radius) {
+                    damage(e, 45f + 7f * wave, DamageType.PIERCE, null, visual = "nova", payer = player)
                 }
                 events += GameEvent.NovaCast(x, y, frozen)
             }
             Ability.METEOR -> {
-                meteors += PendingVolley(x, y, Content.METEOR_DELAY, 130f + 17f * wave, player)
+                meteors += PendingVolley(x, y, Content.METEOR_DELAY, (130f + 17f * wave) * (if (seasoned) 1.3f else 1f), player)
                 events += GameEvent.MeteorCast(x, y)
             }
             Ability.RALLY -> {
-                rallyTimer = Content.RALLY_SECONDS
+                rallyTimer = Content.RALLY_SECONDS + (if (seasoned) 4f else 0f)
+                if (mastered) for (t in troops) if (t.alive) t.hp = max(t.hp, t.maxHp)
                 events += GameEvent.RallyCast
             }
             Ability.VOLLEY -> {
-                volleys += PendingVolley(x, y, Content.VOLLEY_DELAY, 40f + 6f * wave, player)
+                val arrows = (40f + 6f * wave) * (if (seasoned) 1.25f else 1f)
+                volleys += PendingVolley(x, y, Content.VOLLEY_DELAY, arrows, player)
+                if (mastered) volleys += PendingVolley(x, y, Content.VOLLEY_DELAY + 0.7f, arrows, player)
                 events += GameEvent.VolleyCast(x, y)
             }
             Ability.TAR -> {
-                tarPits += TarPit(x, y, Content.TAR_SECONDS)
+                tarPits += TarPit(x, y, Content.TAR_SECONDS + (if (seasoned) 3f else 0f))
                 events += GameEvent.TarCast(x, y)
             }
             Ability.REINFORCE -> {
                 val hpMult = 1f + 0.04f * (wave - 1)
-                repeat(Content.MILITIA_COUNT) { k ->
+                repeat(Content.MILITIA_COUNT + (if (seasoned) 1 else 0)) { k ->
                     val ox = (k - 1) * 0.45f
                     val t = Troop(nextId++, Content.militia, x + ox, y - 0.3f, Content.militia.hp * hpMult, 0, 0)
-                    t.ttl = Content.MILITIA_SECONDS
+                    t.ttl = Content.MILITIA_SECONDS + (if (mastered) 12f else 0f)
                     t.owner = player
                     t.homeX = x + ox
                     t.homeY = y + if (k == 1) 0.35f else 0f
@@ -1249,6 +1318,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             stats.goldEarned += interest
             stats.goldByPlayer[0] += interest
         }
+        for (id in structures.values.filter { it.kind == StructureKind.TOWER }.map { it.defId }.distinct()) stats.learn(id, Mastery.POINTS_WAVE)
+        for (s in squads) stats.learn(s.def.id, Mastery.POINTS_WAVE)
         events += GameEvent.WaveCleared(wave, reward)
         bestWave = max(bestWave, wave)
         if (wave >= totalWaves) {
@@ -1261,7 +1332,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         wave++
         phase = Phase.PREP
         countdown = if (setup == null) WAVE_DELAY else LEVEL_WAVE_DELAY
-        if (spoilsEnabled && cleared % Spoils.EVERY == 0) {
+        if (spoilsEnabled && cleared % Spoils.EVERY == 0 || cleared == halfwayWave) {
             boonOffer = Spoils.offer(seed, cleared, eligibleBoons())
             if (boonOffer.isNotEmpty()) events += GameEvent.SpoilsOffered(cleared, boonOffer)
         }
@@ -1658,7 +1729,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     private fun trapAct(s: Structure) {
         if (s.cooldown > 0f) return
         val range = s.towerRange
-        val spec = s.specProfile
+        val spec = s.traits
         var hit = false
         for (e in enemies) {
             if (!e.alive || e.def.flying || dist(s.cx, s.cy, e.x, e.y) > range) continue
@@ -1679,7 +1750,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         val points = ArrayList<Pair<Float, Float>>()
         var next: Enemy? = first
         var dmg = s.towerDamage
-        val jumps = s.towerDef.chain + (s.specProfile?.extraTargets ?: 0)
+        val jumps = s.towerDef.chain + (s.traits?.extraTargets ?: 0)
         while (next != null) {
             val e: Enemy = next
             struck += e
@@ -1717,7 +1788,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 trapAct(s)
                 continue
             }
-            val spec = s.specProfile
+            val spec = s.traits
             val range = s.towerRange
             var target: Enemy? = null
             var targetScore = Float.MAX_VALUE
@@ -1911,6 +1982,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (bossDamageBonus > 0f && (e.def.boss || e.def.splitInto != null)) dealt *= (1f + bossDamageBonus)
         if (e.brittleTimer > 0f) dealt *= Content.BRITTLE_MULTIPLIER
         if (e.armorShred > 0f) dealt *= (1f + e.armorShred)
+        if (e.inTar && setup?.loadout != null && knows(Ability.TAR, Mastery.MAX_LEVEL)) dealt *= 1.25f
         // Combo: fire on a chilled raider shatters the ice.
         if ((visual == "brazier" || visual == "dragon" || visual == "meteor") && e.slowTimer > 0f) {
             dealt *= Content.SHATTER_MULTIPLIER
@@ -1937,6 +2009,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             events += GameEvent.EnemyDied(e.id, e.def.id, e.x, e.y, bounty)
             if (owner != null) {
                 stats.killsByTower[owner.defId] = (stats.killsByTower[owner.defId] ?: 0) + 1
+                stats.learn(owner.defId, if (e.def.boss) Mastery.POINTS_BOSS else Mastery.POINTS_KILL)
                 val before = owner.rank
                 owner.xp += e.def.bounty * 3
                 owner.kills++
@@ -1946,6 +2019,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 troop.xp += e.def.bounty * 3
                 troop.kills++
                 stats.killsByTroop[troop.def.id] = (stats.killsByTroop[troop.def.id] ?: 0) + 1
+                if (troop.squadId != 0) stats.learn(troop.def.id, if (e.def.boss) Mastery.POINTS_BOSS else Mastery.POINTS_TROOP_KILL)
                 if (troop.squadId != 0) squads.firstOrNull { it.id == troop.squadId }?.let { it.kills++ }
             }
             val child = e.def.splitInto

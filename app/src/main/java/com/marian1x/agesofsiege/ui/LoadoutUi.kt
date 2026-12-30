@@ -37,6 +37,7 @@ import com.marian1x.agesofsiege.core.CardKind
 import com.marian1x.agesofsiege.core.Cards
 import com.marian1x.agesofsiege.core.LevelDef
 import com.marian1x.agesofsiege.core.Loadout
+import com.marian1x.agesofsiege.core.Mastery
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.UiSound
 
@@ -135,7 +136,7 @@ fun LoadoutDialog(c: GameController) {
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 for (card in Cards.all.filter { it.kind == kind }) {
-                    PickCard(card, owned = profile.owns(card), taken = army.any { it.id == card.id }, focused = shown.id == card.id) {
+                    PickCard(card, profile.masteryLevel(card.id), owned = profile.owns(card), taken = army.any { it.id == card.id }, focused = shown.id == card.id) {
                         shown = card
                         refusal = if (profile.owns(card)) c.toggleGear(card) else null
                     }
@@ -147,7 +148,7 @@ fun LoadoutDialog(c: GameController) {
 }
 
 @Composable
-private fun PickCard(card: Card, owned: Boolean, taken: Boolean, focused: Boolean, width: Dp = 84.dp, onClick: () -> Unit) {
+private fun PickCard(card: Card, level: Int, owned: Boolean, taken: Boolean, focused: Boolean, width: Dp = 84.dp, onClick: () -> Unit) {
     Box {
         Column(
             Modifier
@@ -174,6 +175,7 @@ private fun PickCard(card: Card, owned: Boolean, taken: Boolean, focused: Boolea
                 textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
+        if (owned && level > 1) LevelBadge(level, Modifier.align(Alignment.TopStart).offset(x = (-3).dp, y = (-4).dp))
         if (taken) {
             Box(
                 Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(21.dp).raised(Face.Green, 11.dp, 1.5.dp),
@@ -186,6 +188,8 @@ private fun PickCard(card: Card, owned: Boolean, taken: Boolean, focused: Boolea
 @Composable
 private fun CardInfo(c: GameController, card: Card, refusal: String?, modifier: Modifier) {
     val owned = c.profile.owns(card)
+    val xp = c.profile.masteryXp(card.id)
+    val level = c.profile.masteryLevel(card.id)
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             GameText(card.name, color = GoldLight, fontFamily = GameFont, fontSize = 15.sp, lineHeight = 17.sp)
@@ -194,7 +198,23 @@ private fun CardInfo(c: GameController, card: Card, refusal: String?, modifier: 
         }
         GameText(
             refusal ?: if (owned) card.description else "Win battle ${Cards.levelFor(card)} for the first time to earn this ${card.kind.label.lowercase()}.",
-            color = if (refusal != null) Color(0xFFFFB0A0) else Color.White, fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (refusal != null) Color(0xFFFFB0A0) else Color.White, fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
+        if (owned) {
+            Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                GameText("LEVEL $level", color = Color.White, fontFamily = GameFont, fontSize = 11.sp)
+                Spacer(Modifier.width(6.dp))
+                GameBar(Mastery.progress(xp), if (level >= Mastery.MAX_LEVEL) Face.Gold else Face.Green, Modifier.width(70.dp), height = 9.dp)
+                Spacer(Modifier.width(7.dp))
+                val next = Mastery.nextPerk(card.id, level)
+                GameText(
+                    listOfNotNull(
+                        if (level > 1) Mastery.bonusText(card, level) else null,
+                        next?.let { (at, p) -> "Level $at: ${p.benefit}" } ?: "Fully mastered",
+                    ).joinToString(" · "),
+                    color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

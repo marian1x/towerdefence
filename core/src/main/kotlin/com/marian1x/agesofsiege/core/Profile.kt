@@ -73,6 +73,8 @@ data class RecordOutcome(
     val coinsGained: Int = 0,
     /** Card opened by this win. */
     val newCard: Card? = null,
+    val mastery: List<MasteryGain> = emptyList(),
+    val commander: CommanderGain? = null,
 )
 
 data class ArcadeRecord(val best: Int, val newBest: Boolean, val glory: Int)
@@ -113,6 +115,9 @@ class PlayerProfile(
     val seenCards: MutableSet<String> = mutableSetOf(),
     /** Card ids the player takes to battle; null until they choose for themselves. */
     var gear: List<String>? = null,
+    /** Mastery points by card id. */
+    val mastery: MutableMap<String, Int> = mutableMapOf(),
+    var commanderXp: Int = 0,
 ) {
     // ------------------------------------------------------------ cards
 
@@ -130,7 +135,35 @@ class PlayerProfile(
             return if (mine == null || mine.none { it.kind == CardKind.WEAPON }) Loadout.pick(owned) else mine
         }
 
-    fun loadout(): Loadout = Loadout.of(equippedCards, walls = owns(Cards.get("catapult")!!))
+    fun loadout(): Loadout {
+        val cards = equippedCards
+        return Loadout.of(cards, walls = owns(Cards.get("catapult")!!))
+            .copy(mastery = cards.associate { it.id to masteryLevel(it.id) }, rank = commanderRank)
+    }
+
+    // ------------------------------------------------------------ mastery
+
+    fun masteryXp(cardId: String): Int = mastery[cardId] ?: 0
+    fun masteryLevel(cardId: String): Int = Mastery.level(masteryXp(cardId))
+    val commanderRank: Int get() = Commander.rank(commanderXp)
+
+    /** Adds the points of one battle to every card the player owns; most improved first. */
+    private fun learn(points: Map<String, Int>): List<MasteryGain> = points.mapNotNull { (id, n) ->
+        val card = Cards.get(id)
+        if (card == null || n <= 0 || !owns(card)) return@mapNotNull null
+        val before = masteryXp(id)
+        mastery[id] = before + n
+        MasteryGain(card, n, before, before + n)
+    }.sortedWith(compareByDescending<MasteryGain> { it.leveledUp }.thenByDescending { it.points }.thenBy { it.card.id })
+
+    /** Saves from before mastery: raiders already defeated and battles already won count for something. */
+    private fun creditThePast() {
+        if (commanderXp > 0 || mastery.isNotEmpty() || battlesWon == 0) return
+        commanderXp = battlesWon * 60
+        for ((id, kills) in towerKills) {
+            if (Cards.get(id) != null) mastery[id] = minOf(kills / 3, Mastery.xpFor(Mastery.FIRST_PERK) - 1)
+        }
+    }
 
     /** Takes a card along or leaves it home. Returns why it can't (null = done). */
     fun toggleGear(card: Card): String? {
@@ -261,6 +294,7 @@ class PlayerProfile(
 
     /** Gilded trims for veteran tower types. */
     fun towerTier(defId: String): Int {
+        if (masteryLevel(defId) >= Mastery.MAX_LEVEL) return 2
         val k = towerKills[defId] ?: 0
         return when {
             k >= 1500 -> 2
@@ -298,7 +332,11 @@ class PlayerProfile(
 
     // ------------------------------------------------------------ results
 
-    fun recordBattle(r: BattleResult, towerKillsThisBattle: Map<String, Int> = emptyMap()): RecordOutcome {
+    fun recordBattle(
+        r: BattleResult,
+        towerKillsThisBattle: Map<String, Int> = emptyMap(),
+        masteryPoints: Map<String, Int> = emptyMap(),
+    ): RecordOutcome {
         refreshQuests(r.day)
         val gloryBefore = gloryEarned
         val coinsBefore = if (r.mode == LevelMode.NORMAL && r.won) crownCoins else null
@@ -369,6 +407,14 @@ class PlayerProfile(
             if (q.done) finished += q
         }
 
+        // Growing: cards learn by use and the commander gains experience, win or lose. Co-op points are shared, so they don't count.
+        val learned = if (r.mode == LevelMode.COOP) emptyList() else learn(masteryPoints)
+        val xpBefore = commanderXp
+        val xp = if (r.mode == LevelMode.COOP) 0 else Commander.points(if (r.won) r.wave else r.wave - 1, r.won, r.stars, r.mode)
+        commanderXp += xp
+        val commander = CommanderGain(xp, xpBefore, commanderXp)
+        bonusGlory += commander.rankAfter / Commander.GLORY_EVERY - commander.rankBefore / Commander.GLORY_EVERY
+
         val unlocked = Achievements.all.filter { it.id !in achievements && it.check(this) }
         for (a in unlocked) {
             achievements += a.id
@@ -378,6 +424,7 @@ class PlayerProfile(
         return RecordOutcome(
             newStars, gloryEarned - gloryBefore, unlocked, finished, newBest, firstWin, coinsGained,
             newCard = if (firstWin) Cards.rewardFor(r.levelId) else null,
+            mastery = learned, commander = commander,
         )
     }
 
@@ -385,7 +432,7 @@ class PlayerProfile(
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        fun fromJson(text: String): PlayerProfile = json.decodeFromString(serializer(), text)
+        fun fromJson(text: String): PlayerProfile = json.decodeFromString(serializer(), text).also { it.creditThePast() }
     }
 }
 

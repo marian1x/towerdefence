@@ -860,6 +860,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 g.stats.abilitiesUsed, g.stats.towersBuilt, today(),
             ),
             HashMap(g.stats.killsByTower),
+            HashMap(g.stats.masteryPoints),
         )
         saveProfile()
         pendingCelebration = null
@@ -3125,9 +3126,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val troops = g.availableTroops().map { id ->
             val d = Content.unit(id)
             val s = g.squadOf(id, mySlot)
-            val hurt = if (s == null) 1f else g.troops.filter { it.squadId == s.id }.sumOf { (it.hp / it.maxHp).toDouble() }.toFloat() / d.squadSize
+            val hurt = if (s == null) 1f else g.troops.filter { it.squadId == s.id }.sumOf { (it.hp / it.maxHp).toDouble() }.toFloat() / s.size
             SquadInfo(
-                id, d.name, hired = s != null, alive = s?.alive ?: 0, size = d.squadSize, level = s?.level ?: 1, kills = s?.kills ?: 0,
+                id, d.name, hired = s != null, alive = s?.alive ?: 0, size = s?.size ?: d.squadSize, level = s?.level ?: 1, kills = s?.kills ?: 0,
                 health = hurt, hireCost = d.squadCost, trainCost = s?.let { g.trainCost(it) },
                 replacementIn = kotlin.math.ceil((s?.nextReplacement ?: 0f).toDouble()).toInt(),
             )

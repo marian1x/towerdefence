@@ -135,7 +135,9 @@ data class BattleSetup(
     fun perk(id: String) = perks[id] ?: 0
 
     val startingGold: Int get() = (level.startGold * (1f + 0.08f * perk("war_chest")) *
-        (if (has(BattleModifier.LEAN)) 0.7f else 1f) * (if (players > 1) 0.75f else 1f)).toInt()
+        (if (has(BattleModifier.LEAN)) 0.7f else 1f) * (if (players > 1) 0.75f else 1f)).toInt().let { gold ->
+            if (loadout == null) gold else (gold * (1f + Commander.GOLD_PER_RANK * (loadout.rank - 1))).toInt()
+        }
 
     /** Preserve the curated tutorial and the shared Daily, Race, and Co-op rules. */
     internal val campaignPressure: Int get() = when {

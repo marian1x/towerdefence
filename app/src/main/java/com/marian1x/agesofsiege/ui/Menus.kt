@@ -223,6 +223,7 @@ fun MainMenu(c: GameController) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            CommanderPlate(c.profile)
             MenuButton("ARMORY · ${c.profile.crownCoins}", icon = GameIcon.CROWN, onClick = c::openArmory)
             Row(
                 Modifier.raised(Face.Purple, 12.dp, 4.dp)

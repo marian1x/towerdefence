@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
 enum class BoonKind { OFFENSE, ECONOMY, DEFENSE, COMMAND }
 
 /**
- * Spoils of War: in Endless, every [Spoils.EVERY] cleared waves the player picks one of three boons that last for
- * the rest of the battle. A boon can be taken again up to [maxStacks] times.
+ * Spoils of War: in Endless every [Spoils.EVERY] cleared waves, and once halfway through a campaign battle, the
+ * player picks one of three boons that last for the rest of the battle. A boon can be taken again up to [maxStacks] times.
  */
 @Serializable
 enum class Boon(
@@ -35,6 +35,7 @@ enum class Boon(
     BASTION("Bastion", "The Keep gains +5 max health and heals 5.", BoonKind.DEFENSE, 3),
     MENDING("Mending", "Repair 8 health of the Keep.", BoonKind.DEFENSE, Int.MAX_VALUE),
     QUICK_COMMAND("Quick Command", "Abilities recharge 20% faster.", BoonKind.COMMAND, 2),
+    DRILL("Drilled Ranks", "Your squads fight 25% harder and are 25% tougher.", BoonKind.COMMAND, 2),
     ;
 
     val repeatable: Boolean get() = maxStacks == Int.MAX_VALUE

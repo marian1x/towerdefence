@@ -75,7 +75,13 @@ data class Loadout(
     val troops: List<String>,
     /** Stone walls come along for free once the player's masons can build Catapults. */
     val walls: Boolean = "catapult" in weapons,
+    /** Mastery level (1..10) by card id; cards that are not listed are at level 1. */
+    val mastery: Map<String, Int> = emptyMap(),
+    /** The commander's rank (more starting gold). */
+    val rank: Int = 1,
 ) {
+    fun masteryOf(cardId: String): Int = mastery[cardId] ?: 1
+
     val cardIds: List<String> get() = weapons + skills.map { it.name } + troops
 
     /** What this army has no answer to on [level], in words for the player (empty = ready). */
