@@ -534,6 +534,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             c *= 1f - 0.2f * boonStacks(Boon.QUICK_COMMAND)
             if (setup.loadout != null) {
                 c *= 1f - Mastery.bonus(mastery(a.name))
+                if (carries(Relic.FEATHER)) c *= 0.82f
                 if (a == Ability.METEOR && knows(a, Mastery.MAX_LEVEL)) c *= 0.75f
             }
         }
@@ -567,6 +568,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         addStructure(keep)
         if (level == null) generateObstacles() else levelObstacles()
         recomputeFlow()
+        // The Twin Crown: a boon before the first wave.
+        if (setup?.loadout?.relic == Relic.CROWN && setup.level.id != "1-1") {
+            boonOffer = Spoils.offer(seed, 0, eligibleBoons())
+            events += GameEvent.SpoilsOffered(0, boonOffer)
+        }
     }
 
     // ---------------------------------------------------------------- map helpers
@@ -592,6 +598,12 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     /** Mastery level of a card in this battle (1 = nothing special, always so with shared gear). */
     fun mastery(cardId: String): Int = setup?.loadout?.masteryOf(cardId) ?: 1
     private fun knows(a: Ability, level: Int) = mastery(a.name) >= level
+    private fun carries(r: Relic) = setup?.loadout?.relic == r
+    /** What makes the squads stronger in this battle: drill boons and the Veterans' Horn. */
+    private fun squadDrill() = 0.25f * boonStacks(Boon.DRILL) + (if (carries(Relic.HORN)) 0.2f else 0f)
+    /** Towers standing now, and how many this battle allows (0 = no limit). */
+    val towerCount: Int get() = structures.values.count { it.kind == StructureKind.TOWER }
+    val maxTowers: Int = setup?.level?.trial?.maxTowers ?: 0
 
     /** Troops the player may hire here. */
     fun availableTroops(): List<String> = setup?.loadout?.troops.orEmpty()
@@ -663,6 +675,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         s.boonDamage = damage
         s.boonRate = 0.10f * boonStacks(Boon.WAR_DRUMS)
         s.boonRange = 0.4f * boonStacks(Boon.EAGLE_EYE)
+        if (carries(Relic.LANTERN)) s.boonRange += 0.3f
     }
 
     /** Boons that can still be offered: not maxed, useful with this level's towers and abilities. */
@@ -697,7 +710,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         for (s in structures.values) if (s.kind == StructureKind.TOWER) applyBoons(s)
         recomputeAuras()
         if (b == Boon.DRILL) for (s in squads) {
-            s.drill = 0.25f * boonStacks(Boon.DRILL)
+            s.drill = squadDrill()
             refit(s)
         }
         events += GameEvent.SpoilsChosen(b, boonStacks(b), gold)
@@ -778,6 +791,9 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (maxCount > 0 && structures.values.count { it.defId == defId && it.owner == player } >= maxCount) {
             return "Only $maxCount ${Content.tower(defId).name} per battle"
         }
+        if (maxTowers > 0 && Content.isTower(defId) && !Content.tower(defId).isWall && towerCount >= maxTowers) {
+            return "Only $maxTowers towers here. Sell one to move it."
+        }
         if (!trap && enemies.any { it.alive && !it.def.flying && enemyTile(it) == i }) return "Enemies in the way"
         val cost = costOf(defId)
         if (!res.canAfford(cost)) return "Not enough ${if (goldOnly) "gold" else "resources"}"
@@ -843,7 +859,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             StructureKind.BUILDING -> Content.building(s.defId).upgradeCosts.getOrNull(s.level - 1)
             else -> null
         } ?: return null
-        val discount = (1f - 0.06f * (setup?.perk("masons") ?: 0)) * (1f - 0.15f * boonStacks(Boon.MASONS))
+        var discount = (1f - 0.06f * (setup?.perk("masons") ?: 0)) * (1f - 0.15f * boonStacks(Boon.MASONS))
+        if (carries(Relic.HAMMER)) discount *= 0.88f
         return if (goldOnly) raw.toGold(discount) else raw
     }
 
@@ -1045,7 +1062,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (purses[player].gold < def.squadCost) return CommandResult.Rejected("Not enough gold")
         purses[player].gold -= def.squadCost
         val s = Squad(nextId++, def, player, x, y, mastery(unitId))
-        s.drill = 0.25f * boonStacks(Boon.DRILL)
+        s.drill = squadDrill()
         squads += s
         for (place in 0 until s.size) addSoldier(s, place)
         events += GameEvent.SquadHired(s.id, x, y)
@@ -1377,6 +1394,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             else m *= 1f + 0.03f * (s.campaignPressure - 1)
         }
         if (s.mode == LevelMode.HEROIC) m *= 1.3f
+        if (s.loadout != null) m *= CardBalance.hp(s.level, w)
         if (s.has(BattleModifier.ARMORED)) m *= 1.25f
         return def.hp * m
     }
@@ -1983,6 +2001,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (e.brittleTimer > 0f) dealt *= Content.BRITTLE_MULTIPLIER
         if (e.armorShred > 0f) dealt *= (1f + e.armorShred)
         if (e.inTar && setup?.loadout != null && knows(Ability.TAR, Mastery.MAX_LEVEL)) dealt *= 1.25f
+        if (carries(Relic.WINTER) && (e.slowTimer > 0f || e.frozenTimer > 0f)) dealt *= 1.15f
         // Combo: fire on a chilled raider shatters the ice.
         if ((visual == "brazier" || visual == "dragon" || visual == "meteor") && e.slowTimer > 0f) {
             dealt *= Content.SHATTER_MULTIPLIER

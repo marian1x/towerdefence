@@ -95,7 +95,14 @@ class LevelDef(
     val tip: String,
     /** What the player meets for the first time here (raiders, tricks). */
     val newHere: String = "",
+    /** Secret battles only: the army it lends and its special rule. */
+    val trial: Trial? = null,
+    /** How many of [boss] lead the last wave. */
+    val bossCount: Int = 1,
 ) {
+    val secret: Boolean get() = trial != null
+    /** Leaderboard of this level in [mode]. */
+    fun boardId(mode: LevelMode) = (if (mode == LevelMode.ENDLESS) "endless-$id" else "level-$id-${mode.name}").lowercase()
     val map: LevelMap by lazy { LevelMaps.build(this) }
     val waves: List<List<WaveGroup>> by lazy { (1..waveCount).map { LevelWaves.wave(this, it) } }
     val enemyIds: List<String> get() = (roster.map { it.enemyId } + listOfNotNull(boss)).distinct()
@@ -303,7 +310,9 @@ object LevelWaves {
         }
         val rest = ((budget - used) / threat("raider")).toInt()
         if (rest > 0 && level.roster.any { it.enemyId == "raider" }) groups.add(0, WaveGroup("raider", rest, g++ % gates, gap("raider")))
-        if (level.boss != null && w == level.waveCount) groups += WaveGroup(level.boss, 1, (w + 1) % gates, gap(level.boss))
+        if (level.boss != null && w == level.waveCount) {
+            repeat(level.bossCount) { k -> groups += WaveGroup(level.boss, 1, (w + 1 + k) % gates, gap(level.boss)) }
+        }
         if (level.boss != null && level.waveCount >= 12 && w == level.waveCount / 2) {
             groups += WaveGroup("brute", 3, (w + 1) % gates, gap("brute")) // a mid-level spike
         }
@@ -601,13 +610,33 @@ object Levels {
         ),
     )
 
-    private val byId = all.associateBy { it.id }
+    private val byId = (all + Secrets.all).associateBy { it.id }
     fun get(id: String): LevelDef? = byId[id]
-    fun next(id: String): LevelDef? = all.getOrNull(all.indexOfFirst { it.id == id } + 1)
+    /** The next campaign battle (none after the last one or after a secret battle). */
+    fun next(id: String): LevelDef? = all.indexOfFirst { it.id == id }.let { if (it < 0) null else all.getOrNull(it + 1) }
     fun chapter(n: Int) = all.filter { it.chapter == n }
 
     /** Stars needed to open each chapter (chapter 1 is always open). */
     fun chapterStarGate(chapter: Int) = when (chapter) { 1 -> 0; 2 -> 12; else -> 27 }
+}
+
+/**
+ * Battles with the player's own cards: six chosen weapons, squads, skills and mastery are stronger than the fixed gear the
+ * campaign was first built around. Raiders toughen towards the second half of a battle, so the opening stays the same.
+ * Shared-gear modes (Daily, Weekly, Race, Co-op) are not affected.
+ */
+internal object CardBalance {
+    private val toughness: Map<String, Float> = mapOf(
+        "1-4" to 1.4f, "1-5" to 1.4f,
+        "2-1" to 1.25f, "2-3" to 1.3f, "2-4" to 1.4f, "2-5" to 1.3f, "2-6" to 1.35f,
+        "3-1" to 2f, "3-5" to 1.6f, "3-6" to 1.9f,
+    )
+
+    fun hp(level: LevelDef, wave: Int): Float {
+        val t = toughness[level.id] ?: return 1f
+        val ramp = ((wave - 1) / (level.waveCount * 0.5f)).coerceIn(0f, 1f)
+        return 1f + (t - 1f) * ramp
+    }
 }
 
 // ---------------------------------------------------------------------------------- daily challenge

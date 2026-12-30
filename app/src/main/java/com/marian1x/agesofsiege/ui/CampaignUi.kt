@@ -65,7 +65,6 @@ import com.marian1x.agesofsiege.R
 import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.Achievements
 import com.marian1x.agesofsiege.core.Armor
-import com.marian1x.agesofsiege.core.BattleSetup
 import com.marian1x.agesofsiege.core.CampaignStory
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.DailyChallenge
@@ -74,6 +73,8 @@ import com.marian1x.agesofsiege.core.LevelDef
 import com.marian1x.agesofsiege.core.LevelMode
 import com.marian1x.agesofsiege.core.Levels
 import com.marian1x.agesofsiege.core.Perks
+import com.marian1x.agesofsiege.core.Secrets
+import com.marian1x.agesofsiege.core.Trial
 import com.marian1x.agesofsiege.game.BattleSummary
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.InputMode
@@ -159,6 +160,7 @@ fun CampaignMapScreen(c: GameController) {
     val road = remember(cel?.id) { Animatable(if (cel?.toIndex == null) 1f else 0f) }
     val drop = remember(cel?.id) { Animatable(if (cel?.toIndex == null) 1f else 0f) }
     val chapterBanner = remember(cel?.id) { Animatable(0f) }
+    val secretBanner = remember(cel?.id) { Animatable(0f) }
     val stamp = remember(cel?.id) { Animatable(1f) }
     var starsShown by remember(cel?.id) { mutableIntStateOf(cel?.let { it.stars - it.newStars } ?: 0) }
     LaunchedEffect(cel?.id) {
@@ -188,6 +190,15 @@ fun CampaignMapScreen(c: GameController) {
                 chapterBanner.animateTo(0f, tween(300))
             } else delay(1000)
         } else delay(500)
+        cl.secretOpened?.let { secret ->
+            c.flyToSecret(secret)
+            delay(700)
+            c.audio.play("rank_up", 0.6f, rate = 0.8f, minGapMs = 0)
+            c.audio.haptic(45, 180)
+            secretBanner.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow))
+            delay(1900)
+            secretBanner.animateTo(0f, tween(300))
+        }
         c.finishMapCelebration(cl.id)
     }
     Box(Modifier.fillMaxSize()) {
@@ -236,7 +247,21 @@ fun CampaignMapScreen(c: GameController) {
                 }
                 prev = p
             }
+            // Hidden paths branch off once their battle is open.
+            for ((k, secret) in Secrets.all.withIndex()) {
+                if (!profile.isUnlocked(secret)) continue
+                val a = c.levelAnchor(c.secretNeighbour(k))
+                if (!c.r3d.worldToScreen(a[0], a[1] - 1.1f, a[2], tmp)) continue
+                val from = Offset(tmp[0], tmp[1])
+                val b = c.secretAnchor(k)
+                if (!c.r3d.worldToScreen(b[0], b[1] - 1.1f, b[2], tmp)) continue
+                drawLine(
+                    SecretColor.copy(alpha = 0.85f), from, Offset(tmp[0], tmp[1]), strokeWidth = 4f, cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 13f)),
+                )
+            }
         }
+        SecretFlags(c, pulse)
         for ((i, level) in Levels.all.withIndex()) {
             val revealing = cel != null && i == cel.toIndex
             val unlocked = profile.isUnlocked(level) && !(revealing && road.value < 1f)
@@ -338,6 +363,7 @@ fun CampaignMapScreen(c: GameController) {
                 }
             }
         }
+        cel?.secretOpened?.let { if (secretBanner.value > 0.01f) SecretBanner(it, secretBanner.value, Modifier.align(Alignment.Center)) }
         // Top bar.
         Row(
             Modifier.fillMaxWidth().safeDrawingPadding().padding(10.dp),
@@ -430,7 +456,8 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
         2 -> Color(0xFFA8D8F2)
         else -> Color(0xFFFFAD91)
     }
-    val setup = BattleSetup(level, mode, perks = profile.perks, loadout = profile.loadout())
+    val setup = profile.campaignSetup(level, mode)
+    val trial = level.trial
     GameDialog(
         "${level.id} · ${level.name}",
         width = 560,
@@ -438,8 +465,7 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MenuButton("RANKING", Modifier.weight(1f), icon = GameIcon.TROPHY) {
-                    val board = if (mode == LevelMode.ENDLESS) "endless-${level.id}" else "level-${level.id}-${mode.name.lowercase()}"
-                    c.openLeaderboard(board, "${level.id} ${level.name} · ${mode.label}")
+                    c.openLeaderboard(level.boardId(mode), "${level.id} ${level.name} · ${mode.label}")
                 }
                 MenuButton("TO BATTLE", Modifier.weight(2f), primary = true, icon = GameIcon.SWORDS, enabled = profile.modeUnlocked(level, mode)) {
                     c.startLevel(level, mode)
@@ -455,7 +481,10 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Stars(profile.stars(level.id), 16)
-                GameText(Levels.chapters[level.chapter - 1].first, color = accent, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                GameText(
+                    if (trial != null) "Secret battle · ${Levels.chapters[level.chapter - 1].first}" else Levels.chapters[level.chapter - 1].first,
+                    color = if (trial != null) SecretColor else accent, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                )
                 GameText(if (level.roads) "Road battle" else "Open field", color = TextDim, fontSize = 11.sp)
             }
             CampaignStory.before(level.id)?.let {
@@ -471,11 +500,11 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
             if (showStory) StoryCard(story, Levels.next(level.id) == null)
         }
 
-        SectionLabel("Your army")
-        ArmyRow(c, level)
+        SectionLabel(if (trial != null) "The rule" else "Your army")
+        if (trial != null) TrialRow(trial) else ArmyRow(c, level)
 
         SectionLabel("Mode")
-        val modes = listOf(LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS)
+        val modes = if (trial != null) Trial.modes else listOf(LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (m in modes) {
                 val unlocked = profile.modeUnlocked(level, m)
@@ -494,6 +523,7 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
         }
         val modeText = when (mode) {
             LevelMode.NORMAL -> when {
+                trial != null -> "The first win gives you a relic. Stars from secret battles pay Glory."
                 level.chapter == 1 -> "Win to unlock the next battle. Prevent leaks to earn all three stars."
                 level.spec.routes.size > 1 -> "Expect flanking raids in later waves. Win to unlock the next battle."
                 else -> "Later waves overlap. Win to unlock the next battle."

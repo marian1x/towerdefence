@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CardsTest {
-    private val everything = Loadout.of(Cards.all)
+    private val everything = Loadout.of(Cards.all).copy(relic = null)
 
     private fun battle(id: String = "1-1", loadout: Loadout? = everything, gold: Float = 5000f) =
         BaseGame(7, BattleSetup(Levels.get(id)!!, loadout = loadout)).also { it.res.gold = gold }

@@ -148,6 +148,8 @@ data class MapCelebration(
     val newStars: Int,
     val chapterOpened: Int?,
     val briefAfter: String? = null,
+    /** A secret battle that these stars opened. */
+    val secretOpened: LevelDef? = null,
 )
 
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
@@ -233,6 +235,9 @@ class HudState {
     var twoStarLeaks by mutableIntStateOf(0)
     var keepMax by mutableIntStateOf(Content.KEEP_MAX_HP)
     var towers by mutableStateOf<List<String>>(emptyList())
+    /** Secret battles may limit how many towers stand at once (0 = no limit). */
+    var towerLimit by mutableIntStateOf(0)
+    var towerCount by mutableIntStateOf(0)
     /** Squads the player brought along (hired or not), and the one selected on the battlefield (unit id). */
     var troops by mutableStateOf<List<SquadInfo>>(emptyList())
     var squadSel by mutableStateOf<String?>(null)
@@ -359,6 +364,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var briefAfterCards: LevelDef? = null
     /** Shown on the next visit to the campaign map (set when a win opens new ground). */
     private var pendingCelebration: MapCelebration? = null
+    /** The secret battle the map opens on after it was fought. */
+    private var mapFocus: LevelDef? = null
     /** Simulation times of the latest kills (multi-kill announcer) and the biggest streak shouted so far. */
     private val killTimes = ArrayDeque<Float>()
     private var streakShown = 0
@@ -531,6 +538,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val (x, y) = levelCell(i)
             w.reveal(x, y, if (profile.stars(l.id) > 0) 3 else 2)
         }
+        for ((k, l) in com.marian1x.agesofsiege.core.Secrets.all.withIndex()) if (profile.isUnlocked(l)) {
+            val (x, y) = secretCells[k]
+            w.reveal(x, y, 2)
+        }
     }
 
     private val levelCells: List<Pair<Int, Int>> by lazy {
@@ -559,6 +570,39 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         return realm.labelAnchor(x, y, 1.2f)
     }
 
+    /** Secret battles hide well off the road, two per chapter. */
+    private val secretCells: List<Pair<Int, Int>> by lazy {
+        val w = mapCampaign.world
+        val taken = ArrayList(levelCells)
+        com.marian1x.agesofsiege.core.Secrets.all.indices.map { k ->
+            val (x, y) = levelCells[secretNeighbour(k)]
+            val up = k % 2 == 0
+            val cell = (-3..3).flatMap { dx -> (3..6).flatMap { dy -> listOf(x + dx to y + dy, x + dx to y - dy) } }
+                .filter { (cx, cy) ->
+                    cx in 2..com.marian1x.agesofsiege.core.World.W - 3 && cy in 3..com.marian1x.agesofsiege.core.World.H - 4 &&
+                        w.terrainAt(cx, cy).passable && taken.none { hypot((it.first - cx).toFloat(), (it.second - cy).toFloat()) < 3f }
+                }
+                .minByOrNull { (cx, cy) -> kotlin.math.abs(cx - x) + kotlin.math.abs(kotlin.math.abs(cy - y) - 4) * 2 + (if ((cy < y) == up) 0 else 3) }
+                ?: (x to (y + 3).coerceAtMost(com.marian1x.agesofsiege.core.World.H - 3))
+            taken += cell
+            cell
+        }
+    }
+
+    /** Index of the campaign level a secret battle branches off from. */
+    fun secretNeighbour(k: Int): Int = (k / 2) * 6 + if (k % 2 == 0) 2 else 4
+
+    fun secretAnchor(k: Int): FloatArray {
+        val (x, y) = secretCells[k]
+        return realm.labelAnchor(x, y, 1.2f)
+    }
+
+    /** Glides over to a secret battle that has just opened. */
+    fun flyToSecret(level: LevelDef) {
+        val (x, y) = secretCells[com.marian1x.agesofsiege.core.Secrets.all.indexOf(level).coerceAtLeast(0)]
+        cam.flyRealmTo(RealmView.cellCenter(x), RealmView.cellCenter(y), delay = 0f, seconds = 0.9f)
+    }
+
     /** Main menu -> campaign map, through the gates. */
     fun enterCampaign() = withCurtain("The Campaign", Levels.chapters[profile.currentLevel().chapter - 1].first, 0xFFFFD34D) { openCampaign() }
 
@@ -571,7 +615,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val celebration = pendingCelebration
         pendingCelebration = null
         val i = celebration?.fromIndex ?: Levels.all.indexOf(profile.currentLevel())
-        val (x, y) = levelCell(i)
+        val secret = com.marian1x.agesofsiege.core.Secrets.all.indexOf(mapFocus)
+        mapFocus = null
+        val (x, y) = if (secret >= 0) secretCells[secret] else levelCell(i)
         cam.setRealmRigForCell(x, y, dist = 30f)
         hud.mapCelebration = celebration
         celebration?.toIndex?.let { to ->
@@ -679,9 +725,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (mode == LevelMode.DAILY || mode == LevelMode.RACE || mode == LevelMode.WEEKLY) emptyMap() else HashMap(profile.perks)
 
     /** Solo campaign battles are fought with the player's own cards; everything else has the same gear for everyone. */
-    private fun loadoutFor(mode: LevelMode): com.marian1x.agesofsiege.core.Loadout? = when (mode) {
-        LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS -> profile.loadout()
-        LevelMode.DAILY, LevelMode.WEEKLY, LevelMode.RACE, LevelMode.COOP -> null
+    private fun usesCards(mode: LevelMode): Boolean = when (mode) {
+        LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS -> true
+        LevelMode.DAILY, LevelMode.WEEKLY, LevelMode.RACE, LevelMode.COOP -> false
     }
 
     fun startLevel(level: LevelDef, mode: LevelMode) {
@@ -690,7 +736,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             return
         }
         withCurtain(level.name, "${level.id} · ${mode.label}", chapterAccent(level)) {
-            startBattle(BattleSetup(level, mode, perks = perksFor(mode), loadout = loadoutFor(mode)))
+            startBattle(profile.campaignSetup(level, mode))
         }
     }
 
@@ -754,7 +800,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         tutorialUsedVolley = false
         tutorialUpgraded = false
         saveProfile()
-        startBattle(BattleSetup(Levels.all.first(), LevelMode.NORMAL, perks = perksFor(LevelMode.NORMAL), loadout = loadoutFor(LevelMode.NORMAL)))
+        startBattle(profile.campaignSetup(Levels.all.first(), LevelMode.NORMAL))
         tutorialActive = true
         refreshHud()
     }
@@ -782,7 +828,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (b.race != null) return
         if (b.mode == LevelMode.WEEKLY) return startWeekly()
         withCurtain(b.level.name, "Once more · ${b.mode.label}", chapterAccent(b.level)) {
-            startBattle(b.setup.copy(perks = perksFor(b.mode), loadout = loadoutFor(b.mode)))
+            startBattle(if (usesCards(b.mode)) profile.campaignSetup(b.level, b.mode) else b.setup.copy(perks = perksFor(b.mode)))
         }
     }
 
@@ -828,7 +874,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 hud.screen = Screen.MENU
                 hud.overlay = Overlay.DAILY
             }
-            else -> openCampaign()
+            else -> {
+                if (b.level.secret) mapFocus = b.level
+                openCampaign()
+            }
         }
     }
 
@@ -854,6 +903,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val g = b.game
         val score = g.score()
         val unlockedBefore = Levels.all.filter { profile.isUnlocked(it) }.toSet()
+        val secretsBefore = com.marian1x.agesofsiege.core.Secrets.all.filter { profile.isUnlocked(it) }.toSet()
         val record = if (b.mode == LevelMode.RACE) null else profile.recordBattle(
             BattleResult(
                 b.level.id, b.mode, won, g.stars, score, g.wave, g.stats.kills, g.stats.shatters, g.stats.bossKills,
@@ -864,20 +914,21 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         )
         saveProfile()
         pendingCelebration = null
-        if (won && b.mode == LevelMode.NORMAL && b.coop == null && record != null) {
+        if (won && b.mode == LevelMode.NORMAL && b.coop == null && record != null && !b.level.secret) {
             val opened = Levels.all.firstOrNull { profile.isUnlocked(it) && it !in unlockedBefore }
             if (opened != null || record.newStars > 0) {
                 pendingCelebration = MapCelebration(
                     noticeId++, Levels.all.indexOf(b.level), opened?.let { Levels.all.indexOf(it) },
                     stars = profile.stars(b.level.id), newStars = record.newStars,
                     chapterOpened = opened?.chapter?.takeIf { ch -> unlockedBefore.none { it.chapter == ch } },
+                    secretOpened = com.marian1x.agesofsiege.core.Secrets.all.firstOrNull { profile.isUnlocked(it) && it !in secretsBefore },
                 )
             }
         }
         val board = when (b.mode) {
             LevelMode.DAILY -> DailyChallenge.boardId(today())
-            LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON -> if (won) "level-${b.level.id}-${b.mode.name.lowercase()}" else null
-            LevelMode.ENDLESS -> "endless-${b.level.id}"
+            LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON -> if (won) b.level.boardId(b.mode) else null
+            LevelMode.ENDLESS -> b.level.boardId(b.mode)
             LevelMode.WEEKLY -> WeeklyGauntlet.boardId(WeeklyGauntlet.week(today()))
             LevelMode.RACE, LevelMode.COOP -> null
         }
@@ -3123,6 +3174,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         val towers = g.availableTowers()
         if (towers != hud.towers) hud.towers = towers
+        hud.towerLimit = g.maxTowers
+        hud.towerCount = if (g.maxTowers > 0) g.towerCount else 0
         val troops = g.availableTroops().map { id ->
             val d = Content.unit(id)
             val s = g.squadOf(id, mySlot)

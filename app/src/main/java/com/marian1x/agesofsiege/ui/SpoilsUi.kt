@@ -93,7 +93,7 @@ fun SpoilsDialog(c: GameController) {
     }
     GameDialog("Spoils of War", width = 640) {
         GameText(
-            (if (hud.totalWaves > 0) "Halfway there! The raiders left their loot behind. " else "Wave ${hud.wave - 1} repelled! ") +
+            (if (hud.wave == 1) "The Twin Crown gives you a head start. " else if (hud.totalWaves > 0) "Halfway there! The raiders left their loot behind. " else "Wave ${hud.wave - 1} repelled! ") +
                 "Choose one boon for the rest of this battle. The next wave waits for you.",
             color = TextDim,
             fontSize = 12.sp,

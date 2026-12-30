@@ -5,21 +5,24 @@ package com.marian1x.agesofsiege.core
  * for good. Ownership is derived from the recorded stars, so levels won before cards existed count too.
  */
 
-enum class CardKind(val label: String) { WEAPON("Weapon"), SKILL("Skill"), TROOP("Troop") }
+enum class CardKind(val label: String) { WEAPON("Weapon"), SKILL("Skill"), TROOP("Troop"), RELIC("Relic") }
 
 class Card(val kind: CardKind, val id: String) {
     val ability: Ability? get() = if (kind == CardKind.SKILL) Ability.valueOf(id) else null
+    val relic: Relic? get() = if (kind == CardKind.RELIC) Relic.valueOf(id) else null
 
     val name: String get() = when (kind) {
         CardKind.WEAPON -> Content.tower(id).name
         CardKind.SKILL -> Ability.valueOf(id).label
         CardKind.TROOP -> Content.unit(id).name
+        CardKind.RELIC -> Relic.valueOf(id).title
     }
 
     val description: String get() = when (kind) {
         CardKind.WEAPON -> Content.tower(id).description
         CardKind.SKILL -> Ability.valueOf(id).description
         CardKind.TROOP -> Content.unit(id).description
+        CardKind.RELIC -> Relic.valueOf(id).description
     }
 
     override fun toString() = "$kind:$id"
@@ -53,7 +56,7 @@ object Cards {
         "3-4" to weapon("bombard"),
         "3-5" to skill(Ability.RALLY),
         "3-6" to weapon("dragon"),
-    )
+    ) + Secrets.relics.mapValues { (_, r) -> Card(CardKind.RELIC, r.name) }
 
     val all: List<Card> = starters + rewards.values
     private val byId = all.associateBy { it.id }
@@ -79,6 +82,8 @@ data class Loadout(
     val mastery: Map<String, Int> = emptyMap(),
     /** The commander's rank (more starting gold). */
     val rank: Int = 1,
+    /** The treasure of a secret battle that goes along. */
+    val relic: Relic? = null,
 ) {
     fun masteryOf(cardId: String): Int = mastery[cardId] ?: 1
 
@@ -100,11 +105,13 @@ data class Loadout(
         const val MAX_WEAPONS = 6
         const val MAX_SKILLS = 3
         const val MAX_TROOPS = 2
+        const val MAX_RELICS = 1
 
         fun limit(kind: CardKind) = when (kind) {
             CardKind.WEAPON -> MAX_WEAPONS
             CardKind.SKILL -> MAX_SKILLS
             CardKind.TROOP -> MAX_TROOPS
+            CardKind.RELIC -> MAX_RELICS
         }
 
         /** Best first: what a player who never chose gets. Cheap towers stay in so the first waves can be met. */
@@ -112,6 +119,7 @@ data class Loadout(
             "archer", "ballista", "frost", "storm", "brazier", "dragon", "repeater", "catapult", "bombard", "banner", "spikes",
             Ability.VOLLEY.name, Ability.METEOR.name, Ability.NOVA.name, Ability.TAR.name, Ability.REINFORCE.name, Ability.RALLY.name,
             "knight", "pikeman", "swordsman", "bowman",
+            Relic.CROWN.name, Relic.LANTERN.name, Relic.HAMMER.name, Relic.WINTER.name, Relic.FEATHER.name, Relic.HORN.name,
         )
 
         fun of(cards: List<Card>, walls: Boolean = cards.any { it.id == "catapult" }) = Loadout(
@@ -119,6 +127,7 @@ data class Loadout(
             skills = cards.mapNotNull { it.ability },
             troops = cards.filter { it.kind == CardKind.TROOP }.map { it.id },
             walls = walls,
+            relic = cards.firstNotNullOfOrNull { it.relic },
         )
 
         /** At most [limit] cards of each kind, in the order given. */

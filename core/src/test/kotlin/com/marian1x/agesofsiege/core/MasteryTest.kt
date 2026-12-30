@@ -5,7 +5,7 @@ import org.junit.Test
 
 class MasteryTest {
     private fun loadout(level: Int, rank: Int = 1, cards: List<Card> = Cards.all) =
-        Loadout.of(cards).copy(mastery = cards.associate { it.id to level }, rank = rank)
+        Loadout.of(cards).copy(mastery = cards.associate { it.id to level }, rank = rank, relic = null)
 
     private fun battle(level: Int, id: String = "3-6", mode: LevelMode = LevelMode.NORMAL, gold: Float = 9000f) =
         BaseGame(7, BattleSetup(Levels.get(id)!!, mode, loadout = loadout(level))).also { it.res.gold = gold }
@@ -41,7 +41,7 @@ class MasteryTest {
 
     @Test
     fun everyCardLearnsSomethingAtFiveAndTen() {
-        for (c in Cards.all) {
+        for (c in Cards.all.filter { it.kind != CardKind.RELIC }) {
             val (five, ten) = Mastery.perksOf(c.id) ?: error("$c has no mastery perks")
             assertTrue(five.benefit.isNotBlank() && ten.benefit.isNotBlank())
             assertEquals("$c", c.kind == CardKind.WEAPON, five.traits != null && ten.traits != null)

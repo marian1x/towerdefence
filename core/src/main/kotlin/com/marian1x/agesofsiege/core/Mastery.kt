@@ -65,6 +65,7 @@ object Mastery {
             CardKind.WEAPON -> if (Content.tower(card.id).isSupport) "+$p% aura" else "+$p% damage"
             CardKind.SKILL -> "$p% faster recharge"
             CardKind.TROOP -> "+$p% health and damage"
+            CardKind.RELIC -> ""
         }
     }
 

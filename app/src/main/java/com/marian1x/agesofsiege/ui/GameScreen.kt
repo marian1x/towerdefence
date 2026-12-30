@@ -182,7 +182,7 @@ fun GameScreen(c: GameController) {
             Overlay.LOADOUT -> LoadoutDialog(c)
             Overlay.NONE -> Unit
         }
-        if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false) {
+        if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro) {
             SpoilsDialog(c)
         }
         if (hud.screen != Screen.MENU) {
@@ -939,13 +939,23 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
                 town = true
             }
         }
-        val cards = if (town) townCards else hud.towers.ifEmpty { defenseCards }
+        val cards = if (town) townCards else if (hud.inBattle) hud.towers else hud.towers.ifEmpty { defenseCards }
         val squads = if (town) emptyList() else hud.troops
         val count = cards.size + squads.size
+        if (hud.towerLimit > 0) {
+            val full = hud.towerCount >= hud.towerLimit
+            Column(
+                Modifier.raised(if (full) Face.Gold else Face.Purple, 12.dp, 3.5.dp).padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                GameText("TOWERS", fontFamily = GameFont, fontSize = 10.sp)
+                GameText("${hud.towerCount}/${hud.towerLimit}", fontFamily = GameFont, fontSize = 18.sp)
+            }
+        }
         key(town) {
             BoxWithConstraints(Modifier.weight(1f, fill = false)) {
             // Slightly narrower cards when that shows all of them without scrolling.
-            val fit = (maxWidth - 2.dp - 4.dp * (count - 1)) / count
+            val fit = (maxWidth - 2.dp - 4.dp * (count - 1)) / count.coerceAtLeast(1)
             val cardWidth = if (fit >= 64.dp) minOf(fit, 86.dp) else 86.dp
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(end = 2.dp),

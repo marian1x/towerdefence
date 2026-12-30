@@ -108,12 +108,13 @@ internal fun cardIconRes(card: Card): Int = when (card.kind) {
     CardKind.WEAPON -> buildIconRes(card.id)
     CardKind.SKILL -> abilityIconRes(Ability.valueOf(card.id))
     CardKind.TROOP -> unitIcon(card.id)
+    CardKind.RELIC -> relicIconRes(com.marian1x.agesofsiege.core.Relic.valueOf(card.id))
 }
 
 internal val Card.legendary get() = id == "dragon"
 
 internal fun cardFace(card: Card): Face = when {
-    card.legendary -> Face.Gold
+    card.legendary || card.kind == CardKind.RELIC -> Face.Gold
     card.kind == CardKind.WEAPON -> Face.Blue
     card.kind == CardKind.SKILL -> Face.Purple
     else -> Face.Green
@@ -121,6 +122,7 @@ internal fun cardFace(card: Card): Face = when {
 
 internal fun cardGlow(card: Card): Color = when {
     card.legendary -> Gold
+    card.kind == CardKind.RELIC -> SecretColor
     card.kind == CardKind.WEAPON -> Color(0xFF7ED8FF)
     card.kind == CardKind.SKILL -> GloryColor
     else -> Color(0xFF9CF08A)
@@ -130,6 +132,7 @@ internal fun cardLabel(card: Card): String = if (card.legendary) "LEGENDARY ${ca
 
 internal fun skyOf(card: Card): Color = when {
     card.legendary -> Color(0xFFB4553A)
+    card.kind == CardKind.RELIC -> Color(0xFF6B4FA8)
     card.kind == CardKind.WEAPON -> Color(0xFF58B7F2)
     card.kind == CardKind.SKILL -> Color(0xFF6A4CC2)
     else -> Color(0xFF5DBE7A)
@@ -147,6 +150,7 @@ internal fun cardStats(card: Card): String = when (card.kind) {
     }
     CardKind.SKILL -> "Every ${Ability.valueOf(card.id).cooldown.toInt()} seconds"
     CardKind.TROOP -> Content.unit(card.id).let { "${it.squadSize} soldiers · ${it.hp.toInt()} HP · ${it.damage.toInt()} damage" }
+    CardKind.RELIC -> card.relic!!.effect
 }
 
 // ------------------------------------------------------------------ one card
@@ -321,6 +325,7 @@ private fun CardTurner(c: GameController, cards: List<Card>) {
                         CardKind.WEAPON -> "Take it to any campaign battle, old levels too."
                         CardKind.SKILL -> "Look for it at the bottom right in your next battle."
                         CardKind.TROOP -> "Hire them from the build bar and post them on the road."
+                        CardKind.RELIC -> "One relic can go along to every campaign battle. Choose it under ARMY."
                     },
                     color = Color.White, fontSize = 13.sp, lineHeight = 17.sp,
                 )

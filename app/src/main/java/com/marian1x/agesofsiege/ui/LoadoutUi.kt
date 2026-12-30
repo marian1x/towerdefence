@@ -47,6 +47,7 @@ internal fun kindTitle(kind: CardKind) = when (kind) {
     CardKind.WEAPON -> "Weapons"
     CardKind.SKILL -> "Skills"
     CardKind.TROOP -> "Troops"
+    CardKind.RELIC -> "Relic"
 }
 
 /** The army that goes to battle, in one line of icons; tap to change it (briefing). */
@@ -91,7 +92,7 @@ internal fun ArmyRow(c: GameController, level: LevelDef, modifier: Modifier = Mo
 }
 
 @Composable
-private fun MiniCard(card: Card) {
+internal fun MiniCard(card: Card) {
     Box(Modifier.size(38.dp).raised(cardFace(card), 9.dp, 2.5.dp).padding(bottom = 2.5.dp), contentAlignment = Alignment.Center) {
         Image(painterResource(cardIconRes(card)), contentDescription = card.name, modifier = Modifier.size(33.dp))
     }
@@ -200,7 +201,7 @@ private fun CardInfo(c: GameController, card: Card, refusal: String?, modifier: 
             refusal ?: if (owned) card.description else "Win battle ${Cards.levelFor(card)} for the first time to earn this ${card.kind.label.lowercase()}.",
             color = if (refusal != null) Color(0xFFFFB0A0) else Color.White, fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        if (owned) {
+        if (owned && card.kind != CardKind.RELIC) {
             Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 GameText("LEVEL $level", color = Color.White, fontFamily = GameFont, fontSize = 11.sp)
                 Spacer(Modifier.width(6.dp))

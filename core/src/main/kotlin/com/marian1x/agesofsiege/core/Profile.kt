@@ -141,6 +141,14 @@ class PlayerProfile(
             .copy(mastery = cards.associate { it.id to masteryLevel(it.id) }, rank = commanderRank)
     }
 
+    /** One solo campaign battle as this player fights it. Secret battles bring their own army; mastery and rank still count. */
+    fun campaignSetup(level: LevelDef, mode: LevelMode): BattleSetup {
+        val trial = level.trial ?: return BattleSetup(level, mode, perks = HashMap(perks), loadout = loadout())
+        val lent = Loadout.of(trial.cards, walls = trial.walls)
+            .copy(mastery = trial.cards.associate { it.id to masteryLevel(it.id) }, rank = commanderRank)
+        return BattleSetup(level, mode, trial.modifiers, HashMap(perks), loadout = lent)
+    }
+
     // ------------------------------------------------------------ mastery
 
     fun masteryXp(cardId: String): Int = mastery[cardId] ?: 0
@@ -176,6 +184,7 @@ class PlayerProfile(
                 if (card.kind == CardKind.WEAPON && same.size == 1) return "Take at least one weapon"
                 now.filter { it.id != card.id }
             }
+            limit == 1 -> now - same.toSet() + card // a single place: the new one simply takes it
             same.size >= limit -> return "$limit ${card.kind.label.lowercase()}s at most. Tap one to leave it home."
             else -> now + card
         }.map { it.id }
@@ -197,7 +206,8 @@ class PlayerProfile(
     val needsTutorial: Boolean get() = !tutorialDone && battlesWon == 0
     fun record(id: String) = levels.getOrPut(id) { LevelRecord() }
     fun stars(id: String) = levels[id]?.stars ?: 0
-    val totalStars get() = levels.values.sumOf { it.stars }
+    /** Campaign stars: they open chapters and secret battles (stars won in secret battles only pay Glory). */
+    val totalStars get() = Levels.all.sumOf { stars(it.id) }
 
     val gloryEarned: Int
         get() = levels.values.sumOf { it.stars + (if (it.heroic) 2 else 0) + (if (it.iron) 3 else 0) } + bonusGlory
@@ -218,7 +228,7 @@ class PlayerProfile(
 
     /** Derive earnings from recorded stars so existing saves receive their campaign rewards. */
     val crownCoins: Int
-        get() = (Levels.all.sumOf { level ->
+        get() = ((Levels.all + Secrets.all).sumOf { level ->
             val stars = stars(level.id).coerceIn(0, 3)
             if (stars == 0) 0 else 100 + 20 * stars
         } - crownCoinsSpent).coerceAtLeast(0)
@@ -274,6 +284,7 @@ class PlayerProfile(
     // ------------------------------------------------------------ unlocks
 
     fun isUnlocked(level: LevelDef): Boolean {
+        level.trial?.let { return totalStars >= it.starGate }
         val i = Levels.all.indexOf(level)
         if (i <= 0) return true
         if (totalStars < Levels.chapterStarGate(level.chapter)) return false
@@ -285,7 +296,7 @@ class PlayerProfile(
     fun modeUnlocked(level: LevelDef, mode: LevelMode): Boolean = when (mode) {
         LevelMode.NORMAL -> isUnlocked(level)
         LevelMode.HEROIC, LevelMode.IRON -> stars(level.id) >= 3
-        LevelMode.ENDLESS -> stars(level.id) >= 1
+        LevelMode.ENDLESS -> stars(level.id) >= 1 && !level.secret
         LevelMode.DAILY, LevelMode.RACE, LevelMode.COOP, LevelMode.WEEKLY -> true
     }
 
@@ -467,6 +478,8 @@ object Achievements {
         AchievementDef("shatter50", "Ice and Fire", "Shatter 50 frozen raiders", 2) { it.totalShatters >= 50 },
         AchievementDef("boss3", "Kingslayer", "Defeat 3 Warlords", 2) { it.bossKills >= 3 },
         AchievementDef("endless20", "Unbreakable", "Survive 20 waves in Endless", 2) { p -> p.levels.values.any { it.endlessBest >= 20 } },
+        AchievementDef("secret1", "Off the Map", "Win a secret battle", 1) { p -> Secrets.all.any { p.stars(it.id) >= 1 } },
+        AchievementDef("secret_all", "Relic Hunter", "Win all six secret battles", 3) { p -> Secrets.all.all { p.stars(it.id) >= 1 } },
         AchievementDef("daily3", "Daily Devotion", "Play the Daily Challenge 3 days in a row", 2) { it.dailyStreak >= 3 },
     )
 }

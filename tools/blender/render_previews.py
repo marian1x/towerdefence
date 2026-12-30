@@ -184,6 +184,132 @@ ABILITY_ICON_SET = {
 }
 
 
+def relic_horn():
+    """The veterans' horn: a dark, gold-bound sister of the Rally Horn."""
+    k = kit.Kit(11)
+    pts = [(-0.4, 0.02, 0.04), (-0.36, 0.2, 0.06), (-0.24, 0.35, 0.085), (-0.04, 0.42, 0.115), (0.18, 0.38, 0.15), (0.36, 0.24, 0.2)]
+    for i in range(len(pts) - 1):
+        (x0, y0, r0), (x1, y1, r1) = pts[i], pts[i + 1]
+        dx, dy = x1 - x0, y1 - y0
+        n = math.hypot(dx, dy)
+
+        def ring(x, y, r):
+            return [(x - dy / n * math.cos(a) * r, y + dx / n * math.cos(a) * r, math.sin(a) * r) for a in (j * kit.TAU / 14 for j in range(14))]
+        k.hull(ring(x0, y0, r0) + ring(x1, y1, r1), 0x7A4526 if i % 2 else 0x5C3018, mat=kit.GLOSS)
+        e = 0.03 if i < 4 else 0.06
+        k.hull(ring(x1 - dx / n * e, y1 - dy / n * e, r1 + 0.02) + ring(x1 + dx / n * 0.02, y1 + dy / n * 0.02, r1 + 0.024), kit.GOLD, mat=kit.GLOSS)
+    k.ball(0.055, 0xE0403A, -0.04, 0.43, 0.115, mat=kit.GLOSS, n=10)
+    return [k.finish("relic_horn", ground=False)]
+
+
+def relic_hammer():
+    k = kit.Kit(12)
+    with k.at(0, 0, 0, roll=-28):
+        k.lathe([(0.045, -0.35), (0.05, 0.3)], kit.WOOD_L, n=10)
+        for y in (-0.33, -0.2, 0.16):
+            k.lathe([(0.0, y - 0.03), (0.068, y - 0.03), (0.068, y + 0.03), (0.0, y + 0.03)], kit.GOLD, n=10, mat=kit.GLOSS)
+        k.hull([(sx * 0.27, 0.36 + sy * 0.13, sz * 0.13) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], 0x9FB0C8, mat=kit.GLOSS)
+        for sx in (-1, 1):
+            k.hull([(sx * (0.24 + 0.09 * d), 0.36 + sy * (0.155 - 0.02 * d), sz * (0.155 - 0.02 * d)) for d in (0, 1) for sy in (-1, 1) for sz in (-1, 1)],
+                   0x5D6E8C, mat=kit.GLOSS)
+        k.hull([(sx * 0.06, 0.36 + sy * 0.145, sz * 0.145) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)], kit.GOLD, mat=kit.GLOSS)
+    return [k.finish("relic_hammer", ground=False)]
+
+
+def relic_winter():
+    """A heart cut from old ice, bound in silver."""
+    k = kit.Kit(13)
+
+    def lobe(sx):
+        pts = []
+        for i in range(9):
+            a = math.pi * i / 8
+            x, y = sx * (0.17 + math.cos(a) * 0.17), 0.36 + math.sin(a) * 0.16
+            pts += [(x, y, 0.07), (x, y, -0.07), (sx * (0.17 + math.cos(a) * 0.1), 0.36 + math.sin(a) * 0.09, 0.14)]
+        return pts + [(0, -0.12, 0.03), (0, -0.12, -0.03), (0, 0.33, 0.1), (0, 0.33, -0.1), (sx * 0.08, 0.12, 0.12)]
+    k.hull(lobe(-1), 0x7FD8FF, mat=kit.FROST)
+    k.hull(lobe(1), 0xA9E9FF, mat=kit.FROST)
+    for x, y, r, h in ((-0.32, 0.5, 35, 0.2), (0.34, 0.48, -40, 0.18), (0.0, 0.46, 4, 0.24)):
+        with k.at(x, y, 0, roll=r):
+            ring = lambda rr, yy: [(math.cos(i * kit.TAU / 6) * rr, yy, math.sin(i * kit.TAU / 6) * rr) for i in range(6)]
+            k.hull([(0, -0.08, 0)] + ring(0.05, 0.0) + [(0, h, 0)], 0xDDF6FF, mat=kit.FROST)
+    k.beam((-0.27, 0.3, 0.13), (0.24, 0.08, 0.12), 0.035, 0xDCE6F2, mat=kit.GLOSS)
+    k.beam((0.27, 0.3, 0.13), (-0.2, 0.06, 0.12), 0.035, 0xDCE6F2, mat=kit.GLOSS)
+    return [k.finish("relic_winter", ground=False)]
+
+
+def relic_lantern():
+    k = kit.Kit(14)
+    iron = 0x3A3F5C
+    k.lathe([(0.0, 0.0), (0.2, 0.0), (0.2, 0.05), (0.15, 0.09), (0.0, 0.09)], iron, n=8, mat=kit.GLOSS)
+    k.lathe([(0.0, 0.1), (0.12, 0.1), (0.15, 0.24), (0.12, 0.4), (0.0, 0.42)], 0xFFD25A, n=12, mat=kit.GLOW)
+    for i in range(6):
+        a = i * kit.TAU / 6 + 0.2
+        k.beam((math.cos(a) * 0.17, 0.06, math.sin(a) * 0.17), (math.cos(a) * 0.17, 0.43, math.sin(a) * 0.17), 0.03, kit.GOLD, mat=kit.GLOSS)
+    k.lathe([(0.0, 0.42), (0.21, 0.42), (0.21, 0.46), (0.1, 0.56), (0.04, 0.6), (0.0, 0.6)], iron, n=8, mat=kit.GLOSS)
+    k.lathe([(0.19, 0.415), (0.225, 0.43), (0.19, 0.47)], kit.GOLD, n=8, mat=kit.GLOSS)
+    prev = None
+    for i in range(9):
+        a = math.pi * i / 8
+        p = (math.cos(a) * 0.1, 0.6 + math.sin(a) * 0.12, 0)
+        if prev:
+            k.beam(prev, p, 0.03, kit.GOLD, mat=kit.GLOSS)
+        prev = p
+    return [k.finish("relic_lantern", ground=False)]
+
+
+def relic_feather():
+    """A storm-blue feather with a bright shaft."""
+    k = kit.Kit(15)
+    with k.at(0, 0, 0, roll=-30):
+        for side in (-1, 1):
+            n = 9
+            for i in range(n):
+                t = i / (n - 1)
+                y = -0.12 + 0.62 * t
+                w = 0.17 * math.sin(math.pi * min(1.0, 0.18 + t * 0.86)) + 0.02
+                col = kit.mix(0x2E5BE0, 0x9FE8FF, t)
+                k.hull([(0, y - 0.05, 0.015), (0, y + 0.05, 0.015), (0, y, -0.02), (side * w, y + 0.12, 0.0), (side * w * 0.9, y + 0.04, -0.01),
+                        (side * w * 0.5, y + 0.12, 0.02)], col, mat=kit.GLOSS)
+        k.beam((0, -0.36, 0.02), (0, 0.55, 0.02), 0.028, 0xFFF3C4, mat=kit.GLOSS)
+        k.lathe([(0.0, -0.4), (0.03, -0.38), (0.035, -0.26), (0.0, -0.24)], kit.GOLD, n=8, mat=kit.GLOSS)
+        for pts in (((-0.02, 0.2), (0.06, 0.22), (-0.03, 0.04), (0.03, 0.06)), ((-0.01, 0.09), (0.08, 0.08), (-0.05, -0.12))):
+            k.hull([(x, y, z) for x, y in pts for z in (0.035, 0.06)], 0xFFE04A, mat=kit.GLOW)
+    return [k.finish("relic_feather", ground=False)]
+
+
+def relic_crown():
+    """Two crowns forged into one: gold around iron."""
+    k = kit.Kit(16)
+    for r, y0, h, n, col, turn in ((0.3, 0.0, 0.3, 8, kit.GOLD, 0.0), (0.235, 0.1, 0.36, 6, 0x59607E, 0.26)):
+        for i in range(n * 2):
+            a0, a1 = (turn + i * kit.TAU / (n * 2)), (turn + (i + 1) * kit.TAU / (n * 2))
+            top = lambda i: y0 + (h if i % 2 == 0 else h * 0.5)
+            pts = []
+            for a, t in ((a0, top(i)), (a1, top(i + 1))):
+                for rr in (r, r - 0.035):
+                    pts += [(math.cos(a) * rr, y0, math.sin(a) * rr), (math.cos(a) * (rr + 0.03), t, math.sin(a) * (rr + 0.03))]
+            k.hull(pts, col, mat=kit.GLOSS)
+        for i in range(n):
+            a = turn + i * kit.TAU / n
+            k.ball(0.035, 0xFFF0A8 if col == kit.GOLD else 0xB9C4E0, math.cos(a) * (r + 0.025), y0 + h + 0.015, math.sin(a) * (r + 0.025), mat=kit.GLOSS, n=8)
+    k.lathe([(0.3, 0.0), (0.325, 0.03), (0.3, 0.07)], 0xFFE58A, n=24, mat=kit.GLOSS)
+    for i in range(8):
+        a = (i + 0.5) * kit.TAU / 8
+        k.ball(0.032, (0xE0403A, 0x3FA0FF)[i % 2], math.cos(a) * 0.31, 0.1, math.sin(a) * 0.31, mat=kit.GLOSS, n=8)
+    return [k.finish("relic_crown", ground=False)]
+
+
+RELIC_ICON_SET = {
+    "relic_horn": relic_horn,
+    "relic_hammer": relic_hammer,
+    "relic_winter": relic_winter,
+    "relic_lantern": relic_lantern,
+    "relic_feather": relic_feather,
+    "relic_crown": relic_crown,
+}
+
+
 ENEMY_ICON_SET = {
     "enemy_raider": lambda: load("raider", pose="walk", frame=8),
     "enemy_outrider": lambda: load("outrider", pose="sprint", frame=6),
@@ -197,7 +323,7 @@ ENEMY_ICON_SET = {
 
 
 def icons(only_enemies=False):
-    items = ENEMY_ICON_SET if only_enemies else {**ICON_SET, **ABILITY_ICON_SET, **ENEMY_ICON_SET}
+    items = ENEMY_ICON_SET if only_enemies else {**ICON_SET, **ABILITY_ICON_SET, **RELIC_ICON_SET, **ENEMY_ICON_SET}
     for key, fn in items.items():
         if ONLY and key not in ONLY:
             continue
@@ -207,14 +333,14 @@ def icons(only_enemies=False):
         c.setup_render(res=256, transparent=True, ambient=0.42, sun=2.7)
         if key == "ability_militia":
             c.frame_camera(box=((0.0, 0.0, 0.56), 0.86), margin=1.0, yaw=28.0, pitch=14.0)
-        elif key.startswith("ability_"):
+        elif key.startswith(("ability_", "relic_")):
             c.frame_camera(objs, margin=0.86, yaw=12.0, pitch=24.0)
         elif key.startswith("unit_") or key.startswith("enemy_"):
             # Skinned meshes report loose bounds; characters are ~1 unit tall from the origin.
             c.frame_camera(box=((0.0, 0.0, 0.48), 1.02), margin=1.0, yaw=28.0, pitch=14.0)
         else:
             c.frame_camera(objs, margin=1.0 if key == "wall" else 0.9, yaw=35.0, pitch=28.0)
-        fname = ("ic_%s.png" if key.startswith(("unit_", "enemy_", "ability_")) else "ic_build_%s.png") % key
+        fname = ("ic_%s.png" if key.startswith(("unit_", "enemy_", "ability_", "relic_")) else "ic_build_%s.png") % key
         c.render(os.path.join(ICONS, fname))
 
 
