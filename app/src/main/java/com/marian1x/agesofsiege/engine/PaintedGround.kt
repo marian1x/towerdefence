@@ -1,34 +1,48 @@
 package com.marian1x.agesofsiege.engine
 
+import android.content.Context
+import android.graphics.BitmapFactory
 import com.google.android.filament.Material
 import com.google.android.filament.MaterialInstance
 import com.google.android.filament.Texture
 import com.google.android.filament.TextureSampler
 import com.google.android.filament.filamat.MaterialBuilder
+import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.LevelTheme
 import com.marian1x.agesofsiege.core.Tile
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * The hand-painted battlefield floor: one opaque shader that paints grass, organic dirt roads with a dark rim
- * and pebbles, wet mud around ponds and a darker forest floor outside the field. Roads come from a blurred mask
- * texture (road tiles, the stubs leaving each gate and the Keep's courtyard), so their edges are soft and wobbly
- * instead of square tiles. The floor reaches far past the field, so the battle sits on a mainland, not an island.
+ * The hand-painted battlefield floor: one opaque shader over a painted detail texture (tools/art/ground_texture.py).
+ * Roads and ponds are distance fields, so roads curve through corners with an even width, sink a little below the
+ * meadow (an earth bank on the far side, blades hanging over the near side) and ponds get rounded shores.
+ * Soft shade under trees and rocks is baked into the same mask. The floor reaches far past the field, so the
+ * battle sits on a mainland, not an island.
  */
-internal class PaintedGround(private val r3d: Renderer3D) {
+internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
     class Palette(
-        val grassDark: Int, val grassLight: Int, val clump: Int, val dry: Int, val dryAmount: Float,
-        val forest: Int, val road: Int, val roadLight: Int, val rim: Int, val mud: Int, val pebble: Int,
+        val grassDark: Int, val grassLight: Int, val dry: Int, val dryAmount: Float,
+        val forest: Int, val road: Int, val roadLight: Int, val bank: Int, val bankDark: Int,
         val glow: Int = 0, val glowAmount: Float = 0f, val clouds: Float = 0.5f,
         /** Ponds: deep center, shallow ring and foam at the shore. */
-        val waterDeep: Int = 0x2A7AA6, val waterShallow: Int = 0x5CBACB, val foam: Int = 0xEAF6F2,
+        val waterDeep: Int = 0x2F86B4, val waterShallow: Int = 0x6CC6D2, val foam: Int = 0xEAF6F2,
         /** Emissive strength of the ponds (lava in the Ashen Marches). */
         val waterGlow: Float = 0f,
         /** Ripple speed (0 = frozen solid). */
         val waterFlow: Float = 1f,
+        /** Contrast of the painted grass strokes (snow and ash are calmer). */
+        val strokes: Float = 1f,
     )
+
+    /** Soft shade painted on the floor under a tree or rock. */
+    class Shade(val x: Float, val z: Float, val r: Float, val strength: Float)
 
     companion object {
         /** Mask texels per tile. */
@@ -36,37 +50,72 @@ internal class PaintedGround(private val r3d: Renderer3D) {
         /** Tiles of mask around the field (roads keep going out to here, then the edge texel repeats). */
         const val MARGIN = 10
         const val EXTENT = 70f
+        /** Half the width of a road, in tiles. */
+        const val ROAD_HALF = 0.56f
+        /** Distances are only exact this close to an edge; further out they stay flat (no seams for fwidth to catch). */
+        private const val FAR = 1.6f
 
         fun palette(theme: LevelTheme): Palette = when (theme) {
             LevelTheme.MEADOW -> Palette(
-                0x5C9E3C, 0x95C95A, 0x4F8C36, 0xC6B45E, 0.3f, 0x467E34,
-                0xD9B87A, 0xEED29A, 0x8A6236, 0x6E5232, 0xA89C88,
+                0x6E9648, 0x96B864, 0xB4AE66, 0.26f, 0x56803E,
+                0xC8955E, 0xDEB07A, 0x8E5A33, 0x4C2D17,
+                waterDeep = 0x4A84A0, waterShallow = 0x86B8BC, foam = 0xD6E6E2,
             )
             LevelTheme.AUTUMN -> Palette(
-                0x7A8E3C, 0xAFAE56, 0x6C7E36, 0xC08A48, 0.35f, 0x5E6A32,
-                0xD2AE76, 0xE8CC96, 0x7E5430, 0x5E4428, 0xA0927E,
-                waterDeep = 0x2A6A8A, waterShallow = 0x5AA2AE,
+                0x8C8246, 0xB8A262, 0xBE8450, 0.42f, 0x74683A,
+                0xCB9A66, 0xE4BB88, 0x8E5830, 0x4C2C18,
+                waterDeep = 0x2F7694, waterShallow = 0x66AEB8,
             )
             LevelTheme.FROST -> Palette(
-                0xCFDCEA, 0xF7FAFD, 0xA9BCCE, 0x8FA1B4, 0.3f, 0xB4C6D8,
-                0xA8B4C2, 0xC9D3DE, 0x6E7E92, 0x7A8696, 0x8E98A6, clouds = 0.3f,
-                waterDeep = 0x8CBCE0, waterShallow = 0xBCDCF2, foam = 0xF4FAFF, waterFlow = 0f,
+                0xC6D6E8, 0xF2F7FC, 0xB2C6DA, 0.35f, 0xA9BED2,
+                0xA59C96, 0xC2BAB2, 0x7F8DA2, 0x4A586E, clouds = 0.3f,
+                waterDeep = 0x86BCE4, waterShallow = 0xB6DCF4, foam = 0xF4FAFF, waterFlow = 0f, strokes = 0.4f,
             )
             LevelTheme.NIGHT -> Palette(
-                0x22472F, 0x3E6E48, 0x183626, 0x4E5A44, 0.3f, 0x17321F,
-                0x7A7084, 0x948AA0, 0x3A3446, 0x2E2A34, 0x6A6676, glow = 0x7FA8FF, glowAmount = 0.0f, clouds = 0f,
-                waterDeep = 0x123050, waterShallow = 0x2A5874, foam = 0x9EB8D4,
+                0x2F6050, 0x4C8A6A, 0x5E7A62, 0.3f, 0x254C42,
+                0x8A7E92, 0xA89CB0, 0x4E4258, 0x28202F, clouds = 0f,
+                waterDeep = 0x1E4870, waterShallow = 0x3C7898, foam = 0xA8C4E0,
             )
             LevelTheme.MARSH -> Palette(
-                0x4A6530, 0x7E9446, 0x34481F, 0x5C4A2C, 0.55f, 0x34461F,
-                0x9A8460, 0xB49E76, 0x4E3E26, 0x3E3220, 0x7E7462,
-                waterDeep = 0x344E30, waterShallow = 0x62804E, foam = 0xC4CEA0,
+                0x5E7A38, 0x8EA24C, 0x7A6438, 0.5f, 0x465C2C,
+                0xA08860, 0xBCA47A, 0x64492A, 0x342413,
+                waterDeep = 0x3E5E3C, waterShallow = 0x74945A, foam = 0xC8D2A6,
             )
             LevelTheme.EMBER -> Palette(
-                0x3A2D28, 0x5E4A3E, 0x2A201C, 0x241B17, 0.55f, 0x2A201C,
-                0x7E6250, 0x9A7A62, 0x3A1E14, 0x2A1A14, 0x5A4C46, glow = 0xFF6A1E, glowAmount = 1.6f, clouds = 0.3f,
-                waterDeep = 0xD2400E, waterShallow = 0xFF8A26, foam = 0xFFD68A, waterGlow = 2.2f, waterFlow = 0.35f,
+                0x51403A, 0x7A6256, 0x3C2E2A, 0.5f, 0x3C2F2B,
+                0x94745E, 0xB08E74, 0x5A2C1A, 0x2A1410, glow = 0xFF6A1E, glowAmount = 0.9f, clouds = 0.3f,
+                waterDeep = 0xE04A10, waterShallow = 0xFF8E2A, foam = 0xFFD68A, waterGlow = 1.6f, waterFlow = 0.35f,
+                strokes = 0.6f,
             )
+        }
+
+        /** The Evolution base: the land changes with the era. */
+        fun palette(era: Era): Palette = when (era) {
+            Era.MEDIEVAL -> palette(LevelTheme.MEADOW)
+            Era.GUNPOWDER -> Palette(
+                0x7C9044, 0xAAB45C, 0xC4A85C, 0.4f, 0x64783A,
+                0xC29262, 0xDAB082, 0x8A5832, 0x4A2C17,
+            )
+            Era.INDUSTRIAL -> Palette(
+                0x66764E, 0x8E9A6C, 0x8C826C, 0.5f, 0x505E40,
+                0x8E8880, 0xAAA49A, 0x5E5650, 0x322E2C,
+            )
+            Era.MODERN -> Palette(
+                0x5C8C58, 0x86B078, 0x9CB07C, 0.22f, 0x46724A,
+                0x9AA2A8, 0xBCC4C8, 0x5E6A70, 0x30383E,
+            )
+            Era.CYBERPUNK -> Palette(
+                0x34466A, 0x52658E, 0x5A4A80, 0.4f, 0x283654,
+                0x5E5480, 0x7A709E, 0x3A2A5C, 0x1C1430, glow = 0xD946EF, glowAmount = 0.5f, clouds = 0f,
+                waterDeep = 0x1E4870, waterShallow = 0x3C7898, foam = 0xA8C4E0,
+            )
+        }
+
+        /** The vegetation that grows in an era. */
+        fun growth(era: Era): LevelTheme = when (era) {
+            Era.INDUSTRIAL -> LevelTheme.MARSH
+            Era.CYBERPUNK -> LevelTheme.NIGHT
+            else -> LevelTheme.MEADOW
         }
     }
 
@@ -75,9 +124,10 @@ internal class PaintedGround(private val r3d: Renderer3D) {
     private var mask: Texture? = null
     private var maskW = 0
     private var maskH = 0
+    /** Signed distances in tiles: negative on the road / in the water. */
     private var road = FloatArray(0)
-    private var originX = 0f
-    private var originZ = 0f
+    private var water = FloatArray(0)
+    private val origin = -MARGIN.toFloat()
     private val sampler = TextureSampler(TextureSampler.MinFilter.LINEAR, TextureSampler.MagFilter.LINEAR, TextureSampler.WrapMode.CLAMP_TO_EDGE)
 
     /** One quad far beyond the field (the shader does all the painting). */
@@ -87,98 +137,62 @@ internal class PaintedGround(private val r3d: Renderer3D) {
         triUp(-EXTENT, y, EXTENT, EXTENT, y, -EXTENT, -EXTENT, y, -EXTENT, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF)
     })
 
-    /** Smoothed road value (0 grass .. 1 road center) at a world position, for placing trees and props. */
-    fun roadAt(x: Float, z: Float): Float {
-        if (maskW == 0) return 0f
-        val i = ((x - originX) * RES).toInt().coerceIn(0, maskW - 1)
-        val j = ((z - originZ) * RES).toInt().coerceIn(0, maskH - 1)
-        return road[j * maskW + i]
+    init {
+        val options = BitmapFactory.Options().apply { inPremultiplied = false }
+        val bmp = checkNotNull(context.assets.open("textures/ground.png").use { BitmapFactory.decodeStream(it, null, options) })
+        val pixels = ByteBuffer.allocateDirect(bmp.width * bmp.height * 4).order(ByteOrder.nativeOrder())
+        bmp.copyPixelsToBuffer(pixels)
+        pixels.flip()
+        val tex = Texture.Builder().width(bmp.width).height(bmp.height).levels(9)
+            .format(Texture.InternalFormat.RGBA8).sampler(Texture.Sampler.SAMPLER_2D)
+            .usage(Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE).build(r3d.engine)
+        tex.setImage(r3d.engine, 0, Texture.PixelBufferDescriptor(pixels, Texture.Format.RGBA, Texture.Type.UBYTE))
+        tex.generateMipmaps(r3d.engine)
+        bmp.recycle()
+        instance.setParameter(
+            "detail", tex,
+            TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR, TextureSampler.MagFilter.LINEAR, TextureSampler.WrapMode.REPEAT)
+                .apply { anisotropy = 4f },
+        )
     }
 
-    /** Rebuilds the mask for a battlefield and applies the chapter's colors. */
+    private fun sample(field: FloatArray, x: Float, z: Float): Float {
+        if (maskW == 0) return FAR
+        val i = ((x - origin) * RES).toInt().coerceIn(0, maskW - 1)
+        val j = ((z - origin) * RES).toInt().coerceIn(0, maskH - 1)
+        return field[j * maskW + i]
+    }
+
+    /** Tiles to the nearest road edge (negative on the road), for placing trees and props. */
+    fun roadDistance(x: Float, z: Float): Float = sample(road, x, z)
+
+    /** Tiles to the nearest shore (negative in the water). */
+    fun waterDistance(x: Float, z: Float): Float = sample(water, x, z)
+
+    /** Lays out roads and ponds for a battlefield and applies the chapter's colors. Call [bake] afterwards. */
     fun prepare(
         tiles: Array<Tile>, w: Int, h: Int, gates: List<Pair<Int, Int>>,
         keepX: Int, keepY: Int, keepW: Int, keepH: Int, p: Palette,
     ) {
-        originX = -MARGIN.toFloat()
-        originZ = -MARGIN.toFloat()
-        val mw = (w + 2 * MARGIN) * RES
-        val mh = (h + 2 * MARGIN) * RES
-        val raw = FloatArray(mw * mh)
-        val wet = FloatArray(mw * mh)
-        fun fillTile(tx: Int, ty: Int, v: Float, into: FloatArray) {
-            val x0 = (tx + MARGIN) * RES
-            val y0 = (ty + MARGIN) * RES
-            for (yy in y0 until y0 + RES) for (xx in x0 until x0 + RES) {
-                if (xx in 0 until mw && yy in 0 until mh) into[yy * mw + xx] = max(into[yy * mw + xx], v)
-            }
-        }
-        for (y in 0 until h) for (x in 0 until w) {
-            when (tiles[y * w + x]) {
-                Tile.ROAD -> fillTile(x, y, 1f, raw)
-                Tile.WATER -> fillTile(x, y, 1f, wet)
-                else -> Unit
-            }
-        }
-        // Roads leave the map straight out of every gate.
-        for ((gx, gy) in gates) {
-            val (dx, dy) = when {
-                gx == 0 -> -1 to 0
-                gx == w - 1 -> 1 to 0
-                gy == 0 -> 0 to -1
-                gy == h - 1 -> 0 to 1
-                else -> 0 to 0
-            }
-            fillTile(gx, gy, 1f, raw)
-            if (dx == 0 && dy == 0) continue
-            var x = gx + dx
-            var y = gy + dy
-            while (x in -MARGIN until w + MARGIN && y in -MARGIN until h + MARGIN) {
-                fillTile(x, y, 1f, raw)
-                x += dx
-                y += dy
-            }
-        }
-        // A trodden courtyard in front of the Keep.
-        for (y in keepY - 1..keepY + keepH) for (x in keepX - 1..keepX + keepW) {
-            if (x in 0 until w && y in 0 until h && tiles[y * w + x] != Tile.WATER) fillTile(x, y, 0.62f, raw)
-        }
-        road = blur(blur(raw, mw, mh, 3), mw, mh, 3)
-        // Twice blurred so pond corners come out round (the shader cuts the shore at ~0.5).
-        val wetBlur = blur(blur(wet, mw, mh, 3), mw, mh, 3)
-        val pixels = ByteBuffer.allocateDirect(mw * mh * 4)
-        for (i in 0 until mw * mh) {
-            pixels.put((road[i] * 255f).toInt().coerceIn(0, 255).toByte())
-            pixels.put((wetBlur[i] * 255f).toInt().coerceIn(0, 255).toByte())
-            pixels.put(0).put(0)
-        }
-        pixels.flip()
-        if (mw != maskW || mh != maskH || mask == null) {
-            mask?.let { r3d.engine.destroyTexture(it) }
-            mask = Texture.Builder().width(mw).height(mh).levels(1)
-                .format(Texture.InternalFormat.RGBA8).sampler(Texture.Sampler.SAMPLER_2D).build(r3d.engine)
-        }
-        maskW = mw
-        maskH = mh
-        mask!!.setImage(r3d.engine, 0, Texture.PixelBufferDescriptor(pixels, Texture.Format.RGBA, Texture.Type.UBYTE))
-        instance.setParameter("mask", mask!!, sampler)
-        instance.setParameter("origin", originX, originZ, mw / RES.toFloat(), mh / RES.toFloat())
+        maskW = (w + 2 * MARGIN) * RES
+        maskH = (h + 2 * MARGIN) * RES
+        road = blur(roadField(tiles, w, h, gates, keepX, keepY, keepW, keepH), maskW, maskH, 2)
+        water = blur(waterField(tiles, w, h), maskW, maskH, 1)
+        instance.setParameter("origin", origin, origin, maskW / RES.toFloat(), maskH / RES.toFloat())
         instance.setParameter("field", 0f, 0f, w.toFloat(), h.toFloat())
         fun lin(name: String, c: Int, a: Float = 1f) = instance.setParameter(
             name,
             MeshBuilder.srgbToLinear(c shr 16 and 0xff), MeshBuilder.srgbToLinear(c shr 8 and 0xff),
             MeshBuilder.srgbToLinear(c and 0xff), a,
         )
-        lin("grassDark", p.grassDark)
+        lin("grassDark", p.grassDark, p.strokes)
         lin("grassLight", p.grassLight)
-        lin("clump", p.clump)
         lin("dry", p.dry, p.dryAmount)
         lin("forest", p.forest)
         lin("road", p.road)
         lin("roadLight", p.roadLight)
-        lin("rim", p.rim)
-        lin("mud", p.mud)
-        lin("pebble", p.pebble)
+        lin("bank", p.bank)
+        lin("bankDark", p.bankDark)
         lin("glow", p.glow, p.glowAmount)
         lin("waterDeep", p.waterDeep, p.waterFlow)
         lin("waterShallow", p.waterShallow)
@@ -186,7 +200,218 @@ internal class PaintedGround(private val r3d: Renderer3D) {
         instance.setParameter("clouds", p.clouds)
     }
 
-    /** Separable box blur (radius in texels). */
+    /** Uploads the mask, with [shades] painted under everything that stands on the floor. */
+    fun bake(shades: List<Shade>) {
+        val mw = maskW
+        val mh = maskH
+        val light = FloatArray(mw * mh) { 1f }
+        for (s in shades) {
+            val i0 = ((s.x - s.r - origin) * RES).toInt().coerceAtLeast(0)
+            val i1 = ((s.x + s.r - origin) * RES).toInt().coerceAtMost(mw - 1)
+            val j0 = ((s.z - s.r - origin) * RES).toInt().coerceAtLeast(0)
+            val j1 = ((s.z + s.r - origin) * RES).toInt().coerceAtMost(mh - 1)
+            for (j in j0..j1) for (i in i0..i1) {
+                val d = hypot(origin + (i + 0.5f) / RES - s.x, origin + (j + 0.5f) / RES - s.z) / s.r
+                if (d >= 1f) continue
+                val k = 1f - d * d
+                light[j * mw + i] = min(light[j * mw + i], 1f - s.strength * k * k)
+            }
+        }
+        val pixels = ByteBuffer.allocateDirect(mw * mh * 16).order(ByteOrder.nativeOrder())
+        fun edge(i: Int, j: Int): Float {
+            val k = j.coerceIn(0, mh - 1) * mw + i.coerceIn(0, mw - 1)
+            return min(road[k], water[k])
+        }
+        for (j in 0 until mh) for (i in 0 until mw) {
+            val k = j * mw + i
+            val gx = edge(i + 1, j) - edge(i - 1, j)
+            val gz = edge(i, j + 1) - edge(i, j - 1)
+            pixels.putFloat(road[k])
+            pixels.putFloat(water[k])
+            // Which way the ground rises out of the road: -1 = toward -z (the far bank in the default view).
+            pixels.putFloat(gz / max(sqrt(gx * gx + gz * gz), 1e-4f))
+            pixels.putFloat(light[k])
+        }
+        pixels.flip()
+        val old = mask
+        val tex = Texture.Builder().width(mw).height(mh).levels(1)
+            .format(Texture.InternalFormat.RGBA16F).sampler(Texture.Sampler.SAMPLER_2D).build(r3d.engine)
+        tex.setImage(r3d.engine, 0, Texture.PixelBufferDescriptor(pixels, Texture.Format.RGBA, Texture.Type.FLOAT))
+        instance.setParameter("mask", tex, sampler)
+        mask = tex
+        old?.let { r3d.engine.destroyTexture(it) }
+    }
+
+    /**
+     * Distance to the road network: straight pieces between tile centers, quarter circles through corner tiles, a
+     * stub straight out of every gate and a rounded courtyard around the Keep.
+     */
+    private fun roadField(
+        tiles: Array<Tile>, w: Int, h: Int, gates: List<Pair<Int, Int>>, keepX: Int, keepY: Int, keepW: Int, keepH: Int,
+    ): FloatArray {
+        val out = FloatArray(maskW * maskH) { FAR }
+        val gateSet = gates.toHashSet()
+        fun isRoad(x: Int, y: Int) = x in 0 until w && y in 0 until h && (tiles[y * w + x] == Tile.ROAD || (x to y) in gateSet)
+        fun paint(x0: Float, z0: Float, x1: Float, z1: Float, dist: (Float, Float) -> Float) {
+            val reach = 2.2f
+            val i0 = ((x0 - reach - origin) * RES).toInt().coerceAtLeast(0)
+            val i1 = ((x1 + reach - origin) * RES).toInt().coerceAtMost(maskW - 1)
+            val j0 = ((z0 - reach - origin) * RES).toInt().coerceAtLeast(0)
+            val j1 = ((z1 + reach - origin) * RES).toInt().coerceAtMost(maskH - 1)
+            for (j in j0..j1) for (i in i0..i1) {
+                val d = dist(origin + (i + 0.5f) / RES, origin + (j + 0.5f) / RES)
+                val k = j * maskW + i
+                if (d < out[k]) out[k] = d
+            }
+        }
+        fun segment(ax: Float, az: Float, bx: Float, bz: Float) = paint(min(ax, bx), min(az, bz), max(ax, bx), max(az, bz)) { x, z ->
+            val dx = bx - ax
+            val dz = bz - az
+            val len2 = dx * dx + dz * dz
+            val t = if (len2 < 1e-6f) 0f else (((x - ax) * dx + (z - az) * dz) / len2).coerceIn(0f, 1f)
+            hypot(x - ax - dx * t, z - az - dz * t) - ROAD_HALF
+        }
+        val dirs = arrayOf(1 to 0, 0 to 1, -1 to 0, 0 to -1)
+        for (y in 0 until h) for (x in 0 until w) {
+            if (!isRoad(x, y)) continue
+            val cx = x + 0.5f
+            val cz = y + 0.5f
+            val isGate = (x to y) in gateSet
+            fun leavesMap(dx: Int, dy: Int) = x + dx !in 0 until w || y + dy !in 0 until h
+            val links = dirs.filter { (dx, dy) -> isRoad(x + dx, y + dy) || (isGate && leavesMap(dx, dy)) }
+            for ((dx, dy) in links) if (leavesMap(dx, dy)) segment(cx, cz, cx + dx * (MARGIN + 1), cz + dy * (MARGIN + 1))
+            val corner = links.size == 2 && links[0].first * links[1].first + links[0].second * links[1].second == 0
+            if (corner) {
+                val sx = links[0].first + links[1].first
+                val sz = links[0].second + links[1].second
+                val ax = cx + sx * 0.5f
+                val az = cz + sz * 0.5f
+                paint(cx - 0.5f, cz - 0.5f, cx + 0.5f, cz + 0.5f) { px, pz ->
+                    val vx = px - ax
+                    val vz = pz - az
+                    if (vx * sx <= 0f && vz * sz <= 0f) abs(hypot(vx, vz) - 0.5f) - ROAD_HALF else FAR
+                }
+            } else {
+                if (links.isEmpty()) segment(cx, cz, cx, cz)
+                for ((dx, dy) in links) segment(cx, cz, cx + dx * 0.5f, cz + dy * 0.5f)
+            }
+        }
+        // Double lanes: no strip of bank left between them.
+        for (y in 0 until h - 1) for (x in 0 until w - 1) {
+            if (!isRoad(x, y) || !isRoad(x + 1, y) || !isRoad(x, y + 1) || !isRoad(x + 1, y + 1)) continue
+            paint(x + 0.5f, y + 0.5f, x + 1.5f, y + 1.5f) { px, pz ->
+                hypot(max(abs(px - x - 1f) - 0.5f, 0f), max(abs(pz - y - 1f) - 0.5f, 0f)) - ROAD_HALF
+            }
+        }
+        // A trodden courtyard around the Keep.
+        val kx = keepX + keepW / 2f
+        val kz = keepY + keepH / 2f
+        val round = 0.95f
+        val hx = keepW / 2f + 0.62f - round
+        val hz = keepH / 2f + 0.62f - round
+        paint(kx - hx - round, kz - hz - round, kx + hx + round, kz + hz + round) { x, z ->
+            hypot(max(abs(x - kx) - hx, 0f), max(abs(z - kz) - hz, 0f)) - round
+        }
+        return out
+    }
+
+    /** Distance to the ponds, with every outer corner rounded off. */
+    private fun waterField(tiles: Array<Tile>, w: Int, h: Int): FloatArray {
+        val wet = BooleanArray(maskW * maskH)
+        var any = false
+        for (j in 0 until maskH) for (i in 0 until maskW) {
+            val x = i / RES - MARGIN
+            val y = j / RES - MARGIN
+            if (x in 0 until w && y in 0 until h && tiles[y * w + x] == Tile.WATER) {
+                wet[j * maskW + i] = true
+                any = true
+            }
+        }
+        if (!any) return FloatArray(maskW * maskH) { FAR }
+        // Shrink by the corner radius, then grow back: sharp corners don't survive. Every pond gets the roundest
+        // shape that still covers the middle of all its tiles.
+        val inside = distanceTo(BooleanArray(wet.size) { !wet[it] })
+        val out = FloatArray(wet.size) { 99f }
+        val round = FloatArray(wet.size)
+        val pond = IntArray(wet.size)
+        val shapes = floatArrayOf(0.95f, 0.72f, 0.42f).map { r ->
+            val d = distanceTo(BooleanArray(wet.size) { inside[it] >= r })
+            for (k in d.indices) d[k] -= r
+            r to d
+        }
+        val cores = shapes.map { BooleanArray(wet.size) }
+        val queue = IntArray(wet.size)
+        var id = 0
+        for (start in wet.indices) {
+            if (!wet[start] || pond[start] != 0) continue
+            id++
+            var tail = 0
+            queue[tail++] = start
+            pond[start] = id
+            var head = 0
+            while (head < tail) {
+                val k = queue[head++]
+                for (n in intArrayOf(k - 1, k + 1, k - maskW, k + maskW)) if (n in wet.indices && wet[n] && pond[n] == 0) {
+                    pond[n] = id
+                    queue[tail++] = n
+                }
+            }
+            val s = shapes.indexOfFirst { (_, d) ->
+                (0 until tail).all { q ->
+                    val k = queue[q]
+                    (k % maskW) % RES != RES / 2 || (k / maskW) % RES != RES / 2 || d[k] < -0.2f
+                }
+            }.let { if (it < 0) shapes.lastIndex else it }
+            for (q in 0 until tail) {
+                round[queue[q]] = shapes[s].first
+                cores[s][queue[q]] = inside[queue[q]] >= shapes[s].first
+            }
+        }
+        for ((s, core) in cores.withIndex()) {
+            if (core.none { it }) continue
+            val d = distanceTo(core)
+            for (k in out.indices) out[k] = min(out[k], d[k] - shapes[s].first)
+        }
+        for (k in out.indices) {
+            // Real depth further in, for the shallow-to-deep gradient.
+            // Wavy shores: mostly bitten inward, so the water never reaches a neighbouring road.
+            val x = origin + (k % maskW + 0.5f) / RES
+            val z = origin + (k / maskW + 0.5f) / RES
+            val wave = 0.5f + 0.28f * sin(x * 2.9f + 1.7f * sin(z * 1.9f)) + 0.22f * sin(z * 3.7f + 1.3f * sin(x * 2.3f) + 1.1f)
+            val d = if (wet[k] && inside[k] > round[k]) -inside[k] else out[k]
+            out[k] = min(d + wave * 0.24f - 0.04f, FAR)
+        }
+        return out
+    }
+
+    /** Two-pass chamfer distance (in tiles) to the nearest set texel. */
+    private fun distanceTo(set: BooleanArray): FloatArray {
+        val s = 1f / RES
+        val d = s * 1.4142f
+        val out = FloatArray(set.size) { if (set[it]) 0f else 99f }
+        fun relax(k: Int, i: Int, j: Int, di: Int, dj: Int, c: Float) {
+            if (i + di !in 0 until maskW || j + dj !in 0 until maskH) return
+            val v = out[(j + dj) * maskW + i + di] + c
+            if (v < out[k]) out[k] = v
+        }
+        for (j in 0 until maskH) for (i in 0 until maskW) {
+            val k = j * maskW + i
+            relax(k, i, j, -1, 0, s)
+            relax(k, i, j, 0, -1, s)
+            relax(k, i, j, -1, -1, d)
+            relax(k, i, j, 1, -1, d)
+        }
+        for (j in maskH - 1 downTo 0) for (i in maskW - 1 downTo 0) {
+            val k = j * maskW + i
+            relax(k, i, j, 1, 0, s)
+            relax(k, i, j, 0, 1, s)
+            relax(k, i, j, 1, 1, d)
+            relax(k, i, j, -1, 1, d)
+        }
+        return out
+    }
+
+    /** Separable box blur (radius in texels): softens the inner corners where roads meet. */
     private fun blur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
         val tmp = FloatArray(src.size)
         val out = FloatArray(src.size)
@@ -216,97 +441,102 @@ internal class PaintedGround(private val r3d: Renderer3D) {
             val b = MaterialBuilder().name("paintedGround")
                 .samplerParameter(
                     MaterialBuilder.SamplerType.SAMPLER_2D, MaterialBuilder.SamplerFormat.FLOAT,
-                    MaterialBuilder.ParameterPrecision.MEDIUM, "mask",
+                    MaterialBuilder.ParameterPrecision.HIGH, "mask",
+                )
+                .samplerParameter(
+                    MaterialBuilder.SamplerType.SAMPLER_2D, MaterialBuilder.SamplerFormat.FLOAT,
+                    MaterialBuilder.ParameterPrecision.MEDIUM, "detail",
                 )
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "origin")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "field")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT, "clouds")
-            for (name in listOf("grassDark", "grassLight", "clump", "dry", "forest", "road", "roadLight", "rim", "mud", "pebble", "glow", "waterDeep", "waterShallow", "foam")) {
+            for (name in listOf("grassDark", "grassLight", "dry", "forest", "road", "roadLight", "bank", "bankDark", "glow", "waterDeep", "waterShallow", "foam")) {
                 b.uniformParameter(MaterialBuilder.UniformType.FLOAT4, name)
             }
             r3d.compile(
                 b.shading(MaterialBuilder.Shading.LIT)
                     .material(
                         """
-                        float pgHash(highp vec2 p) {
-                            highp vec3 q = fract(vec3(p.xyx) * 0.1031);
-                            q += dot(q, q.yzx + 33.33);
-                            return fract((q.x + q.y) * q.z);
-                        }
-                        float pgNoise(highp vec2 p) {
-                            highp vec2 i = floor(p);
-                            vec2 f = fract(p);
-                            vec2 u = f * f * (3.0 - 2.0 * f);
-                            return mix(mix(pgHash(i), pgHash(i + vec2(1.0, 0.0)), u.x),
-                                       mix(pgHash(i + vec2(0.0, 1.0)), pgHash(i + vec2(1.0, 1.0)), u.x), u.y);
-                        }
-                        float pgFbm(highp vec2 p) {
-                            return pgNoise(p) * 0.5 + pgNoise(p * 2.03 + 1.7) * 0.3 + pgNoise(p * 4.01 + 3.1) * 0.2;
-                        }
                         void material(inout MaterialInputs material) {
                             highp vec2 p = getUserWorldPosition().xz;
-                            vec4 m = texture(materialParams_mask, (p - materialParams.origin.xy) / materialParams.origin.zw);
-                            float roadV = m.r;
-                            float wet = m.g;
-                            float n1 = pgFbm(p * 0.9);
-                            float n2 = pgNoise(p * 3.7);
+                            highp vec4 m = texture(materialParams_mask, (p - materialParams.origin.xy) / materialParams.origin.zw);
+                            // Close-up strokes, a larger turned copy that breaks up the repetition, and broad sweeps.
+                            vec3 fine = texture(materialParams_detail, p * 0.125).rgb;
+                            vec3 mid = texture(materialParams_detail, vec2(p.y, -p.x) * 0.047 + 0.31).rgb;
+                            // (Bent out of line: noise this large would show its grid as straight edges.)
+                            vec2 bend = (mid.gr - 0.5) * 0.05;
+                            vec3 broad = texture(materialParams_detail, vec2(p.x + p.y, p.y - p.x) * 0.0143 + 0.17 + bend).rgb;
                             highp float t = getUserTime().x;
-                            // Ponds: the blurred water mask cut at ~0.5 with a wobbly shore.
-                            float we = wet + (n1 - 0.5) * 0.16;
-                            float water = smoothstep(0.5, 0.535, we);
-                            highp float tf = t * materialParams.waterDeep.a;
-                            float ra = pgNoise(p * 2.6 + vec2(tf * 0.6, tf * 0.35)) - 0.5;
-                            float rb = pgNoise(p * 3.1 - vec2(tf * 0.4, -tf * 0.5) + 4.0) - 0.5;
-                            material.normal = normalize(vec3(ra * 0.5 * water, rb * 0.5 * water, 1.0));
+
+                            // Blades hang over the edges of roads and ponds; a slow wobble keeps the edges hand-drawn.
+                            float wobble = (mid.g - 0.5) * 0.3;
+                            float hang = fine.b * 0.12;
+                            float roadIn = -(m.r + wobble * 0.5 + hang);
+                            float pondIn = -(m.g + wobble * 1.15 + hang * 0.45);
+                            float inside = max(roadIn, pondIn);
+                            float aa = max(fwidth(m.r + m.g) * 0.7, 0.008);
+                            float sunk = smoothstep(-aa, aa, inside);
+                            float isPond = smoothstep(-0.02, 0.02, pondIn - roadIn);
+                            // The far side shows an earth bank, the near side only a thin dark lip.
+                            float farSide = smoothstep(0.35, -0.75, m.b);
+                            float bankW = mix(0.035, 0.15, farSide) * (0.8 + 0.4 * fine.g) + isPond * 0.03;
+
+                            // Meadow: broad light and dark sweeps, painted strokes, dry patches.
+                            float strokes = materialParams.grassDark.a;
+                            float sweep = smoothstep(0.36, 0.64, broad.r * 0.55 + mid.r * 0.45);
+                            vec3 grass = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, sweep);
+                            grass = mix(grass, materialParams.dry.rgb, smoothstep(0.55, 0.7, broad.g) * materialParams.dry.a);
+                            vec2 beyond = max(materialParams.field.xy - p, p - materialParams.field.zw);
+                            float outside = smoothstep(-0.2, 2.6, max(beyond.x, beyond.y));
+                            grass = mix(grass, materialParams.forest.rgb, outside * 0.8);
+                            grass *= 1.0 + ((fine.r - 0.5) * 1.35 + (mid.r - 0.5) * 0.35) * strokes;
+                            // Sunlit rim right above the bank.
+                            float rim = smoothstep(-0.14, -0.01, inside) * (1.0 - sunk);
+                            grass = mix(grass, materialParams.grassLight.rgb * 1.12, rim * mix(0.15, 0.55, farSide));
+
+                            // Packed dirt: worn lighter toward the middle, brushed and pebbled.
+                            float worn = smoothstep(0.08, 0.42, roadIn + (mid.g - 0.5) * 0.35);
+                            vec3 dirt = mix(materialParams.road.rgb, materialParams.roadLight.rgb, worn);
+                            dirt *= 1.0 + (fine.g - 0.5) * 0.7;
+                            dirt *= 1.0 - smoothstep(0.52, 0.72, 1.0 - broad.g) * 0.12;
+                            // Shade cast by the bank, and a softer one hugging the near edge.
+                            dirt *= 1.0 - (1.0 - smoothstep(bankW, bankW + mix(0.08, 0.26, farSide), roadIn)) * mix(0.16, 0.3, farSide);
+
+                            // Ponds: shallow ring, deep center, foam lapping at the shore.
+                            float flow = materialParams.waterDeep.a;
+                            highp float tf = t * flow;
+                            float wa = texture(materialParams_detail, p * 0.09 + vec2(tf * 0.011, tf * 0.007)).g;
+                            float wb = texture(materialParams_detail, vec2(p.y, p.x) * 0.13 - vec2(tf * 0.009, -tf * 0.012)).g;
+                            float depth = pondIn - bankW;
+                            float lap = 0.026 + 0.016 * sin(tf * 1.4 + (wa - 0.5) * 14.0);
+                            float foam = (1.0 - smoothstep(lap - 0.015, lap + 0.015, depth)) * 0.7;
+                            float glint = smoothstep(0.6, 0.68, wa * 0.5 + wb * 0.5) * 0.2 * min(flow, 1.0);
+                            vec3 pond = mix(materialParams.waterShallow.rgb, materialParams.waterDeep.rgb, smoothstep(0.02, 0.65, depth + (wa - 0.5) * 0.3));
+                            pond = mix(pond, materialParams.foam.rgb, clamp(foam + glint, 0.0, 1.0));
+
+                            // Earth bank between the meadow and whatever lies below it.
+                            float onBank = 1.0 - smoothstep(bankW - aa, bankW + aa, inside);
+                            vec3 earth = mix(materialParams.bank.rgb, materialParams.bankDark.rgb, smoothstep(0.15, 1.0, inside / bankW));
+                            earth *= 1.0 + (fine.g - 0.5) * 1.1;
+                            vec3 low = mix(mix(dirt, pond, isPond), earth, onBank);
+                            vec3 col = mix(grass, low, sunk);
+                            float wetness = sunk * isPond * (1.0 - onBank);
+
+                            // Soft shade under trees and rocks (cooler, never black), then drifting cloud shadows.
+                            col *= mix(vec3(0.42, 0.5, 0.56), vec3(1.0), clamp(m.a, 0.0, 1.0));
+                            float cloud = texture(materialParams_detail, vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6) * 0.016 + bend + vec2(t * 0.0042, t * 0.0024)).g;
+                            col *= 1.0 - smoothstep(0.5, 0.66, cloud) * materialParams.clouds * 0.3;
+
+                            material.normal = normalize(vec3((wa - 0.5) * 0.5 * wetness * flow, (wb - 0.5) * 0.5 * wetness * flow, 1.0));
                             prepareMaterial(material);
-                            // Organic road edge: the blurred mask wobbled by noise.
-                            float edge = roadV + (n1 - 0.5) * 0.3 + (n2 - 0.5) * 0.08;
-                            float onRoad = smoothstep(0.46, 0.52, edge);
-                            float rim = smoothstep(0.32, 0.46, edge) * (1.0 - onRoad);
-                            // Painted grass: broad light/dark sweeps, darker clumps, dry patches.
-                            float big = pgFbm(p * 0.22);
-                            vec3 grass = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, smoothstep(0.3, 0.75, big));
-                            float clump = smoothstep(0.55, 0.8, pgNoise(p * 1.55 + 9.0));
-                            grass = mix(grass, materialParams.clump.rgb, clump * 0.38);
-                            grass *= 0.9 + 0.2 * n2;
-                            grass = mix(grass, materialParams.dry.rgb, smoothstep(0.62, 0.82, pgNoise(p * 0.5 + 17.0)) * materialParams.dry.a);
-                            // Forest floor beyond the field.
-                            vec2 out2 = max(materialParams.field.xy - p, p - materialParams.field.zw);
-                            float outside = smoothstep(0.2, 3.0, max(out2.x, out2.y));
-                            grass = mix(grass, materialParams.forest.rgb, outside * 0.75);
-                            // Grass darkens toward the road's lip.
-                            grass *= 1.0 - smoothstep(0.18, 0.34, edge) * 0.18;
-                            // Dirt road: lighter worn center, speckled, with pebbles.
-                            vec3 rc = mix(materialParams.road.rgb, materialParams.roadLight.rgb, smoothstep(0.62, 0.97, roadV + (n1 - 0.5) * 0.3));
-                            rc *= 0.9 + 0.18 * pgNoise(p * 6.5);
-                            highp vec2 cp = p * 7.0;
-                            highp vec2 cell = floor(cp);
-                            float h = pgHash(cell);
-                            vec2 off = vec2(pgHash(cell + 3.1), pgHash(cell + 7.7)) - 0.5;
-                            float peb = step(h, 0.13) * smoothstep(0.2, 0.1, length(fract(cp) - 0.5 - off * 0.5));
-                            rc = mix(rc, materialParams.pebble.rgb, peb * 0.85);
-                            vec3 col = mix(grass, materialParams.rim.rgb, rim);
-                            col = mix(col, rc, onRoad);
-                            col = mix(col, materialParams.mud.rgb, smoothstep(0.12, 0.5, wet) * (1.0 - onRoad) * 0.85);
-                            // Dark wet bank right at the shore, then shallow ring, deep center, foam and ripple rings.
-                            col *= 1.0 - smoothstep(0.4, 0.5, we) * (1.0 - water) * 0.35;
-                            vec3 wc = mix(materialParams.waterShallow.rgb, materialParams.waterDeep.rgb, smoothstep(0.6, 0.9, wet + (n2 - 0.5) * 0.1));
-                            float shore = 1.0 - smoothstep(0.535, 0.58, we);
-                            float ring = smoothstep(0.82, 0.97, sin(we * 48.0 - tf * 2.2)) * (1.0 - smoothstep(0.56, 0.72, we));
-                            float foam = clamp(shore * 0.9 + ring * 0.45, 0.0, 1.0);
-                            wc = mix(wc, materialParams.foam.rgb, foam);
-                            col = mix(col, wc, water);
-                            // Cloud shadows drifting over everything.
-                            float cloud = pgNoise(p * 0.1 + vec2(t * 0.032, t * 0.018)) * 0.65 + pgNoise(p * 0.23 + vec2(t * 0.05, -t * 0.014)) * 0.35;
-                            col *= 1.0 - smoothstep(0.52, 0.74, cloud) * materialParams.clouds * 0.38;
                             material.baseColor = vec4(col, 1.0);
-                            material.roughness = mix(mix(0.95, 0.86, onRoad), mix(0.12, 0.6, foam), water);
+                            material.roughness = mix(0.95, mix(0.22, 0.7, foam), wetness);
                             material.metallic = 0.0;
-                            material.reflectance = mix(0.2, 0.55, water);
-                            // Glowing cracks along the road rims and lava pools (Ashen Marches).
-                            float pulse = 0.65 + 0.35 * sin(t * 2.0 + p.x * 2.7 + p.y * 1.3);
-                            vec3 glowCol = materialParams.glow.rgb * rim * rim * materialParams.glow.a * pulse;
-                            glowCol += wc * water * materialParams.foam.a * (0.75 + 0.25 * pulse);
+                            material.reflectance = mix(0.15, 0.45, wetness);
+                            // Glowing cracks in the banks and lava pools (Ashen Marches).
+                            float pulse = 0.7 + 0.3 * sin(t * 1.8 + p.x * 2.7 + p.y * 1.3);
+                            vec3 glowCol = materialParams.glow.rgb * sunk * onBank * smoothstep(0.5, 0.62, fine.g) * materialParams.glow.a * pulse;
+                            glowCol += pond * wetness * materialParams.foam.a * (0.8 + 0.2 * pulse);
                             material.emissive = vec4(glowCol, 0.0);
                         }
                         """.trimIndent(),

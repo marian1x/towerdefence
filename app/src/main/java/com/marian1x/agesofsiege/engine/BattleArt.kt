@@ -1,7 +1,5 @@
 package com.marian1x.agesofsiege.engine
 
-import com.marian1x.agesofsiege.core.Tile
-
 /** Procedural pieces for campaign battlefields and the new raider types. */
 internal object BattleArt {
     private const val CLOTH = 0x8E3B2E
@@ -119,98 +117,6 @@ internal object BattleArt {
     fun staff(b: MeshBuilder) = with(b) {
         box(0.2f, 0f, 0.05f, 0.24f, 1.05f, 0.09f, Palette.WOOD_DARK)
         push { translate(0.22f, 1.12f, 0.07f); ico(0.085f, SHAMAN_GLOW, 1) }
-    }
-
-    /** Dirt/cobble roads with biome-matched stone curbs, one draw call for the whole battlefield. */
-    fun roads(
-        b: MeshBuilder,
-        tiles: Array<Tile>,
-        w: Int,
-        h: Int,
-        roadColor: Int = Palette.DIRT,
-        roadDark: Int = Palette.DIRT_DARK,
-        curbColor: Int = Palette.STONE_LIGHT,
-    ) = with(b) {
-        fun road(x: Int, y: Int) = x in 0 until w && y in 0 until h && tiles[y * w + x] == Tile.ROAD
-        for (y in 0 until h) for (x in 0 until w) {
-            if (!road(x, y)) continue
-            val n = ((x * 73856093) xor (y * 19349663)) and 0xff
-            val c = MeshBuilder.mix(roadColor, roadDark, (n % 40) / 100f)
-            box(x + 0f, 0.004f, y + 0f, x + 1f, 0.028f, y + 1f, c)
-            // Pebbles and ruts.
-            if (n % 3 == 0) box(x + 0.2f, 0.028f, y + 0.3f, x + 0.32f, 0.045f, y + 0.4f, curbColor)
-            if (n % 5 == 1) box(x + 0.62f, 0.028f, y + 0.55f, x + 0.7f, 0.04f, y + 0.63f, Palette.STONE_DARK)
-            // Curb stones on edges that border grass.
-            if (!road(x - 1, y) && x > 0) box(x + 0f, 0.004f, y + 0.05f, x + 0.07f, 0.06f, y + 0.95f, curbColor)
-            if (!road(x + 1, y) && x < w - 1) box(x + 0.93f, 0.004f, y + 0.05f, x + 1f, 0.06f, y + 0.95f, curbColor)
-            if (!road(x, y - 1) && y > 0) box(x + 0.05f, 0.004f, y + 0f, x + 0.95f, 0.06f, y + 0.07f, curbColor)
-            if (!road(x, y + 1) && y < h - 1) box(x + 0.05f, 0.004f, y + 0.93f, x + 0.95f, 0.06f, y + 1f, curbColor)
-        }
-    }
-
-    /** Procedural biome-matched approach tiles immediately outside each map's entry gates (no overlap with interior roads or border hills). */
-    fun gateEntrances(
-        b: MeshBuilder,
-        gates: List<Pair<Int, Int>>,
-        w: Int,
-        h: Int,
-        roadColor: Int = Palette.DIRT,
-        roadDark: Int = Palette.DIRT_DARK,
-        curbColor: Int = Palette.STONE_LIGHT,
-    ) = with(b) {
-        for ((gx, gy) in gates) {
-            val outside: Pair<Int, Int> = when {
-                gx == 0 -> -1 to gy
-                gx == w - 1 -> w to gy
-                gy == 0 -> gx to -1
-                gy == h - 1 -> gx to h
-                else -> continue
-            }
-            val (tx, ty) = outside
-            val horizontal = gx == 0 || gx == w - 1
-            val c = MeshBuilder.mix(roadColor, roadDark, 0.2f)
-            box(tx + 0f, 0.006f, ty + 0f, tx + 1f, 0.028f, ty + 1f, c)
-            if (horizontal) {
-                box(tx + 0.05f, 0.006f, ty + 0f, tx + 0.95f, 0.058f, ty + 0.07f, curbColor)
-                box(tx + 0.05f, 0.006f, ty + 0.93f, tx + 0.95f, 0.058f, ty + 1f, curbColor)
-            } else {
-                box(tx + 0f, 0.006f, ty + 0.05f, tx + 0.07f, 0.058f, ty + 0.95f, curbColor)
-                box(tx + 0.93f, 0.006f, ty + 0.05f, tx + 1f, 0.058f, ty + 0.95f, curbColor)
-            }
-        }
-    }
-
-    /** Flat quads for pond tiles (drawn with the water material). */
-    fun water(b: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int) = with(b) {
-        for (y in 0 until h) for (x in 0 until w) {
-            if (tiles[y * w + x] != Tile.WATER) continue
-            quad(V3(x + 0f, 0f, y + 1f), V3(x + 1f, 0f, y + 1f), V3(x + 1f, 0f, y + 0f), V3(x + 0f, 0f, y + 0f), Palette.WHITE)
-        }
-    }
-
-    /** Muddy banks around ponds. */
-    fun shores(b: MeshBuilder, tiles: Array<Tile>, w: Int, h: Int) = with(b) {
-        for (y in 0 until h) for (x in 0 until w) {
-            if (tiles[y * w + x] != Tile.WATER) continue
-            box(x - 0.04f, 0.002f, y - 0.04f, x + 1.04f, 0.012f, y + 1.04f, 0x6B5638)
-        }
-    }
-
-    /** War Banner tower: a stone plinth, a tall pole and a big flag (more flags per level). */
-    fun banner(b: MeshBuilder, tier: Int) = with(b) {
-        prism(8, 0.42f, 0.38f, 0f, 0.18f, Palette.STONE_DARK, Palette.STONE_LIGHT)
-        prism(8, 0.26f, 0.24f, 0.18f, 0.36f, Palette.STONE)
-        cbox(0.07f, 0.07f, 0.36f, 1.95f, Palette.WOOD_DARK)
-        push { translate(0f, 1.98f, 0f); ico(0.07f, Palette.GOLD, 1) }
-        box(0.035f, 1.25f, -0.02f, 0.62f, 1.85f, 0.02f, Palette.ROOF_RED)
-        box(0.035f, 1.25f, -0.025f, 0.62f, 1.31f, 0.025f, Palette.GOLD)
-        box(0.25f, 1.47f, -0.026f, 0.42f, 1.64f, 0.026f, Palette.GOLD)
-        if (tier >= 2) for (side in listOf(-1f, 1f)) push {
-            translate(side * 0.3f, 0.18f, 0.2f)
-            cbox(0.04f, 0.04f, 0f, 1.0f, Palette.WOOD_DARK)
-            box(0.02f, 0.62f, -0.012f, 0.26f, 0.95f, 0.012f, Palette.ROOF_BLUE)
-        }
-        if (tier >= 3) push { translate(0f, 0.36f, 0f); prism(8, 0.2f, 0.16f, 0f, 0.12f, Palette.GOLD) }
     }
 
     /** Thin gilded crown for veteran tower types (cosmetic, earned by kills over the campaign). */

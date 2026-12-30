@@ -48,6 +48,7 @@ import com.marian1x.agesofsiege.game.EraVisuals.Companion.structureKit
 import com.marian1x.agesofsiege.engine.BattleArt
 import com.marian1x.agesofsiege.engine.TerrainArt
 import com.marian1x.agesofsiege.engine.PaintedGround
+import com.marian1x.agesofsiege.engine.SceneryArt
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
@@ -62,6 +63,7 @@ import java.io.FileNotFoundException
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -308,8 +310,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var smokeTimer = 0f
 
     // Static world: glTF ground + obstacles, procedural water.
-    private val worldModels = ArrayList<Model>()
-    private var waterEntity = 0
 
     private class Piece(val root: Int, val bounds: FloatArray, val model: Model? = null) {
         val top get() = bounds[4]
@@ -435,16 +435,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val tarMi = r3d.litInstance(0x2A1C12, r3d.ghostMaterial, 0.72f)
     private val tarMesh by lazy { mesh("disc") { Models.discMesh(this) } }
     private val arkGlowMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
-    private val terrainMi = r3d.litInstance(0xFFFFFF, r3d.terrainMaterial)
     private val foliageMi = r3d.litInstance(0xFFFFFF, r3d.foliageMaterial).also { it.setParameter("wind", 1f) }
     private val emberMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
-    /** Cartoon outlines of procedural trees and props (ink color per chapter). */
-    private val inkMi = r3d.litInstance(0x24180E, r3d.inkMaterial)
-    private val iceMi = r3d.litInstance(0xFFFFFF, r3d.crystalMaterial)
+    /** Trees of the painted battlefields: the same swaying material as grass, but much stiffer. */
+    private val treeMi = r3d.litInstance(0xFFFFFF, r3d.foliageMaterial).also { it.setParameter("wind", 0.3f) }
     private val clothMi = r3d.litInstance(0xFFFFFF, r3d.clothMaterial)
     private val bannerMesh by lazy { r3d.upload(MeshBuilder().apply { BattleArt.bannerCloth(this, 0x2F5FB8, Palette.GOLD) }) }
     private val marks = GroundMarks(r3d)
-    private val paintedGround by lazy { PaintedGround(r3d) }
+    private val paintedGround by lazy { PaintedGround(r3d, context) }
     private val birds = Birds(r3d)
     /** Dust kicked up by marching raiders (snow on frozen maps). */
     private var dustColor = 0xB89A6E
@@ -1533,6 +1531,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         "archer" -> "archer_crew"
         "ballista" -> "ballista_head"
         "catapult" -> "catapult_head"
+        "repeater" -> "repeater_head"
         else -> null
     }
 
@@ -1566,24 +1565,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun createStructureVisual(s: Structure): StructureVisual {
         val baseName = baseModelName(s)
-        val tier = s.level.coerceIn(1, 3)
-        val baseMi = if (s.defId == "frost") crystalTowerMaterial else towerMaterial
-        val base = if (TowerArt.hasBody(s.defId)) {
-            meshPiece(baseName, baseMi) { TowerArt.body(this, s.defId, tier) }
-        } else {
-            modelPiece(baseName, if (s.kind == StructureKind.WALL) 24 else 6)
-        }
-        val head = if (s.defId == "repeater") {
-            meshPiece("repeater-head", metalTowerMaterial) { TowerArt.repeaterHead(this) }
-        } else {
-            headModelName(s)?.let { modelPiece(it, 6) }
-        }
-        val headY = when (s.defId) {
-            "repeater" -> TowerArt.REPEATER_MOUNT
-            "frost" -> 1.25f
-            "brazier" -> 0.83f
-            else -> models.headY(baseName)
-        }
+        val base = modelPiece(baseName, if (s.kind == StructureKind.WALL) 24 else 6)
+        val head = headModelName(s)?.let { modelPiece(it, 6) }
+        val headY = models.headY(baseName)
         val trim = if (s.kind == StructureKind.TOWER && battle != null) profile.towerTier(s.defId) else 0
         val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
         val hasEraDetail = visualEra != Era.MEDIEVAL
@@ -1611,7 +1595,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     if (s.kind == StructureKind.TOWER || s.kind == StructureKind.KEEP) {
                         TowerArt.eraDetail(this, visualEra, s.kind == StructureKind.KEEP)
                     }
-                    if (s.kind != StructureKind.TOWER) {
+                    if (s.kind != StructureKind.TOWER && !isKeep) {
                         push { structureKit(visualEra, s.defId, s.w, s.h, base.top) }
                     }
                 }
@@ -1650,7 +1634,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         "outrider", "brute", "warlord" -> defId
         "wagon" -> "raider"
         "shieldbearer" -> "rival"
-        "shaman" -> "villager_f"
+        "shaman" -> "shaman"
         "harpy" -> "outrider"
         "ram" -> "brute"
         else -> "raider"
@@ -1669,63 +1653,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun buildWorld() {
         if (battle == null) campaign.setArmory(profile.armoryBonuses())
-        for (m in worldModels) models.release(m)
-        worldModels.clear()
         val g = game
 
         val theme = g.level?.theme ?: LevelTheme.MEADOW
-        val biome = if (g.level != null) Looks.biome(theme) else Looks.biome(campaign.evolution.era)
-
-        // Realm base: island of Kenney tiles (tools/blender/build_assets.py). Battles use the painted mainland below.
-        val painted = g.level != null
-        if (!painted) {
-            val ground = models.acquire("ground", 1)
-            models.setTint(ground, biome.groundTint[0], biome.groundTint[1], biome.groundTint[2])
-            r3d.setTransform(ground.root, 0f, 0f, 0f)
-            worldModels += ground
-        }
-
-        // Animated water all around the island.
-        if (waterEntity == 0) {
-            val water = MeshBuilder().apply {
-                val cx = g.width / 2f
-                val cz = g.height / 2f
-                val n = 24
-                val size = 160f
-                val step = size / n
-                for (i in 0 until n) for (j in 0 until n) {
-                    val x0 = cx - size / 2 + i * step
-                    val z0 = cz - size / 2 + j * step
-                    quad(
-                        com.marian1x.agesofsiege.engine.V3(x0, 0f, z0 + step),
-                        com.marian1x.agesofsiege.engine.V3(x0 + step, 0f, z0 + step),
-                        com.marian1x.agesofsiege.engine.V3(x0 + step, 0f, z0),
-                        com.marian1x.agesofsiege.engine.V3(x0, 0f, z0),
-                        Palette.WHITE,
-                    )
-                }
-            }
-            waterEntity = r3d.createRenderable(r3d.upload(water), r3d.waterInstance, shadows = false)
-            r3d.setTransform(waterEntity, 0f, WATER_LEVEL, 0f)
-            r3d.scene.addEntity(waterEntity)
-        }
-        r3d.applyWaterBiome(biome.waterDeep, biome.waterShallow, biome.waterFoam, biome.waterEmissive)
-
-        // Trees and rocks inside the base (seeded per save, tinted to match chapter biome).
-        for (o in g.obstacles) {
-            if (painted) continue // drawn procedurally in the forest's style below
-            val name = when {
-                o.kind == 1 -> "boulders"
-                o.variant % 2 == 0 -> "grove"
-                else -> "pines"
-            }
-            val m = models.acquire(name, 8)
-            if (o.kind != 1) {
-                models.setTint(m, biome.foliageTint[0], biome.foliageTint[1], biome.foliageTint[2])
-            }
-            r3d.setTransform(m.root, o.x + 0.5f, 0f, o.y + 0.5f, yaw = (o.variant % 628) / 100f)
-            worldModels += m
-        }
+        val era = campaign.evolution.era
 
         // Per-battlefield pieces: gate flags, biome gate entrances, roads, ponds.
         for ((e, m) in levelPieces) {
@@ -1742,39 +1673,33 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             levelPieces += e to m
         }
         addPiece(MeshBuilder().apply { TowerArt.gates(this, g.gates, allOpen = g.level != null, width = g.width, height = g.height) }, towerMaterial, true)
-        // A living battlefield: ground detail, grass tufts and biome props (see TerrainArt).
-        val style = if (g.level != null) TerrainArt.style(theme) else TerrainArt.style(campaign.evolution.era)
-        TerrainArt.applyStyle(terrainMi, style)
-        foliageMi.setParameter("wind", style.wind)
+        val growth = if (g.level != null) theme else PaintedGround.growth(era)
+        val wind = TerrainArt.wind(growth)
+        foliageMi.setParameter("wind", wind)
         val density = if (prefs.highQuality) 1f else 0.55f
         val terrainSeed = (g.level?.id?.hashCode() ?: g.seed.toInt()) and 0x7fffffff
-        if (painted) {
-            // Hand-painted mainland: organic roads, grass, mud and forest floor in one shader, framed by forest.
-            val k0 = g.keep
-            paintedGround.prepare(g.tiles, g.width, g.height, g.gates, k0.x, k0.y, k0.w, k0.h, PaintedGround.palette(theme))
-            val groundEntity = r3d.createRenderable(paintedGround.mesh, paintedGround.instance, shadows = false)
-            r3d.scene.addEntity(groundEntity)
-            levelPieces += groundEntity to null
-            val near = MeshBuilder()
-            val far = MeshBuilder()
-            val ink = MeshBuilder()
-            TerrainArt.forest(near, far, ink, g.width, g.height, theme, terrainSeed, density, paintedGround::roadAt)
-            for (o in g.obstacles) TerrainArt.fieldObstacle(near, ink, o.x, o.y, o.kind, o.variant, theme)
-            TerrainArt.roadside(near, ink, g.width, g.height, g.gates, theme, terrainSeed)
-            addPiece(near, r3d.defaultLit, true)
-            addPiece(far, r3d.defaultLit, false)
-            r3d.setTint(inkMi, TerrainArt.inkColor(theme))
-            addPiece(ink, inkMi, false)
-        } else {
-            addPiece(
-                MeshBuilder().apply { BattleArt.gateEntrances(this, g.gates, g.width, g.height, biome.roadColor, biome.roadDark, biome.curbColor) },
-                r3d.defaultLit,
-                false,
-            )
-            addPiece(MeshBuilder().apply { TerrainArt.overlay(this, g.tiles, g.width, g.height, g.gates) }, terrainMi, false)
-            levelPieces.lastOrNull()?.let { r3d.setPriority(it.first, 0) }
-        }
-        dustColor = if (theme == LevelTheme.FROST) 0xF2F6FA else MeshBuilder.mix(biome.roadColor, 0xFFFFFF, 0.25f)
+        // Hand-painted mainland: organic roads, grass, mud and forest floor in one shader, framed by forest.
+        val k0 = g.keep
+        val palette = if (g.level != null) PaintedGround.palette(theme) else PaintedGround.palette(era)
+        paintedGround.prepare(g.tiles, g.width, g.height, g.gates, k0.x, k0.y, k0.w, k0.h, palette)
+        val groundEntity = r3d.createRenderable(paintedGround.mesh, paintedGround.instance, shadows = false)
+        r3d.scene.addEntity(groundEntity)
+        levelPieces += groundEntity to null
+        val hasArk = g.level == null && (era == Era.CYBERPUNK || campaign.evolution.arkStage > 0)
+        val scenery = SceneryArt.build(
+            growth, g.tiles, g.width, g.height, g.obstacles.map { SceneryArt.Obstacle(it.x, it.y, it.kind, it.variant) }, terrainSeed, density,
+            // Nothing grows on the launch pad of the Orbital Ark.
+            roadDistance = { x, z -> if (hasArk && hypot(x - ARK_X, z - ARK_Z) < 3f) -1f else paintedGround.roadDistance(x, z) },
+            waterDistance = paintedGround::waterDistance,
+        )
+        TerrainArt.roadside(scenery.solids, g.width, g.height, g.gates, growth, terrainSeed)
+        paintedGround.bake(scenery.shades)
+        treeMi.setParameter("wind", wind * 0.3f)
+        for (m in scenery.near.values) addPiece(m, treeMi, true)
+        for (m in scenery.far.values) addPiece(m, treeMi, false)
+        addPiece(scenery.solids, r3d.defaultLit, true)
+        addPiece(scenery.plants, foliageMi, false)
+        dustColor = if (theme == LevelTheme.FROST) 0xF2F6FA else MeshBuilder.mix(palette.roadLight, 0xFFFFFF, 0.2f)
         birds.enabled = theme != LevelTheme.NIGHT && (g.level != null || campaign.evolution.era != Era.CYBERPUNK)
         // Banners flying at the Keep's front corners.
         val k = g.keep
@@ -1786,23 +1711,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             r3d.scene.addEntity(e)
             levelPieces += e to null
         }
-        val solids = MeshBuilder()
-        addPiece(
-            MeshBuilder().apply { TerrainArt.foliage(this, solids, g.tiles, g.width, g.height, g.gates, style, terrainSeed, density) },
-            foliageMi,
-            false,
-        )
-        addPiece(solids, r3d.defaultLit, false)
-        if (style.props == TerrainArt.Props.EMBERS) {
+        if (theme == LevelTheme.EMBER) {
             addPiece(MeshBuilder().apply { TerrainArt.embers(this, g.tiles, g.width, g.height, g.gates, terrainSeed, density) }, emberMi, false)
         }
         if (theme == LevelTheme.FROST) {
-            val sheet = MeshBuilder()
-            addPiece(MeshBuilder().apply { TerrainArt.ice(this, sheet, g.tiles, g.width, g.height, terrainSeed, cracksOnly = painted) }, foliageMi, false)
-            addPiece(sheet, iceMi, false)
+            addPiece(MeshBuilder().apply { TerrainArt.ice(this, g.tiles, g.width, g.height, terrainSeed) }, foliageMi, false)
         }
-        // Battlefield roads, shores and ponds are all painted by the ground shader (PaintedGround).
-        if (g.level == null && (campaign.evolution.era == Era.CYBERPUNK || campaign.evolution.arkStage > 0)) {
+        if (hasArk) {
             val stage = campaign.evolution.arkStage
             fun addArkPiece(b: MeshBuilder, mi: com.google.android.filament.MaterialInstance, shadows: Boolean) {
                 if (b.vertexCount == 0) return
@@ -3464,7 +3379,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         const val MULTI_KILL_WINDOW = 1.0f
         const val UNIT_VISUAL_SCALE = 0.8f
         const val TROOP_SCALE = 0.72f
-        const val WATER_LEVEL = -0.17f
         /** Dedicated coastal launchpad position behind the Keep for The Orbital Ark megastructure. */
         const val ARK_X = 27.4f
         const val ARK_Z = 8.0f

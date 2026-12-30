@@ -9,67 +9,10 @@ internal object TowerArt {
     const val ICE = 0x70DCFA
     const val FIRE = 0xFF8A39
     const val BRONZE = 0xB6753E
-    const val REPEATER_MOUNT = 0.72f
 
     private const val BASALT = 0x58657A
     private const val BRASS = 0xD5A14D
     private const val ICE_SHADOW = 0x3299C9
-    private const val IVORY = 0xEAF8FF
-    private const val GREEN = 0x54806A
-
-    fun hasBody(id: String) = id == "frost" || id == "brazier" || id == "repeater" || id == "banner"
-
-    fun body(builder: MeshBuilder, id: String, tier: Int) = with(builder) {
-        when (id) {
-            "banner" -> BattleArt.banner(this, tier)
-            "frost" -> {
-                prism(8, 0.45f, 0.41f, 0f, 0.15f, Palette.STONE_DARK, Palette.STONE_LIGHT)
-                prism(6, 0.29f, 0.23f, 0.15f, 0.76f, BASALT, Palette.STONE_LIGHT)
-                prism(6, 0.33f, 0.34f, 0.67f, 0.79f, ICE_SHADOW, ICE)
-                crystal(this, 0.17f, 0.78f, 1.55f)
-                for (i in 0 until (tier + 2)) push {
-                    rotateY(i * MeshBuilder.TAU / (tier + 2))
-                    translate(0.26f, 0.53f, 0f)
-                    rotateZ(-0.32f)
-                    crystal(this, 0.075f, 0f, 0.46f)
-                }
-            }
-            "brazier" -> {
-                prism(8, 0.44f, 0.37f, 0f, 0.14f, Palette.STONE_DARK, Palette.STONE_LIGHT)
-                prism(6, 0.22f, 0.27f, 0.14f, 0.54f, BASALT)
-                prism(8, 0.21f, 0.41f, 0.43f, 0.69f, BRONZE, Palette.DARK)
-                prism(8, 0.42f, 0.39f, 0.67f, 0.74f, BRASS, 0x42252D)
-                ico(0.23f, 0xD94827, 0, squashY = 0.28f, cy = 0.76f)
-                for (i in 0..2) push {
-                    rotateY(i * MeshBuilder.TAU / 3f)
-                    translate(0.13f, 0.75f, 0f)
-                    rotateZ(-0.18f - i * 0.08f)
-                    cone(5, 0.11f, 0f, 0.23f + 0.06f * i, FIRE)
-                }
-                cone(6, 0.105f, 0.76f, 1.21f, 0xFFE69C)
-                if (tier > 1) prism(8, 0.29f, 0.3f, 0.23f, 0.3f, BRASS)
-            }
-            "repeater" -> {
-                cbox(0.91f, 0.9f, 0f, 0.14f, Palette.STONE_DARK, Palette.STONE_LIGHT)
-                cbox(0.65f, 0.64f, 0.14f, 0.6f, BASALT, Palette.STONE)
-                cbox(0.82f, 0.8f, 0.59f, REPEATER_MOUNT, Palette.WOOD_DARK, Palette.WOOD)
-                for (x in listOf(-0.33f, 0.33f)) {
-                    box(x - 0.045f, 0.12f, -0.28f, x + 0.045f, 0.62f, 0.28f, Palette.WOOD)
-                }
-                if (tier > 1) cbox(0.74f, 0.72f, 0.42f, 0.48f, GREEN)
-            }
-        }
-    }
-
-    fun repeaterHead(builder: MeshBuilder) = with(builder) {
-        prism(8, 0.19f, 0.15f, 0f, 0.11f, BRASS)
-        cbox(0.26f, 0.5f, 0.1f, 0.26f, Palette.WOOD_DARK, Palette.WOOD)
-        cbox(0.23f, 0.31f, 0.25f, 0.38f, GREEN)
-        box(-0.32f, 0.16f, 0.18f, 0.32f, 0.22f, 0.26f, Palette.STEEL, IVORY)
-        for (x in listOf(-0.082f, 0f, 0.082f)) {
-            box(x - 0.016f, 0.226f, 0.03f, x + 0.016f, 0.26f, 0.39f, Palette.STEEL)
-        }
-    }
 
     fun upgradeDetail(builder: MeshBuilder, level: Int, specialization: TowerSpecialization?) = with(builder) {
         val color = when (specialization) {
@@ -241,7 +184,7 @@ internal object TowerArt {
             Era.MEDIEVAL -> Unit
             Era.GUNPOWDER -> {
                 // Star-fort iron plinth & 4 bronze bastion finials.
-                prism(8, r * 1.08f, r * 1.02f, 0.01f, hBase, 0x3F434C, BRONZE)
+                prism(8, r * 1.08f, r * 1.02f, 0.01f, hBase, 0x8A8490, BRONZE)
                 for (i in 0 until 4) push {
                     rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
                     translate(r * 0.96f, 0f, 0f)
@@ -251,32 +194,32 @@ internal object TowerArt {
             }
             Era.INDUSTRIAL -> {
                 // Riveted steel armor ring + twin iron smokestack/antenna struts.
-                prism(8, r * 1.1f, r * 1.06f, 0.01f, hBase + 0.05f, 0x384552, 0x607488)
+                prism(8, r * 1.1f, r * 1.06f, 0.01f, hBase + 0.05f, 0x6E7E94, 0x9CB0C2)
                 for (side in listOf(-1f, 1f)) push {
                     translate(side * r * 0.88f, 0f, -r * 0.62f)
                     val top = if (isKeep) 1.65f else 1.05f
-                    prism(6, 0.065f, 0.05f, hBase, top, 0x3D4652, 0x7BA7C2)
+                    prism(6, 0.065f, 0.05f, hBase, top, 0x7E8EA4, 0xB4CCDC)
                     prism(6, 0.085f, 0.085f, top - 0.12f, top - 0.04f, BRONZE)
                 }
             }
             Era.MODERN -> {
                 // Sleek titanium pad + 4 tactical radar/sensor posts with teal emitters.
-                prism(8, r * 1.12f, r * 1.08f, 0.01f, hBase + 0.04f, 0x2B3844, 0x4FD1C5)
+                prism(8, r * 1.12f, r * 1.08f, 0.01f, hBase + 0.04f, 0x9AA8B4, 0x5FDCD0)
                 for (i in 0 until 4) push {
                     rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
                     translate(r * 0.96f, 0f, 0f)
-                    cbox(0.09f, 0.09f, hBase, hBase + if (isKeep) 0.72f else 0.44f, 0x3A4A5A, 0x4FD1C5)
+                    cbox(0.09f, 0.09f, hBase, hBase + if (isKeep) 0.72f else 0.44f, 0xC6D0D8, 0x5FDCD0)
                     cbox(0.13f, 0.04f, hBase + if (isKeep) 0.66f else 0.39f, hBase + if (isKeep) 0.78f else 0.49f, 0x4FD1C5)
                 }
             }
             Era.CYBERPUNK -> {
                 // Obsidian-violet cyber ring + 4 neon-magenta/cyan energy pylons.
-                prism(8, r * 1.14f, r * 1.08f, 0.01f, hBase + 0.06f, 0x1E1630, 0xD946EF)
+                prism(8, r * 1.14f, r * 1.08f, 0.01f, hBase + 0.06f, 0x4A3E7C, 0xD946EF)
                 for (i in 0 until 4) push {
                     rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
                     translate(r * 1.0f, 0f, 0f)
                     val top = if (isKeep) 1.55f else 0.95f
-                    prism(6, 0.075f, 0.045f, hBase, top, 0x251A3B, 0x38BDF8)
+                    prism(6, 0.075f, 0.045f, hBase, top, 0x5A4E92, 0x5CD0FC)
                     ico(0.07f, if (i % 2 == 0) 0xD946EF else 0x38BDF8, 1, cy = top + 0.07f)
                 }
             }
@@ -286,40 +229,40 @@ internal object TowerArt {
     /** Visible 3D Orbital Ark Megastructure (structural titanium/steel hull) growing across Stages 0..5. */
     fun orbitalArkBody(builder: MeshBuilder, stage: Int) = with(builder) {
         // Coastal launch foundation rock & octagonal steel deck (always present in Cyberpunk / Stage >= 1).
-        prism(8, 2.35f, 2.1f, -0.8f, 0.08f, 0x23202E, 0x353246)
-        prism(8, 1.95f, 1.85f, 0.08f, 0.24f, 0x2E3446, 0x526078)
+        prism(8, 2.35f, 2.1f, -0.8f, 0.08f, 0x4E4A68, 0x68648A)
+        prism(8, 1.95f, 1.85f, 0.08f, 0.24f, 0x5C6684, 0x8494B0)
         if (stage == 0) return@with
 
         // Stage 1: Heavy launch gantry pylons & support struts.
         for (i in 0 until 4) push {
             rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
             translate(1.48f, 0f, 0f)
-            prism(6, 0.24f, 0.16f, 0.24f, 2.35f, 0x394457, 0x64748B)
-            box(-0.75f, 1.55f, -0.07f, 0.0f, 1.72f, 0.07f, 0x475569)
+            prism(6, 0.24f, 0.16f, 0.24f, 2.35f, 0x6E7C98, 0x9AAAC2)
+            box(-0.75f, 1.55f, -0.07f, 0.0f, 1.72f, 0.07f, 0x7C8CA6)
         }
         if (stage < 2) return@with
 
         // Stage 2: Sleek titanium starship hull & spine.
-        prism(12, 0.95f, 0.72f, 0.28f, 1.45f, 0x4A5568, 0xCBD5E1)
+        prism(12, 0.95f, 0.72f, 0.28f, 1.45f, 0x9AA8BC, 0xDCE4EE)
         prism(12, 0.72f, 0.56f, 1.45f, 3.15f, 0x94A3B8, 0xE2E8F0)
         cone(12, 0.56f, 3.15f, 4.35f, 0xCBD5E1)
         // Thruster bells at base.
         for (i in 0 until 4) push {
             rotateY(i * MeshBuilder.TAU / 4f)
             translate(0.55f, 0f, 0f)
-            prism(8, 0.28f, 0.18f, 0.14f, 0.55f, 0x262B38, 0x4A5568)
+            prism(8, 0.28f, 0.18f, 0.14f, 0.55f, 0x50586E, 0x7A8698)
         }
         if (stage < 3) return@with
 
         // Stage 3: Biosphere Megadome structural frame ring around mid-hull.
-        prism(16, 1.24f, 1.18f, 1.85f, 2.15f, 0x334155, 0x94A3B8)
+        prism(16, 1.24f, 1.18f, 1.85f, 2.15f, 0x6A7A94, 0xB0BED0)
         prism(16, 1.18f, 0.96f, 2.15f, 2.55f, 0x475569, 0xCBD5E1)
         if (stage < 4) return@with
 
         // Stage 4: Towering Hyperdrive fin arrays.
         for (i in 0 until 4) push {
             rotateY(i * MeshBuilder.TAU / 4f)
-            box(0.58f, 0.75f, -0.08f, 1.42f, 2.65f, 0.08f, 0x3B4258, 0x94A3B8)
+            box(0.58f, 0.75f, -0.08f, 1.42f, 2.65f, 0.08f, 0x6C76A0, 0xB0BED0)
             box(1.28f, 2.2f, -0.11f, 1.48f, 3.55f, 0.11f, 0x64748B, 0xE2E8F0)
         }
     }

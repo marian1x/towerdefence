@@ -1040,14 +1040,14 @@ private fun CostAmount(kind: ResourceKind, amount: Int, color: Color, fontSize: 
 /** Build-card icons rendered from the real 3D models by tools/blender/render_previews.py. */
 @Composable
 private fun BuildIcon(id: String, modifier: Modifier) {
-    if (id == "frost" || id == "brazier" || id == "repeater" || id == "banner") {
-        NewTowerIcon(id, modifier)
-        return
-    }
     val res = when (id) {
         "archer" -> R.drawable.ic_build_archer
         "ballista" -> R.drawable.ic_build_ballista
         "catapult" -> R.drawable.ic_build_catapult
+        "frost" -> R.drawable.ic_build_frost
+        "brazier" -> R.drawable.ic_build_brazier
+        "repeater" -> R.drawable.ic_build_repeater
+        "banner" -> R.drawable.ic_build_banner
         "wall" -> R.drawable.ic_build_wall
         "house" -> R.drawable.ic_build_house
         "barracks" -> R.drawable.ic_build_barracks

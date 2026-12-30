@@ -1,15 +1,15 @@
 {
  "archer_1": {
-  "headY": 0.76,
-  "height": 1.1
+  "headY": 0.5,
+  "height": 0.65
  },
  "archer_2": {
-  "headY": 1.36,
-  "height": 1.7
+  "headY": 0.66,
+  "height": 0.811
  },
  "archer_3": {
-  "headY": 1.96,
-  "height": 2.3
+  "headY": 0.84,
+  "height": 1.499
  },
  "archer_crew": {
   "animations": [
@@ -25,37 +25,55 @@
   "height": 1.0
  },
  "arrow": {
-  "height": 0.16
+  "height": 0.08
  },
  "ballista_1": {
-  "headY": 0.76,
-  "height": 1.133
+  "headY": 0.44,
+  "height": 0.55
  },
  "ballista_2": {
-  "headY": 1.36,
-  "height": 1.733
+  "headY": 0.58,
+  "height": 0.757
  },
  "ballista_3": {
-  "headY": 1.96,
-  "height": 2.3
+  "headY": 0.74,
+  "height": 0.97
  },
  "ballista_head": {
-  "height": 0.5
+  "height": 0.355
+ },
+ "banner_1": {
+  "height": 1.64
+ },
+ "banner_2": {
+  "height": 1.76
+ },
+ "banner_3": {
+  "height": 1.88
  },
  "barracks_1": {
-  "height": 1.257
+  "height": 0.8
  },
  "barracks_2": {
-  "height": 2.057
+  "height": 1.0
  },
  "barracks_3": {
-  "height": 2.483
+  "height": 1.419
  },
  "boulder": {
-  "height": 0.24
+  "height": 0.243
  },
- "boulders": {
-  "height": 0.415
+ "brazier_1": {
+  "headY": 0.72,
+  "height": 1.051
+ },
+ "brazier_2": {
+  "headY": 0.82,
+  "height": 1.218
+ },
+ "brazier_3": {
+  "headY": 0.94,
+  "height": 1.406
  },
  "brute": {
   "animations": [
@@ -71,47 +89,65 @@
   "height": 1.0
  },
  "catapult_1": {
-  "headY": 0.21,
-  "height": 0.21
+  "headY": 0.306,
+  "height": 0.396
  },
  "catapult_2": {
-  "headY": 0.76,
-  "height": 1.1
+  "headY": 0.426,
+  "height": 0.574
  },
  "catapult_3": {
-  "headY": 1.36,
-  "height": 1.7
+  "headY": 0.566,
+  "height": 1.149
  },
  "catapult_head": {
-  "height": 0.463
+  "height": 0.5
  },
- "ground": {
-  "height": 1.157,
-  "top": 0.0
+ "frost_1": {
+  "headY": 1.17,
+  "height": 1.12
  },
- "grove": {
-  "height": 0.76
+ "frost_2": {
+  "headY": 1.29,
+  "height": 1.3
+ },
+ "frost_3": {
+  "headY": 1.41,
+  "height": 1.48
  },
  "house_1": {
-  "height": 1.08
+  "height": 0.77
  },
  "house_2": {
-  "height": 2.16
+  "height": 1.07
  },
  "house_3": {
-  "height": 2.16
+  "height": 1.299
  },
  "keep": {
-  "height": 3.026
+  "height": 2.719
+ },
+ "knight": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
  },
  "lumber_1": {
-  "height": 0.974
+  "height": 0.71
  },
  "lumber_2": {
-  "height": 0.974
+  "height": 0.71
  },
  "lumber_3": {
-  "height": 0.974
+  "height": 0.989
  },
  "outrider": {
   "animations": [
@@ -126,17 +162,14 @@
   ],
   "height": 1.0
  },
- "pines": {
-  "height": 0.951
- },
  "quarry_1": {
-  "height": 0.453
+  "height": 0.393
  },
  "quarry_2": {
-  "height": 0.488
+  "height": 0.75
  },
  "quarry_3": {
-  "height": 0.523
+  "height": 1.059
  },
  "raider": {
   "animations": [
@@ -158,10 +191,25 @@
   "height": 0.296
  },
  "realm_rival_castle": {
-  "height": 2.21
+  "height": 2.719
  },
  "realm_ruins": {
   "height": 0.55
+ },
+ "repeater_1": {
+  "headY": 0.414,
+  "height": 0.48
+ },
+ "repeater_2": {
+  "headY": 0.534,
+  "height": 0.6
+ },
+ "repeater_3": {
+  "headY": 0.674,
+  "height": 0.74
+ },
+ "repeater_head": {
+  "height": 0.485
  },
  "rival": {
   "animations": [
@@ -178,6 +226,19 @@
  },
  "selection": {
   "height": 0.05
+ },
+ "shaman": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
  },
  "swordsman": {
   "animations": [
@@ -219,10 +280,7 @@
   "height": 1.0
  },
  "wall_block": {
-  "height": 0.655
- },
- "wall_post": {
-  "height": 1.31
+  "height": 0.62
  },
  "warlord": {
   "animations": [

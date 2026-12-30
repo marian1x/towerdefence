@@ -17,7 +17,7 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
 
     fun troopModel(defId: String): String = when (defId) {
         "bowman" -> "archer_crew"
-        "knight" -> "warlord"
+        "knight" -> "knight"
         else -> "swordsman"
     }
 
@@ -69,14 +69,14 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
         }
     }
 
-    fun isVehicle(model: Model, era: Era) = model.name == "warlord" && era.index >= Era.INDUSTRIAL.index
+    fun isVehicle(model: Model, era: Era) = model.name == "knight" && era.index >= Era.INDUSTRIAL.index
 
     private fun MeshBuilder.troopKit(era: Era, modelName: String, accent: Int) {
-        if (modelName == "warlord" && era.index >= Era.INDUSTRIAL.index) {
+        if (modelName == "knight" && era.index >= Era.INDUSTRIAL.index) {
             vehicleKit(era, accent)
             return
         }
-        val heavy = modelName == "warlord"
+        val heavy = modelName == "knight"
         val ranged = modelName == "archer_crew"
         val width = if (heavy) 0.45f else 0.34f
         val pack = when (era) {
@@ -144,42 +144,58 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
                 cbox(w * 0.86f, h * 0.79f, center, top + 0.08f, frame(era), era.accentRgb)
                 return
             }
-            val lowerProfile = defId == "quarry" || defId == "lumber"
-            val height = if (lowerProfile) top + 0.24f + era.index * 0.08f else top + era.index * 0.08f
+            // A chimney or mast behind the ridge, just clear of the roof.
             translate(w * 0.27f, 0f, -h * 0.26f)
-            eraTower(era, 0.14f + w * 0.035f, 0.14f, height)
+            eraTower(era, 0.075f + w * 0.015f, 0.1f, top.coerceIn(0.55f, 1.05f) + 0.1f)
         }
 
         private fun MeshBuilder.eraTower(era: Era, radius: Float, y: Float, height: Float) {
             val accent = era.accentRgb
+            val tall = height - y
+            fun band(at: Float, r: Float, color: Int) = prism(8, r, r, y + tall * at - radius * 0.22f, y + tall * at + radius * 0.22f, color)
             when (era) {
                 Era.MEDIEVAL -> Unit
                 Era.GUNPOWDER -> {
-                    prism(6, radius, radius * 0.78f, y, height, frame(era), accent)
-                    cone(6, radius * 1.13f, height, height + 0.25f, 0x80544E)
+                    // Brick chimney with stone collars.
+                    prism(8, radius * 1.1f, radius * 0.82f, y, height, 0xA8604A)
+                    band(0.04f, radius * 1.3f, 0xB9AFA4)
+                    band(0.62f, radius * 1.02f, 0xC9BEB0)
+                    prism(8, radius * 0.92f, radius * 1.16f, height - radius * 0.5f, height, 0xC9BEB0, 0x4A3A36)
                 }
                 Era.INDUSTRIAL -> {
-                    prism(8, radius * 0.88f, radius * 0.7f, y, height, frame(era))
-                    prism(8, radius, radius, height - 0.17f, height, accent)
+                    // Riveted steel stack with brass hoops and a sooty mouth.
+                    prism(10, radius, radius * 0.78f, y, height, 0x8391A6)
+                    band(0.04f, radius * 1.25f, 0x66758A)
+                    band(0.45f, radius * 0.98f, 0xD0A050)
+                    band(0.75f, radius * 0.92f, 0xD0A050)
+                    prism(10, radius * 0.8f, radius * 1.05f, height - radius * 0.55f, height, 0x66758A, 0x353A46)
                 }
                 Era.MODERN -> {
-                    cbox(radius * 1.7f, radius * 1.74f, y, height, frame(era), accent)
-                    cbox(radius * 2.18f, radius * 0.65f, height, height + 0.12f, 0x4C8D89, accent)
+                    // White mast: teal bands, a thin antenna and a panel.
+                    prism(8, radius * 0.9f, radius * 0.6f, y, y + tall * 0.72f, 0xE2E8EE)
+                    band(0.3f, radius * 0.9f, accent)
+                    band(0.72f, radius * 0.95f, 0x90A0AE)
+                    prism(6, radius * 0.24f, radius * 0.16f, y + tall * 0.72f, height + radius, 0xAAB8C4)
+                    cbox(radius * 1.9f, radius * 0.3f, y + tall * 0.8f, y + tall * 0.95f, accent)
+                    ico(radius * 0.28f, 0xFF5C4A, 0, cy = height + radius)
                 }
                 Era.CYBERPUNK -> {
-                    cbox(radius * 1.85f, radius * 1.45f, y, height, frame(era), accent)
-                    cbox(radius * 0.68f, radius * 1.52f, y + 0.1f, height + 0.14f, 0x5CBBCB, accent)
-                    ico(radius * 0.55f, 0x77EBFA, 0, cy = height + 0.2f)
+                    // Slim violet pylon with light bands and a bright crystal.
+                    prism(6, radius * 1.05f, radius * 0.55f, y, height, 0x6A5CA0)
+                    band(0.04f, radius * 1.3f, 0x4C4478)
+                    band(0.35f, radius * 0.98f, 0x5CE0F4)
+                    band(0.68f, radius * 0.82f, accent)
+                    ico(radius * 0.62f, 0x9CF4FF, 0, cy = height + radius * 0.5f)
                 }
             }
         }
 
         private fun frame(era: Era) = when (era) {
             Era.MEDIEVAL -> 0x616064
-            Era.GUNPOWDER -> 0x686061
-            Era.INDUSTRIAL -> 0x3A4658
-            Era.MODERN -> 0x45535A
-            Era.CYBERPUNK -> 0x252A3F
+            Era.GUNPOWDER -> 0x9A8E88
+            Era.INDUSTRIAL -> 0x74839A
+            Era.MODERN -> 0xA8B6C0
+            Era.CYBERPUNK -> 0x565080
         }
     }
 }

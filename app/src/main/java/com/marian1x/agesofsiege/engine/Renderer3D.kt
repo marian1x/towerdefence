@@ -67,20 +67,14 @@ class Renderer3D(context: Context) {
     lateinit var glowMaterial: Material
     lateinit var ghostMaterial: Material
     lateinit var waterMaterial: Material
-    /** Transparent ground detail: grass patches, dry spots, worn edges and speckles (flowers, leaves, embers). */
-    lateinit var terrainMaterial: Material
     /** Vertex-colored grass, reeds and flowers that sway in the wind. */
     lateinit var foliageMaterial: Material
     /** Banners: the cloth ripples more the farther it is from the pole (local +X). */
     lateinit var clothMaterial: Material
     /** Ground decals (contact shadows, scorch marks): color from the tint, opacity = tint alpha x vertex red. */
     lateinit var decalMaterial: Material
-    /** Cartoon outline shells (see [MeshBuilder.outlineInto]): unlit tint, single-sided so only the rim shows. */
-    lateinit var inkMaterial: Material
     /** Shared instance for static scenery (white tint, no flash). */
     val defaultLit: MaterialInstance
-    /** Shared instance for ocean & pond water (biome-updated per chapter). */
-    val waterInstance: MaterialInstance
 
     private val sunEntity: Int
     private val realmSunEntity: Int
@@ -126,18 +120,11 @@ class Renderer3D(context: Context) {
 
         buildMaterials()
         buildWaterMaterial()
-        buildTerrainMaterials()
+        buildFoliageMaterial()
         buildClothMaterial()
         buildDecalMaterial()
         MaterialBuilder.shutdown()
         defaultLit = litInstance(0xFFFFFF)
-        waterInstance = waterMaterial.createInstance()
-        applyWaterBiome(
-            floatArrayOf(0.05f, 0.22f, 0.40f),
-            floatArrayOf(0.12f, 0.48f, 0.56f),
-            floatArrayOf(0.84f, 0.93f, 0.97f),
-            emissive = 0f,
-        )
 
         setupPostProcessing()
 
@@ -354,25 +341,6 @@ class Renderer3D(context: Context) {
                     """.trimIndent()
                 )
         )
-        inkMaterial = compile(
-            MaterialBuilder()
-                .name("ink")
-                // Same vertex layout as the other custom materials (a position-only material would borrow
-                // Filament's default material for its depth pass, which fails to link on some GPUs).
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.UNLIT)
-                .doubleSided(false)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        material.baseColor = vec4(materialParams.tint.rgb, 1.0);
-                    }
-                    """.trimIndent()
-                )
-        )
     }
 
     private fun buildWaterMaterial() {
@@ -428,82 +396,7 @@ class Renderer3D(context: Context) {
         )
     }
 
-    private fun buildTerrainMaterials() {
-        terrainMaterial = compile(
-            MaterialBuilder()
-                .name("terrainDetail")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .variable(MaterialBuilder.Variable.CUSTOM0, "pos")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "grassDark")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "grassLight")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "dry")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "wear")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "speckA")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "speckB")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "detail")
-                .shading(MaterialBuilder.Shading.LIT)
-                .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
-                .depthWrite(false)
-                .materialVertex(
-                    """
-                    void materialVertex(inout MaterialVertexInputs material) {
-                        material.pos = getPosition();
-                    }
-                    """.trimIndent()
-                )
-                .material(
-                    """
-                    highp float hash2(highp vec2 p) {
-                        p = fract(p * vec2(0.1031, 0.1030));
-                        p += dot(p, p.yx + 33.33);
-                        return fract((p.x + p.y) * p.x);
-                    }
-                    float vnoise(highp vec2 p) {
-                        highp vec2 i = floor(p);
-                        vec2 f = fract(p);
-                        vec2 u = f * f * (3.0 - 2.0 * f);
-                        return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
-                                   mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
-                    }
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        highp vec2 p = variable_pos.xz;
-                        vec4 d = materialParams.detail;
-                        float big = vnoise(p * 0.27) * 0.62 + vnoise(p * 0.81 + 5.3) * 0.38;
-                        float fine = vnoise(p * 3.3 + 1.7);
-                        vec3 col = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, smoothstep(0.22, 0.78, big));
-                        float dryMask = smoothstep(0.6, 0.82, vnoise(p * 0.43 + 17.0)) * materialParams.dry.a;
-                        col = mix(col, materialParams.dry.rgb, dryMask);
-                        col *= 0.88 + 0.24 * fine;
-                        vec4 v = getColor();
-                        col = mix(col, materialParams.wear.rgb, v.r * materialParams.wear.a);
-                        // Speckles: flowers, fallen leaves, pebbles or embers, one per lucky cell.
-                        highp vec2 cp = p * 6.0;
-                        highp vec2 cell = floor(cp);
-                        float h = hash2(cell + 0.37);
-                        vec2 off = vec2(hash2(cell + 3.1), hash2(cell + 7.7)) - 0.5;
-                        float speck = step(h, d.x) * smoothstep(0.15, 0.07, length(fract(cp) - 0.5 - off * 0.55));
-                        vec3 sc = mix(materialParams.speckA.rgb, materialParams.speckB.rgb, step(0.5, hash2(cell + 11.0)));
-                        col = mix(col, sc, speck);
-                        float a = clamp(d.y + 0.35 * abs(big - 0.5) * 2.0 + dryMask * 0.35 + v.r * 0.45 + speck, 0.0, 1.0) * v.g;
-                        col *= materialParams.tint.rgb;
-                        // Cloud shadows drifting slowly over the field: more cover, less light.
-                        float t = getUserTime().x;
-                        float cloud = vnoise(p * 0.1 + vec2(t * 0.032, t * 0.018)) * 0.65 + vnoise(p * 0.23 + vec2(t * 0.05, -t * 0.014)) * 0.35;
-                        float s = smoothstep(0.52, 0.74, cloud) * d.w * v.g;
-                        float a2 = clamp(a + s * 0.42 * (1.0 - a), 0.0, 1.0);
-                        vec3 premul = col * a * (1.0 - s * 0.55);
-                        material.baseColor = vec4(premul, a2);
-                        material.roughness = 0.92;
-                        material.metallic = 0.0;
-                        material.reflectance = 0.25;
-                        material.emissive = vec4(sc * speck * d.z * v.g, 0.0);
-                    }
-                    """.trimIndent()
-                )
-        )
+    private fun buildFoliageMaterial() {
         foliageMaterial = compile(
             MaterialBuilder()
                 .name("foliage")
@@ -604,20 +497,13 @@ class Renderer3D(context: Context) {
         )
     }
 
-    fun applyWaterBiome(deep: FloatArray, shallow: FloatArray, foam: FloatArray, emissive: Float = 0f) {
-        waterInstance.setParameter("deepColor", deep[0], deep[1], deep[2], 1f)
-        waterInstance.setParameter("shallowColor", shallow[0], shallow[1], shallow[2], 1f)
-        waterInstance.setParameter("foamColor", foam[0], foam[1], foam[2], emissive)
-    }
-
     private fun prewarmMaterials() {
         val tri = MeshBuilder().apply {
             tri(0f, 0f, 0f, 0.05f, 0f, 0f, 0f, 0f, 0.05f, Palette.WHITE)
         }
         val m = upload(tri)
-        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, terrainMaterial, foliageMaterial, clothMaterial, decalMaterial, inkMaterial)) {
+        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, foliageMaterial, clothMaterial, decalMaterial)) {
             val mi = litInstance(Palette.WHITE, mat, alpha = if (mat === ghostMaterial) 0.01f else 1f)
-            if (mat === terrainMaterial) TerrainArt.applyStyle(mi, TerrainArt.style(com.marian1x.agesofsiege.core.LevelTheme.MEADOW))
             if (mat === foliageMaterial) mi.setParameter("wind", 1f)
             val e = createRenderable(m, mi, shadows = false)
             setTransform(e, camTargetX, -2.5f, camTargetZ, scale = 0.02f)
@@ -688,18 +574,19 @@ class Renderer3D(context: Context) {
             enabled = true
             homogeneousScaling = true
             minScale = 0.72f
-            maxScale = 0.90f
+            maxScale = 1.0f
             quality = View.QualityLevel.MEDIUM
         }
         view.vignetteOptions = view.vignetteOptions.apply {
             enabled = true
-            midPoint = 0.55f
-            feather = 0.6f
-            roundness = 0.5f
+            midPoint = 0.78f
+            feather = 0.8f
+            roundness = 0.4f
         }
         val look = Look.DEFAULT
+        applyFog(look)
         view.colorGrading = ColorGrading.Builder()
-            .toneMapper(ToneMapper.ACESLegacy())
+            .toneMapper(ToneMapper.PBRNeutral())
             .saturation(look.saturation)
             .contrast(look.contrast)
             .vibrance(look.vibrance)
@@ -713,10 +600,10 @@ class Renderer3D(context: Context) {
         val saturation: Float, val contrast: Float, val temperature: Float, val tint: Float,
         val fog: FloatArray?, val fogDensity: Float = 0f, val bloom: Float = 0.05f, val exposure: Float = 16f,
         /** Boosts muted colors more than saturated ones (keeps skin and gold from clipping). */
-        val vibrance: Float = 1.14f,
+        val vibrance: Float = 1.02f,
     ) {
         companion object {
-            val DEFAULT = Look(floatArrayOf(1f, 0.92f, 0.8f), 120_000f, floatArrayOf(0.45f, -1f, -0.55f), 18_000f, 1.1f, 1.1f, 0.03f, 0f, null)
+            val DEFAULT = Look(floatArrayOf(1f, 0.94f, 0.84f), 88_000f, floatArrayOf(0.5f, -1f, -0.42f), 25_000f, 1.0f, 1.03f, 0.02f, 0f, null)
         }
     }
 
@@ -733,41 +620,46 @@ class Renderer3D(context: Context) {
         scene.indirectLight?.intensity = look.ibl
         camera.setExposure(look.exposure, 1f / 125f, 100f)
         view.colorGrading = ColorGrading.Builder()
-            .toneMapper(ToneMapper.ACESLegacy())
+            .toneMapper(ToneMapper.PBRNeutral())
             .saturation(look.saturation)
             .contrast(look.contrast)
             .vibrance(look.vibrance)
             .whiteBalance(look.temperature, look.tint)
             .build(engine)
         view.bloomOptions = view.bloomOptions.apply { strength = look.bloom }
-        val fog = look.fog
+        applyFog(look)
+    }
+
+    /**
+     * Fog stays on, far too thin to see in clear weather: Filament compiles separate shaders with and without it, so
+     * switching it (a density of exactly 0 also counts as off) would stall the first foggy battle.
+     */
+    private fun applyFog(look: Look) {
         view.fogOptions = view.fogOptions.apply {
-            enabled = fog != null
-            if (fog != null) {
-                color = fog
-                density = look.fogDensity
-                distance = 8f
-                heightFalloff = 0.6f
-                maximumOpacity = 0.55f
-                height = 0f
-            }
+            enabled = true
+            look.fog?.let { color = it }
+            density = if (look.fog != null) look.fogDensity else 0.00001f
+            distance = 8f
+            heightFalloff = 0.6f
+            maximumOpacity = 0.55f
+            height = 0f
         }
     }
 
-    /** High = ambient occlusion, bloom and MSAA 2x (no redundant FXAA); Low = FXAA + lower dynamic resolution. */
+    /** High = ambient occlusion, bloom and MSAA 4x (no redundant FXAA); Low = FXAA + lower dynamic resolution. */
     fun setQuality(high: Boolean) {
         view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { enabled = high }
         view.bloomOptions = view.bloomOptions.apply { enabled = high }
         view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply {
             enabled = high
-            sampleCount = if (high) 2 else 1
+            sampleCount = if (high) 4 else 1
         }
         view.antiAliasing = if (high) View.AntiAliasing.NONE else View.AntiAliasing.FXAA
         view.dynamicResolutionOptions = view.dynamicResolutionOptions.apply {
             enabled = true
             homogeneousScaling = true
             minScale = if (high) 0.72f else 0.62f
-            maxScale = if (high) 0.90f else 0.80f
+            maxScale = if (high) 1.0f else 0.85f
             quality = if (high) View.QualityLevel.MEDIUM else View.QualityLevel.LOW
         }
     }

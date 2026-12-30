@@ -1299,25 +1299,18 @@ internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
                         .clickable { c.armAbility(a) },
                     contentAlignment = Alignment.Center,
                 ) {
+                    Image(
+                        painterResource(
+                            when (a) {
+                                Ability.VOLLEY -> R.drawable.ic_ability_volley
+                                Ability.REINFORCE -> R.drawable.ic_ability_militia
+                                Ability.TAR -> R.drawable.ic_ability_tar
+                            },
+                        ),
+                        contentDescription = a.label,
+                        modifier = Modifier.size(s * 0.86f),
+                    )
                     Canvas(Modifier.size(s)) {
-                        val d = size.minDimension
-                        when (a) {
-                            Ability.VOLLEY -> for (i in -1..1) {
-                                val x = d / 2 + i * d * 0.16f
-                                drawLine(Color(0xFFE8CE9A), Offset(x - d * 0.08f, d * 0.22f), Offset(x + d * 0.06f, d * 0.68f), strokeWidth = d * 0.045f, cap = StrokeCap.Round)
-                                drawCircle(Color(0xFFE6EDF5), d * 0.048f, Offset(x + d * 0.07f, d * 0.71f))
-                            }
-                            Ability.REINFORCE -> {
-                                drawLine(Color(0xFFC28A4E), Offset(d * 0.3f, d * 0.78f), Offset(d * 0.7f, d * 0.22f), strokeWidth = d * 0.055f, cap = StrokeCap.Round)
-                                drawCircle(Color(0xFFDCE3EA), d * 0.07f, Offset(d * 0.7f, d * 0.22f))
-                                drawCircle(Color(0xFF7ED8FF), d * 0.16f, Offset(d * 0.42f, d * 0.52f))
-                            }
-                            Ability.TAR -> {
-                                drawOval(Color(0xFF2A1C12), Offset(d * 0.18f, d * 0.45f), androidx.compose.ui.geometry.Size(d * 0.64f, d * 0.3f))
-                                drawCircle(Color(0xFF6A4E3B), d * 0.06f, Offset(d * 0.4f, d * 0.5f))
-                                drawCircle(Color(0xFF6A4E3B), d * 0.04f, Offset(d * 0.6f, d * 0.56f))
-                            }
-                        }
                         if (ready < 1f) drawArc(Color(0xB80A090E), -90f + 360f * ready, 360f * (1f - ready), true, Offset.Zero, size)
                     }
                     if (ready < 1f && secs > 0) {
@@ -1330,6 +1323,8 @@ internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
                     color = if (armed) Color(0xFFFFA87A) else if (ready >= 1f) GoldLight else TextDim,
                     fontFamily = GameFont,
                     fontSize = 8.sp,
+                    // Readable on snow as well.
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(0f, 2f), 6f)),
                 )
             }
         }

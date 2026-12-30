@@ -7,8 +7,10 @@ import com.marian1x.agesofsiege.core.BaseGame
 import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.engine.Renderer3D
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 internal class CamRig(var x: Float, var z: Float, var dist: Float, var yaw: Float)
@@ -53,6 +55,46 @@ internal class CameraController(private val r3d: Renderer3D) {
     private var eraPulse = 0f
     private var eraPulseGoalX = 0f
     private var eraPulseGoalZ = 0f
+
+    // Main menu: the Keep stands to the right of the buttons while the camera sways slowly around it.
+    private var menuTime = 0f
+    private var menuShown = false
+    private var menuX = 0f
+    private var menuZ = 0f
+    private val beforeMenu = CamRig(0f, 0f, 0f, 0f)
+
+    private fun frameMenu(game: BaseGame, dt: Float) {
+        if (!menuShown) {
+            menuShown = true
+            beforeMenu.x = r3d.camTargetX
+            beforeMenu.z = r3d.camTargetZ
+            beforeMenu.dist = zoomTo ?: r3d.camDistance
+            zoomTo = null
+        }
+        menuTime += dt
+        val yaw = 24f * sin(menuTime * 0.12f)
+        val rad = Math.toRadians(yaw.toDouble()).toFloat()
+        r3d.camYawDeg = (yaw + 360f) % 360f
+        r3d.camPitchDeg = 33f
+        r3d.camDistance = MENU_DIST
+        // Aim beside the Keep (to the screen's left of it) and a little behind.
+        val side = MENU_DIST * 0.3f
+        menuX = game.keep.cx - cos(rad) * side - sin(rad) * 0.8f
+        menuZ = game.keep.cy + sin(rad) * side - cos(rad) * 0.8f
+        r3d.camTargetX = menuX
+        r3d.camTargetZ = menuZ
+    }
+
+    /** Gives the base its own view back, unless something else already moved the camera. */
+    private fun leaveMenu() {
+        if (!menuShown) return
+        menuShown = false
+        if (r3d.camTargetX != menuX || r3d.camTargetZ != menuZ) return
+        r3d.camTargetX = beforeMenu.x
+        r3d.camTargetZ = beforeMenu.z
+        r3d.camDistance = beforeMenu.dist
+        applyZoomPitch()
+    }
 
     val isRotated: Boolean get() = gameYaw in 3f..357f
 
@@ -134,7 +176,7 @@ internal class CameraController(private val r3d: Renderer3D) {
 
     fun update(screen: Screen, battle: LevelBattle?, game: BaseGame, dt: Float) {
         if (screen == Screen.MENU) {
-            r3d.camYawDeg = (r3d.camYawDeg + dt * 4f) % 360f
+            frameMenu(game, dt)
             return
         }
         if (battle != null && battle.intro > 0f && screen == Screen.GAME) return
@@ -160,6 +202,7 @@ internal class CameraController(private val r3d: Renderer3D) {
     }
 
     fun syncView(screen: Screen, campaign: Campaign, realmSel: Pair<Int, Int>?) {
+        if (screen != Screen.MENU) leaveMenu()
         val wantRealm = screen == Screen.WORLD || screen == Screen.CAMPAIGN
         if (wantRealm == r3d.showingRealm) return
         val from = if (r3d.showingRealm) realmRig else baseRig
@@ -278,5 +321,6 @@ internal class CameraController(private val r3d: Renderer3D) {
     companion object {
         const val MIN_ZOOM = 6f
         const val MAX_ZOOM = 42f
+        private const val MENU_DIST = 15f
     }
 }

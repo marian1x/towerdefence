@@ -171,7 +171,12 @@ class RealmView internal constructor(
         buildHeights(world)
         addStatic(buildTerrain(world), r3d.litInstance(0xFFFFFF), shadows = false)
         addStatic(buildScenery(camp), r3d.litInstance(0xFFFFFF), shadows = true)
-        addStatic(buildWater(), r3d.waterMaterial.createInstance(), shadows = false, y = WATER_Y)
+        val sea = r3d.waterMaterial.createInstance().apply {
+            setParameter("deepColor", 0.05f, 0.22f, 0.40f, 1f)
+            setParameter("shallowColor", 0.12f, 0.48f, 0.56f, 1f)
+            setParameter("foamColor", 0.80f, 0.92f, 0.94f, 0f)
+        }
+        addStatic(buildWater(), sea, shadows = false, y = WATER_Y)
     }
 
     private fun addStatic(b: MeshBuilder, mi: com.google.android.filament.MaterialInstance, shadows: Boolean, y: Float = 0f) {

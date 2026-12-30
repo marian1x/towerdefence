@@ -105,83 +105,64 @@ class MeshBuilder {
     }
 
     /**
-     * Cartoon outline (inverted hull): appends to [dst] the triangles emitted since vertex [from], pushed out by [t]
-     * along smoothed normals and with reversed winding. Drawn with the single-sided ink material, only the rim
-     * that peeks past the silhouette stays visible.
-     *
-     * Windings here aren't consistent (most materials are double-sided), so each connected part (one blob, trunk
-     * or tier, found by shared corner positions) is treated as convex and its faces are oriented away from its
-     * center.
+     * Triangle with a normal and a color per corner, for soft painted shapes (leaves, rocks, mounds). The winding is
+     * fixed so the front faces along the normals, whatever the order of the corners.
      */
-    fun outlineInto(dst: MeshBuilder, from: Int, t: Float) {
-        val end = vertexCount - (vertexCount - from) % 3
-        val n0 = end - from
-        if (n0 < 3) return
-        fun key(i: Int): Long {
-            val x = Math.round(positions[i * 3] * 512f).toLong() and 0x1FFFFF
-            val y = Math.round(positions[i * 3 + 1] * 512f).toLong() and 0x1FFFFF
-            val z = Math.round(positions[i * 3 + 2] * 512f).toLong() and 0x1FFFFF
-            return (x shl 42) or (y shl 21) or z
+    fun triN(a: V3, b: V3, c: V3, na: V3, nb: V3, nc: V3, ca: Int, cb: Int, cc: Int) {
+        val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
+        val vx = c.x - a.x; val vy = c.y - a.y; val vz = c.z - a.z
+        val facing = (uy * vz - uz * vy) * (na.x + nb.x + nc.x) + (uz * vx - ux * vz) * (na.y + nb.y + nc.y) + (ux * vy - uy * vx) * (na.z + nb.z + nc.z)
+        if (facing < 0f) {
+            triN(a, c, b, na, nc, nb, ca, cc, cb)
+            return
         }
-        // Corner ids by position, joined into parts with union-find.
-        val ids = HashMap<Long, Int>(n0)
-        val vid = IntArray(n0) { ids.getOrPut(key(from + it)) { ids.size } }
-        val parent = IntArray(ids.size) { it }
-        fun root(a: Int): Int {
-            var x = a
-            while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }
-            return x
+        ensure(3)
+        emit(a, na, ca)
+        emit(b, nb, cb)
+        emit(c, nc, cc)
+    }
+
+    private fun emit(p: V3, n: V3, color: Int) {
+        val q = m.apply(p.x, p.y, p.z)
+        val d = m.applyDirection(n.x, n.y, n.z)
+        val len = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).coerceAtLeast(1e-6f)
+        val i = vertexCount
+        for (k in 0..2) {
+            positions[i * 3 + k] = q[k]
+            normals[i * 3 + k] = d[k] / len
+            minB[k] = min(minB[k], q[k]); maxB[k] = max(maxB[k], q[k])
         }
-        for (f in 0 until n0 step 3) {
-            val r = root(vid[f])
-            parent[root(vid[f + 1])] = r
-            parent[root(vid[f + 2])] = root(r)
+        colors[i] = color
+        vertexCount++
+    }
+
+    /** Copies a finished prototype to ([x], [y], [z]), turned by [yaw], scaled by [s] and dimmed or lit by [light]. */
+    fun stamp(proto: MeshBuilder, x: Float, y: Float, z: Float, yaw: Float, s: Float, light: Float = 1f) {
+        val n = proto.vertexCount
+        ensure(n)
+        val co = cos(yaw); val si = sin(yaw)
+        val src = proto.positions; val sn = proto.normals
+        var o = vertexCount * 3
+        for (i in 0 until n) {
+            val k = i * 3
+            val px = src[k] * s; val pz = src[k + 2] * s
+            val wx = x + co * px + si * pz
+            val wy = y + src[k + 1] * s
+            val wz = z - si * px + co * pz
+            positions[o] = wx; positions[o + 1] = wy; positions[o + 2] = wz
+            normals[o] = co * sn[k] + si * sn[k + 2]
+            normals[o + 1] = sn[k + 1]
+            normals[o + 2] = -si * sn[k] + co * sn[k + 2]
+            if (wx < minB[0]) minB[0] = wx
+            if (wx > maxB[0]) maxB[0] = wx
+            if (wy < minB[1]) minB[1] = wy
+            if (wy > maxB[1]) maxB[1] = wy
+            if (wz < minB[2]) minB[2] = wz
+            if (wz > maxB[2]) maxB[2] = wz
+            colors[vertexCount + i] = if (light == 1f) proto.colors[i] else shade(proto.colors[i], light)
+            o += 3
         }
-        val center = FloatArray(ids.size * 4)
-        for (k in 0 until n0) {
-            val r = root(vid[k]) * 4
-            for (j in 0..2) center[r + j] += positions[(from + k) * 3 + j]
-            center[r + 3] += 1f
-        }
-        // Per face: does the stored (winding) normal point out of its part? Then average outward normals per corner.
-        val flip = BooleanArray(n0 / 3)
-        val acc = FloatArray(ids.size * 3)
-        for (f in 0 until n0 / 3) {
-            val a = from + f * 3
-            val r = root(vid[f * 3]) * 4
-            val c = center[r + 3]
-            var dot = 0f
-            for (j in 0..2) {
-                val fc = (positions[a * 3 + j] + positions[(a + 1) * 3 + j] + positions[(a + 2) * 3 + j]) / 3f
-                dot += normals[a * 3 + j] * (fc - center[r + j] / c)
-            }
-            flip[f] = dot < 0f
-            val s = if (flip[f]) -1f else 1f
-            for (k in 0..2) for (j in 0..2) acc[vid[f * 3 + k] * 3 + j] += normals[a * 3 + j] * s
-        }
-        dst.ensure(n0)
-        for (f in 0 until n0 / 3) {
-            // Shell faces must face inward (culled when facing the camera): keep the winding if it already did.
-            val order = if (flip[f]) intArrayOf(0, 1, 2) else intArrayOf(0, 2, 1)
-            for (k in order) {
-                val v = from + f * 3 + k
-                val id = vid[f * 3 + k] * 3
-                val nx = acc[id]; val ny = acc[id + 1]; val nz = acc[id + 2]
-                val len = sqrt(nx * nx + ny * ny + nz * nz)
-                val s = if (len < 1e-4f) 0f else t / len
-                val o = dst.vertexCount
-                dst.positions[o * 3] = positions[v * 3] + nx * s
-                dst.positions[o * 3 + 1] = positions[v * 3 + 1] + ny * s
-                dst.positions[o * 3 + 2] = positions[v * 3 + 2] + nz * s
-                for (j in 0..2) {
-                    dst.normals[o * 3 + j] = 0f
-                    dst.minB[j] = min(dst.minB[j], dst.positions[o * 3 + j]); dst.maxB[j] = max(dst.maxB[j], dst.positions[o * 3 + j])
-                }
-                dst.normals[o * 3 + 1] = 1f
-                dst.colors[o] = 0
-                dst.vertexCount++
-            }
-        }
+        vertexCount += n
     }
 
     fun quad(p0: V3, p1: V3, p2: V3, p3: V3, color: Int) {
@@ -289,7 +270,9 @@ class MeshBuilder {
             return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
         }
 
-        fun srgbToLinear(c: Int): Float = (c / 255f).pow(2.2f)
+        private val linear = FloatArray(256) { (it / 255f).pow(2.2f) }
+
+        fun srgbToLinear(c: Int): Float = linear[c and 0xff]
 
         private val icoCache = HashMap<Int, Pair<List<V3>, List<IntArray>>>()
 
@@ -327,6 +310,12 @@ class MeshBuilder {
 }
 
 data class V3(val x: Float, val y: Float, val z: Float) {
+    operator fun plus(o: V3) = V3(x + o.x, y + o.y, z + o.z)
+    operator fun minus(o: V3) = V3(x - o.x, y - o.y, z - o.z)
+    operator fun times(s: Float) = V3(x * s, y * s, z * s)
+    fun dot(o: V3) = x * o.x + y * o.y + z * o.z
+    fun cross(o: V3) = V3(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x)
+
     fun normalized(): V3 {
         val l = sqrt(x * x + y * y + z * z)
         return V3(x / l, y / l, z / l)
@@ -354,6 +343,13 @@ class Affine(val v: FloatArray) {
         v[0] * x + v[1] * y + v[2] * z + v[3],
         v[4] * x + v[5] * y + v[6] * z + v[7],
         v[8] * x + v[9] * y + v[10] * z + v[11],
+    )
+
+    /** Rotates (and scales) a direction, without the translation. */
+    fun applyDirection(x: Float, y: Float, z: Float) = floatArrayOf(
+        v[0] * x + v[1] * y + v[2] * z,
+        v[4] * x + v[5] * y + v[6] * z,
+        v[8] * x + v[9] * y + v[10] * z,
     )
 
     companion object {
