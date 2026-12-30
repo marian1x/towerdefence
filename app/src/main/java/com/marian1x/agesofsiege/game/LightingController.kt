@@ -63,6 +63,16 @@ internal class LightingController(private val r3d: Renderer3D) {
                     val pulse = 0.92f + 0.08f * sin(clock * 4f + s.id * 1.3f)
                     r3d.setPointLight(staticSlot++, s.cx, hy + 0.7f, s.cy, 0.45f, 0.88f, 1f, 15_000f * pulse, 4.2f)
                 }
+                "storm" -> {
+                    val hy = headYOf(s.id) ?: 1f
+                    val flick = 0.8f + 0.2f * sin(clock * 17f + s.id) * sin(clock * 5.3f)
+                    r3d.setPointLight(staticSlot++, s.cx, hy + 0.35f, s.cy, 0.66f, 0.52f, 1f, 15_000f * flick, 4.2f)
+                }
+                "dragon" -> {
+                    val hy = headYOf(s.id) ?: 1f
+                    val flick = 0.88f + 0.12f * sin(clock * 7f + s.id)
+                    r3d.setPointLight(staticSlot++, s.cx, hy + 0.9f, s.cy, 1f, 0.5f, 0.2f, 16_000f * flick, 4.4f)
+                }
             }
         }
         for (i in staticSlot until 2) r3d.clearPointLight(i)

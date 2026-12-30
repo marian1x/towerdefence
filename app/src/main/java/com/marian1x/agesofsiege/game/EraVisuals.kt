@@ -18,6 +18,7 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
     fun troopModel(defId: String): String = when (defId) {
         "bowman" -> "archer_crew"
         "knight" -> "knight"
+        "pikeman" -> "pikeman"
         else -> "swordsman"
     }
 

@@ -13,6 +13,7 @@ import sys
 import bpy
 
 sys.path.insert(0, os.path.dirname(__file__))
+import arsenal  # noqa: E402
 import common as c  # noqa: E402
 from kit import *  # noqa: E402,F403
 
@@ -30,34 +31,10 @@ META = os.path.join(OUT, "models.json")
 
 # ------------------------------------------------------------------ towers
 
-def plinth(k, r=0.45, accent=True):
-    """Round stone foot shared by the whole defence line: alternating blue and stone kerb blocks."""
-    k.lathe([(r - 0.02, 0), (r - 0.02, 0.05), (r - 0.06, 0.065)], STONE_D, n=24)
-    for i in range(8):
-        a = i * 45
-        k.sector(r - 0.12, r, a - 20.5, a + 20.5, 0, 0.1, BLUE if accent and i % 2 else STONE, steps=4, bevel=0.018)
-
-
 def rim(k, r, y, h, level, n=8):
     """Parapet: a blue ring carrying chunky merlons; golden caps from level 3."""
     k.sector_ring(r - 0.075, r, y, y + h * 0.5, BLUE)
     k.merlons(r - 0.085, r + 0.012, y + h * 0.45, h * 0.62, n, STONE_L, cap=GOLD if level >= 3 else None, phase=22.5)
-
-
-def sector_ring(self, r0, r1, y0, y1, color, n=24, mat=MATTE):
-    """Closed ring wall."""
-    tmp = bmesh.new()
-    b = 0.01
-    sec = [(r0, y0), (r1, y0), (r1, y1 - b), (r1 - b, y1), (r0 + b, y1), (r0, y1 - b)]
-    rows = [[tmp.verts.new((math.cos(i * TAU / n) * r, y, math.sin(i * TAU / n) * r)) for r, y in sec] for i in range(n)]
-    for i in range(n):
-        a, d = rows[i], rows[(i + 1) % n]
-        for j in range(len(sec)):
-            tmp.faces.new([a[j], a[(j + 1) % len(sec)], d[(j + 1) % len(sec)], d[j]])
-    self._add(tmp, color, mat, 0.02, 0.1)
-
-
-Kit.sector_ring = sector_ring
 
 
 def planks(k, r, y, n=5):
@@ -677,15 +654,16 @@ def barracks(level):
 BUILDERS = {}
 for _lvl in (1, 2, 3):
     for _name, _fn in (("archer", archer), ("ballista", ballista), ("catapult", catapult), ("frost", frost), ("brazier", brazier),
-                       ("repeater", repeater), ("banner", banner), ("house", house), ("lumber", lumber), ("quarry", quarry), ("barracks", barracks)):
+                       ("repeater", repeater), ("banner", banner), ("house", house), ("lumber", lumber), ("quarry", quarry), ("barracks", barracks),
+                       *arsenal.LEVELED.items()):
         BUILDERS["%s_%d" % (_name, _lvl)] = (lambda f=_fn, l=_lvl: f(l))
 BUILDERS.update(ballista_head=ballista_head, catapult_head=catapult_head, repeater_head=repeater_head, keep=keep, realm_rival_castle=rival_castle,
-                wall_block=wall_block, arrow=arrow, boulder=boulder)
+                wall_block=wall_block, arrow=arrow, boulder=boulder, **arsenal.SINGLE)
 
 
 def build(name):
     k, info = BUILDERS[name]()
-    return k.finish(name, ground=name not in ("arrow", "boulder")), info
+    return k.finish(name, ground=name not in ("arrow", "boulder", "cannonball")), info
 
 
 def main():
@@ -696,7 +674,8 @@ def main():
         for i, name in enumerate(names):
             obj, info = build(name)
             obj.location = c.gl((i % per) * 1.35, 0, (i // per) * 1.7)
-            head = {"archer": None, "ballista": "ballista_head", "catapult": "catapult_head", "repeater": "repeater_head"}.get(name.rsplit("_", 1)[0]) if name[-1].isdigit() else None
+            head = {"archer": None, "ballista": "ballista_head", "catapult": "catapult_head", "repeater": "repeater_head",
+                    "bombard": "bombard_head", "dragon": "dragon_head"}.get(name.rsplit("_", 1)[0]) if name[-1].isdigit() else None
             if head:
                 h, _ = build(head)
                 h.location = c.gl((i % per) * 1.35, info["headY"], (i // per) * 1.7)

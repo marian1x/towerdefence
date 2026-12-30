@@ -60,6 +60,21 @@
  "barracks_3": {
   "height": 1.419
  },
+ "bombard_1": {
+  "headY": 0.308,
+  "height": 0.41
+ },
+ "bombard_2": {
+  "headY": 0.408,
+  "height": 0.51
+ },
+ "bombard_3": {
+  "headY": 0.528,
+  "height": 0.65
+ },
+ "bombard_head": {
+  "height": 0.523
+ },
  "boulder": {
   "height": 0.243
  },
@@ -88,6 +103,9 @@
   ],
   "height": 1.0
  },
+ "cannonball": {
+  "height": 0.17
+ },
  "catapult_1": {
   "headY": 0.306,
   "height": 0.396
@@ -102,6 +120,21 @@
  },
  "catapult_head": {
   "height": 0.5
+ },
+ "dragon_1": {
+  "headY": 0.5,
+  "height": 0.65
+ },
+ "dragon_2": {
+  "headY": 0.64,
+  "height": 0.81
+ },
+ "dragon_3": {
+  "headY": 0.78,
+  "height": 0.97
+ },
+ "dragon_head": {
+  "height": 0.86
  },
  "frost_1": {
   "headY": 1.17,
@@ -150,6 +183,19 @@
   "height": 0.989
  },
  "outrider": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "pikeman": {
   "animations": [
    "attack-melee-right",
    "die",
@@ -239,6 +285,27 @@
    "walk"
   ],
   "height": 1.0
+ },
+ "spikes_1": {
+  "height": 0.359
+ },
+ "spikes_2": {
+  "height": 0.39
+ },
+ "spikes_3": {
+  "height": 0.42
+ },
+ "storm_1": {
+  "headY": 0.95,
+  "height": 1.123
+ },
+ "storm_2": {
+  "headY": 1.09,
+  "height": 1.293
+ },
+ "storm_3": {
+  "headY": 1.23,
+  "height": 1.463
  },
  "swordsman": {
   "animations": [

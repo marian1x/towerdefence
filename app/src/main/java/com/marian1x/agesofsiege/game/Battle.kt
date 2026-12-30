@@ -2,10 +2,12 @@ package com.marian1x.agesofsiege.game
 
 import com.marian1x.agesofsiege.core.BaseGame
 import com.marian1x.agesofsiege.core.BattleSetup
+import com.marian1x.agesofsiege.core.DamageType
 import com.marian1x.agesofsiege.core.LevelMode
 import com.marian1x.agesofsiege.core.LevelTheme
 import com.marian1x.agesofsiege.core.Outcome
 import com.marian1x.agesofsiege.core.RecordOutcome
+import com.marian1x.agesofsiege.core.TowerDef
 import com.marian1x.agesofsiege.engine.Renderer3D
 
 /** A campaign battle in progress: a level, the Daily Challenge, Endless or a Race against a friend. */
@@ -55,6 +57,38 @@ data class BattleSummary(
     /** Most raiders felled in one multi-kill (0 = none). */
     val bestStreak: Int = 0,
 )
+
+/** One of the player's squads: waiting at home ([hired] = false) or in the field. */
+data class SquadInfo(
+    val unitId: String,
+    val name: String,
+    val hired: Boolean,
+    val alive: Int,
+    val size: Int,
+    val level: Int,
+    val kills: Int,
+    /** Health of the whole squad, 0..1 (fallen soldiers count as 0). */
+    val health: Float,
+    val hireCost: Int,
+    /** Gold for the next level (null = fully trained or not hired). */
+    val trainCost: Int?,
+    /** Seconds until the next replacement arrives (0 = complete). */
+    val replacementIn: Int,
+)
+
+/** What makes a tower special, in a word or two (null = nothing). */
+fun towerTrait(d: TowerDef): String? = when {
+    d.isSupport -> null
+    d.trap -> "Ignores armor"
+    d.chain > 0 -> "Jumps to ${d.chain} more"
+    d.burnDps > 0f -> "Splash · Burns"
+    !d.hitsAir && d.damageType == DamageType.ANTI_ARMOR -> "Anti-armor splash · Ground only"
+    !d.hitsAir -> "Ground only"
+    d.chillSeconds > 0f -> "Slow"
+    d.splash > 0f -> "Splash"
+    d.damageType == DamageType.ANTI_ARMOR -> "Anti-armor"
+    else -> null
+}
 
 data class RaceResult(val youWon: Boolean, val opponent: String, val text: String)
 

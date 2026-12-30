@@ -389,6 +389,30 @@ class Kit:
         return obj
 
 
+def sector_ring(self, r0, r1, y0, y1, color, n=24, mat=MATTE):
+    """Closed ring wall."""
+    tmp = bmesh.new()
+    b = 0.01
+    sec = [(r0, y0), (r1, y0), (r1, y1 - b), (r1 - b, y1), (r0 + b, y1), (r0, y1 - b)]
+    rows = [[tmp.verts.new((math.cos(i * TAU / n) * r, y, math.sin(i * TAU / n) * r)) for r, y in sec] for i in range(n)]
+    for i in range(n):
+        a, d = rows[i], rows[(i + 1) % n]
+        for j in range(len(sec)):
+            tmp.faces.new([a[j], a[(j + 1) % len(sec)], d[(j + 1) % len(sec)], d[j]])
+    self._add(tmp, color, mat, 0.02, 0.1)
+
+
+Kit.sector_ring = sector_ring
+
+
+def plinth(k, r=0.45, accent=True):
+    """Round stone foot shared by the whole defence line: alternating blue and stone kerb blocks."""
+    k.lathe([(r - 0.02, 0), (r - 0.02, 0.05), (r - 0.06, 0.065)], STONE_D, n=24)
+    for i in range(8):
+        a = i * 45
+        k.sector(r - 0.12, r, a - 20.5, a + 20.5, 0, 0.1, BLUE if accent and i % 2 else STONE, steps=4, bevel=0.018)
+
+
 def material(kind):
     name = ("Paint", "Shine", "Glow", "Frost")[kind]
     mat = bpy.data.materials.get(name)

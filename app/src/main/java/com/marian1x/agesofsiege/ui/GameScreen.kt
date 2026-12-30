@@ -97,6 +97,7 @@ import com.marian1x.agesofsiege.game.SelectedInfo
 import com.marian1x.agesofsiege.game.TutorialStep
 import com.marian1x.agesofsiege.game.UiSound
 import com.marian1x.agesofsiege.game.WaveBannerNotice
+import com.marian1x.agesofsiege.game.towerTrait
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -110,6 +111,7 @@ fun GameScreen(c: GameController) {
         when {
             hud.overlay == Overlay.ARCADE -> c.backFromArcade()
             hud.overlay == Overlay.ARMORY -> c.closeArmory()
+            hud.overlay == Overlay.CARDS -> c.collectCards()
             hud.overlay == Overlay.RESULTS -> c.leaveBattle()
             hud.overlay == Overlay.LEADERBOARD -> hud.overlay = if (c.battle?.finished == true) Overlay.RESULTS else Overlay.NONE
             hud.overlay == Overlay.SETTINGS || hud.overlay == Overlay.NEW_GAME || hud.overlay == Overlay.CONFIRM_RESTART ->
@@ -175,6 +177,7 @@ fun GameScreen(c: GameController) {
             Overlay.EVOLUTION -> EvolutionDialog(c)
             Overlay.ARCADE -> ArcadeScreen(c)
             Overlay.ARMORY -> ArmoryDialog(c)
+            Overlay.CARDS -> CardReveal(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false) {
@@ -359,6 +362,18 @@ private fun WorldOverlay(c: GameController) {
                 drawCircle(Color(0xDD2E2038), barH * 0.78f, c0)
                 drawCircle(Color(0xFFFFB76B), barH * 0.44f, c0)
             }
+        }
+        // Wounded soldiers of the player's squads.
+        if (c.hud.inBattle) for (t in g.troops) {
+            if (!t.alive || t.hp >= t.maxHp) continue
+            if (!r.worldToScreen(t.x, 0.95f, t.y, pos)) continue
+            val w = barW * 0.62f
+            val h = barH * 0.8f
+            val left = pos[0] - w / 2
+            val f = (t.hp / t.maxHp).coerceIn(0f, 1f)
+            drawRoundRect(Ink, Offset(left - line, pos[1] - line), Size(w + 2 * line, h + 2 * line), CornerRadius(line * 1.6f))
+            drawRoundRect(Face.Blue.bottom, Offset(left, pos[1]), Size(w * f, h), CornerRadius(line * 0.6f))
+            drawRoundRect(Face.Blue.top, Offset(left, pos[1]), Size(w * f, h * 0.5f), CornerRadius(line * 0.6f))
         }
         // Veterancy pips + ready-to-specialize crown + affordable-upgrade indicator above towers.
         val mySlot = c.hud.coop?.slot ?: 0
@@ -607,6 +622,7 @@ private fun Hud(c: GameController) {
                     val text = when (mode) {
                         is InputMode.Build -> if (mode.defId == "wall") "Tap tiles for Wall" else "Tap tile: ${nameOf(mode.defId)}" + (statLine?.let { " · $it" } ?: "")
                         is InputMode.Cast -> "Tap map: ${mode.ability.description}"
+                        is InputMode.Post -> "Tap the road where the ${Content.unit(mode.unitId).name} squad should stand guard"
                         InputMode.Normal -> ""
                     }
                     Panel(Modifier.padding(bottom = 4.dp), accent = Gold.copy(alpha = 0.7f), cornerRadius = 8.dp) {
@@ -628,12 +644,14 @@ private fun Hud(c: GameController) {
         }
         AbilityBar(c, Modifier.align(Alignment.BottomEnd))
         AnimatedVisibility(
-            visible = hud.selected != null,
+            visible = hud.selected != null || hud.squadSel != null,
             modifier = Modifier.align(Alignment.CenterEnd),
             enter = slideInHorizontally { it } + fadeIn(),
             exit = slideOutHorizontally { it } + fadeOut(),
         ) {
-            hud.selected?.let { SelectionPanel(c, it) }
+            val squad = hud.troops.firstOrNull { it.unitId == hud.squadSel }
+            val picked = hud.selected
+            if (picked != null) SelectionPanel(c, picked) else if (squad != null) SquadPanel(c, squad)
         }
     }
 }
@@ -648,13 +666,7 @@ private fun buildStatSummary(defId: String): String? {
     val d = Content.tower(defId)
     if (d.id == "wall") return "Blocks & redirects ground paths"
     if (d.isSupport) return "+${(d.auraDamage * 100).toInt()}% DMG · +${(d.auraRate * 100).toInt()}% SPD · RNG ${"%.1f".format(d.range)}"
-    val trait = when {
-        !d.hitsAir -> " · Ground"
-        d.chillSeconds > 0f -> " · Slow"
-        d.splash > 0f -> " · Splash"
-        d.damageType == com.marian1x.agesofsiege.core.DamageType.ANTI_ARMOR -> " · Anti-armor"
-        else -> ""
-    }
+    val trait = towerTrait(d)?.let { " · $it" }.orEmpty()
     return "DMG ${d.damage.toInt()} · RNG ${"%.1f".format(d.range)} · ${"%.1f".format(d.fireRate)}/s$trait"
 }
 
@@ -926,10 +938,12 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
             }
         }
         val cards = if (town) townCards else hud.towers.ifEmpty { defenseCards }
+        val squads = if (town) emptyList() else hud.troops
+        val count = cards.size + squads.size
         key(town) {
             BoxWithConstraints(Modifier.weight(1f, fill = false)) {
             // Slightly narrower cards when that shows all of them without scrolling.
-            val fit = (maxWidth - 2.dp - 4.dp * (cards.size - 1)) / cards.size
+            val fit = (maxWidth - 2.dp - 4.dp * (count - 1)) / count
             val cardWidth = if (fit >= 74.dp) minOf(fit, 86.dp) else 86.dp
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(end = 2.dp),
@@ -944,6 +958,7 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
                     val tutorialPulse = id == "archer" && hud.tutorialStep == TutorialStep.SELECT_ARCHER
                     BuildCard(id, cost, selected, affordable, tutorialPulse, era = if (hud.inBattle) Era.MEDIEVAL else hud.era, width = cardWidth) { c.selectBuild(id) }
                 }
+                for (s in squads) SquadCard(c, s, cardWidth)
             }
             }
         }
@@ -1044,24 +1059,9 @@ private fun CostAmount(kind: ResourceKind, amount: Int, color: Color, fontSize: 
     }
 }
 
-/** Build-card icons rendered from the real 3D models by tools/blender/render_previews.py. */
 @Composable
 private fun BuildIcon(id: String, modifier: Modifier) {
-    val res = when (id) {
-        "archer" -> R.drawable.ic_build_archer
-        "ballista" -> R.drawable.ic_build_ballista
-        "catapult" -> R.drawable.ic_build_catapult
-        "frost" -> R.drawable.ic_build_frost
-        "brazier" -> R.drawable.ic_build_brazier
-        "repeater" -> R.drawable.ic_build_repeater
-        "banner" -> R.drawable.ic_build_banner
-        "wall" -> R.drawable.ic_build_wall
-        "house" -> R.drawable.ic_build_house
-        "barracks" -> R.drawable.ic_build_barracks
-        "lumber" -> R.drawable.ic_build_lumber
-        else -> R.drawable.ic_build_quarry
-    }
-    Image(painterResource(res), contentDescription = nameOf(id), modifier = modifier)
+    Image(painterResource(buildIconRes(id)), contentDescription = nameOf(id), modifier = modifier)
 }
 
 @Composable

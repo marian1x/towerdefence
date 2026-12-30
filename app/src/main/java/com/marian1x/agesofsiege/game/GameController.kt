@@ -74,6 +74,8 @@ sealed class InputMode {
     data class Build(val defId: String) : InputMode()
     /** Waiting for a tap on the battlefield to cast an ability. */
     data class Cast(val ability: Ability) : InputMode()
+    /** Waiting for a tap on the road: hires the squad of [unitId] there, or moves it if it is already in the field. */
+    data class Post(val unitId: String) : InputMode()
 }
 
 /** Live tile preview before placing a tower or building (shows 3D ghost + range ring). */
@@ -151,7 +153,7 @@ data class MapCelebration(
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -231,6 +233,11 @@ class HudState {
     var twoStarLeaks by mutableIntStateOf(0)
     var keepMax by mutableIntStateOf(Content.KEEP_MAX_HP)
     var towers by mutableStateOf<List<String>>(emptyList())
+    /** Squads the player brought along (hired or not), and the one selected on the battlefield (unit id). */
+    var troops by mutableStateOf<List<SquadInfo>>(emptyList())
+    var squadSel by mutableStateOf<String?>(null)
+    /** Cards being revealed on the campaign map. */
+    var newCards by mutableStateOf<List<com.marian1x.agesofsiege.core.Card>>(emptyList())
     var abilities by mutableStateOf<List<Ability>>(listOf(Ability.VOLLEY))
     var abilityReady by mutableStateOf<Map<Ability, Float>>(emptyMap())
     var abilitySeconds by mutableStateOf<Map<Ability, Int>>(emptyMap())
@@ -296,12 +303,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val meshCache = HashMap<String, Mesh>()
     private val meshBounds = HashMap<String, FloatArray>()
     private val ringMeshCached by lazy { mesh("ring") { Models.ringMesh(this) } }
-    private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, ringMeshCached)
+    private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, mesh("puff") { Models.puff(this) }, mesh("spark") { Models.spark(this) }, ringMeshCached)
     internal val arcade = ArcadeStage(r3d, fx, audio) { round ->
         val record = profile.recordArcade(round.mode, round.score, today())
         if (record.newBest || record.glory > 0) saveProfile()
         ArcadeResult(round.score, round.bestChain, round.boostCount, record.best, record.newBest, record.glory)
     }
+    private val arsenalFx = ArsenalFx(r3d, models, fx)
     private val lighting = LightingController(r3d)
     private val cam = CameraController(r3d)
     private val eraVisuals = EraVisuals(r3d, models)
@@ -346,6 +354,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var curtainId = 1L
     private var curtainAction: (() -> Unit)? = null
     private var curtainSince = 0L
+    /** Level whose briefing opens once the new cards have been collected. */
+    private var briefAfterCards: LevelDef? = null
     /** Shown on the next visit to the campaign map (set when a win opens new ground). */
     private var pendingCelebration: MapCelebration? = null
     /** Simulation times of the latest kills (multi-kill announcer) and the biggest streak shouted so far. */
@@ -365,6 +375,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         var tg = 1f
         var tb = 1f
         var flashing = false
+        var frozen = false
     }
 
     private class TroopVisual(val model: Model, val scale: Float) {
@@ -416,6 +427,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var ghostShown = false
     private var gridShown = false
     private var volleyShown = false
+    /** Where a Volley or Meteor is about to land: x, z, radius, warning time; and the seconds left. */
     private var volleyMarkers = ArrayList<Pair<FloatArray, Float>>()
     private var ghostTimer = 0f
     private var cachedPathsKey = ""
@@ -568,6 +580,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         hud.screen = Screen.CAMPAIGN
         hud.profileVersion++
+        briefAfterCards = null
+        hud.newCards = profile.unseenCards
+        if (hud.newCards.isNotEmpty()) hud.overlay = Overlay.CARDS
+    }
+
+    /** The player has seen the new cards: they join the collection for good. */
+    fun collectCards() {
+        profile.seenCards += hud.newCards.map { it.id }
+        saveProfile()
+        hud.overlay = Overlay.NONE
+        hud.newCards = emptyList()
+        briefAfterCards?.let { openBriefing(it) }
+        briefAfterCards = null
     }
 
     fun finishMapCelebration(id: Long) {
@@ -628,13 +653,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     fun perksFor(mode: LevelMode): Map<String, Int> =
         if (mode == LevelMode.DAILY || mode == LevelMode.RACE || mode == LevelMode.WEEKLY) emptyMap() else HashMap(profile.perks)
 
+    /** Solo campaign battles are fought with the player's own cards; everything else has the same gear for everyone. */
+    private fun loadoutFor(mode: LevelMode): com.marian1x.agesofsiege.core.Loadout? = when (mode) {
+        LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS -> profile.loadout()
+        LevelMode.DAILY, LevelMode.WEEKLY, LevelMode.RACE, LevelMode.COOP -> null
+    }
+
     fun startLevel(level: LevelDef, mode: LevelMode) {
         if (!profile.modeUnlocked(level, mode)) {
             toast("Locked", 0xFFFFB0A0)
             return
         }
         withCurtain(level.name, "${level.id} · ${mode.label}", chapterAccent(level)) {
-            startBattle(BattleSetup(level, mode, perks = perksFor(mode)))
+            startBattle(BattleSetup(level, mode, perks = perksFor(mode), loadout = loadoutFor(mode)))
         }
     }
 
@@ -660,6 +691,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.race = race
         buildWorld()
         hud.selected = null
+        hud.squadSel = null
         hud.mode = InputMode.Normal
         hud.paused = false
         hud.speed = 1
@@ -697,7 +729,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         tutorialUsedVolley = false
         tutorialUpgraded = false
         saveProfile()
-        startBattle(BattleSetup(Levels.all.first(), LevelMode.NORMAL, perks = perksFor(LevelMode.NORMAL)))
+        startBattle(BattleSetup(Levels.all.first(), LevelMode.NORMAL, perks = perksFor(LevelMode.NORMAL), loadout = loadoutFor(LevelMode.NORMAL)))
         tutorialActive = true
         refreshHud()
     }
@@ -725,7 +757,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (b.race != null) return
         if (b.mode == LevelMode.WEEKLY) return startWeekly()
         withCurtain(b.level.name, "Once more · ${b.mode.label}", chapterAccent(b.level)) {
-            startBattle(b.setup.copy(perks = perksFor(b.mode)))
+            startBattle(b.setup.copy(perks = perksFor(b.mode), loadout = loadoutFor(b.mode)))
         }
     }
 
@@ -736,7 +768,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             if (next == null || !profile.isUnlocked(next)) return@withCurtain openCampaign()
             pendingCelebration = pendingCelebration?.copy(briefAfter = next.id)
             openCampaign()
-            if (hud.mapCelebration == null) openBriefing(next)
+            when {
+                hud.mapCelebration != null -> Unit // opens the briefing itself once the show is over
+                hud.overlay == Overlay.CARDS -> briefAfterCards = next
+                else -> openBriefing(next)
+            }
         }
     }
 
@@ -1532,6 +1568,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         "ballista" -> "ballista_head"
         "catapult" -> "catapult_head"
         "repeater" -> "repeater_head"
+        "bombard" -> "bombard_head"
+        "dragon" -> "dragon_head"
         else -> null
     }
 
@@ -1588,8 +1626,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val detailMi = if (trim > 0 || s.level >= 4 || hasEraDetail) metalTowerMaterial else towerMaterial
             meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra-$skin", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
-                    TowerArt.upgradeDetail(this, s.level, s.specialization)
-                    if (trim > 0) BattleArt.gildedTrim(this, trim)
+                    if (s.towerDef.trap) TowerArt.trapDetail(this, s.level, s.specialization, trim)
+                    else {
+                        TowerArt.upgradeDetail(this, s.level, s.specialization)
+                        if (trim > 0) BattleArt.gildedTrim(this, trim)
+                    }
                 }
                 if (hasEraDetail) {
                     if (s.kind == StructureKind.TOWER || s.kind == StructureKind.KEEP) {
@@ -1805,6 +1846,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         coinFlies.clear()
         enemyExtras.values.forEach(::release)
         enemyExtras.clear()
+        arsenalFx.clear()
         selectionModel?.let { models.release(it) }
         selectionModel = null
         selectionFor = -1
@@ -1880,7 +1922,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             syncTar()
         }
         curtainWatchdog()
-        cam.flyHold = hud.curtain != null
+        cam.flyHold = hud.curtain != null || hud.overlay == Overlay.CARDS
         cam.update(hud.screen, b, game, dt)
 
         if (r3d.showingRealm) {
@@ -1895,6 +1937,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         marks.endShadows()
         syncCorpses(simDt)
         syncProjectiles(alpha)
+        arsenalFx.update(game, simDt, dt)
         syncOverlays(dt, simDt)
         if (battle == null && hud.screen == Screen.GAME && !r3d.showingRealm && campaign.evolution.arkStage >= 2) {
             arkPulseTimer -= dt
@@ -2063,7 +2106,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 r3d.setTransform(v.model.root, v.x, -40f, v.z, scale = 0f)
                 continue
             }
-            r3d.setTransform(v.model.root, v.x, 0f, v.z, yaw = v.yaw, scale = v.scale)
+            // Trained squads stand a little taller.
+            r3d.setTransform(v.model.root, v.x, 0f, v.z, yaw = v.yaw, scale = v.scale * (1f + 0.1f * (t.might - 1f)))
             marks.shadow(v.x, v.z, 0.3f)
             when {
                 t.sinceAttack < 0.5f && t.def.id == "bowman" -> v.model.animate("holding-both-shoot", t.sinceAttack, loop = false)
@@ -2112,6 +2156,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 r3d.setTransform(v.base.root, s.cx, 0f, s.cy, sy = lift)
                 v.detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy, sy = lift) }
             }
+            if (s.kind == StructureKind.TOWER && s.towerDef.trap && v.rise <= 0f) {
+                // Spikes rest half sunk, shoot up when they strike and slide back.
+                val out = when {
+                    s.sinceShot < 0.07f -> s.sinceShot / 0.07f
+                    s.sinceShot < 0.5f -> 1f - (s.sinceShot - 0.07f) / 0.43f
+                    else -> 0f
+                }
+                r3d.setTransform(v.base.root, s.cx, 0f, s.cy, sy = 0.42f + 0.75f * out)
+            }
             if (v.aura != 0) {
                 v.animTime += realDt
                 val pulse = 1f + 0.03f * sin(v.animTime * 2.5f)
@@ -2122,6 +2175,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.35f, 1.05f, s.cy + (Random.nextFloat() - 0.5f) * 0.35f, TowerArt.FIRE, size = 0.045f, life = 0.55f, glowIntensity = 2.8f, rise = 0.7f)
                 } else if (s.defId == "frost" && Random.nextFloat() < realDt * 2.5f) {
                     fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.4f, 1.2f, s.cy + (Random.nextFloat() - 0.5f) * 0.4f, TowerArt.ICE, size = 0.038f, life = 0.65f, glowIntensity = 2.4f, rise = 0.35f)
+                } else if (s.defId == "storm" && Random.nextFloat() < realDt * 5f) {
+                    fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.42f, v.headY + (Random.nextFloat() - 0.5f) * 0.42f, s.cy + (Random.nextFloat() - 0.5f) * 0.42f, 0xC9B4FF, size = 0.032f, life = 0.28f, glowIntensity = 3.6f)
                 }
             }
             val head = v.head ?: continue
@@ -2131,6 +2186,21 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 r3d.setTransform(head.root, s.cx, v.headY * lift, s.cy, yaw = s.aim, scale = 0.5f)
                 if (s.sinceShot < 0.6f) head.model?.animate("holding-both-shoot", s.sinceShot, loop = false)
                 else head.model?.animate("idle", v.animTime)
+            } else if (s.defId == "dragon") {
+                // The dragon breathes, looks around and lunges when it spits fire.
+                val lunge = if (s.sinceShot < 0.4f) sin(s.sinceShot / 0.4f * Math.PI.toFloat()) else 0f
+                val sway = if (s.sinceShot > 1.6f) 0.35f * sin(v.animTime * 0.9f) else 0f
+                val breath = 0.03f * sin(v.animTime * 2.1f)
+                r3d.setTransform(
+                    head.root, s.cx + sin(s.aim) * lunge * 0.12f, (v.headY + breath) * lift, s.cy + cos(s.aim) * lunge * 0.12f,
+                    yaw = s.aim + sway, pitch = 0.16f * lunge + breath,
+                )
+            } else if (s.defId == "bombard") {
+                val kick = if (s.sinceShot < 0.45f) (1f - s.sinceShot / 0.45f).let { it * it } else 0f
+                r3d.setTransform(
+                    head.root, s.cx - sin(s.aim) * kick * 0.16f, v.headY * lift, s.cy - cos(s.aim) * kick * 0.16f,
+                    yaw = s.aim, pitch = -0.2f * kick,
+                )
             } else {
                 val recoil = if (s.sinceShot < 0.18f) (1f - s.sinceShot / 0.18f) else 0f
                 val kickPitch = if (s.defId == "catapult") -recoil * 0.45f else 0f
@@ -2168,10 +2238,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 v.tb = tb
                 models.setTint(v.model, tr, tg, tb)
             }
+            val frozen = e.frozenTimer > 0f
+            if (frozen != v.frozen) {
+                v.frozen = frozen
+                v.flashing = false
+                if (frozen) models.setTint(v.model, v.tr * 0.55f, v.tg * 1.05f, v.tb * 1.7f) else models.setTint(v.model, v.tr, v.tg, v.tb)
+            }
             if (e.hp < v.lastHp - 0.01f) {
                 v.pop = 1f
                 // A real blow (not a burn tick) flashes the raider white.
-                if (!v.flashing && e.hp < v.lastHp - max(0.6f, e.maxHp * 0.015f)) {
+                if (!v.flashing && !frozen && e.hp < v.lastHp - max(0.6f, e.maxHp * 0.015f)) {
                     v.flashing = true
                     models.setTint(v.model, v.tr * 2.8f, v.tg * 2.6f, v.tb * 2.4f)
                 }
@@ -2190,16 +2266,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             while (dy < -Math.PI) dy += (2 * Math.PI).toFloat()
             v.yaw += dy * min(1f, dt * 10f)
             val scale = enemyVisualScale(e.def) * (1f + v.pop * 0.12f) * (if (e.enraged) 1.12f else 1f)
-            v.animTime += dt * (e.def.speed / 1.3f)
+            if (!frozen) v.animTime += dt * (e.def.speed / 1.3f)
             val lift = if (e.def.flying) 1.05f + 0.12f * sin(v.animTime * 4f) else 0f
             r3d.setTransform(v.model.root, v.x, lift, v.z, yaw = v.yaw, scale = scale)
+            if (arsenalFx.freeze(e.id, frozen, v.x, lift, v.z, v.yaw, scale * 1.15f)) {
+                fx.burst(v.x, 0.4f + lift, v.z, 10, TowerArt.ICE, glow = true, speed = 2f, up = 1.8f, size = 0.05f, life = 0.45f, glowIntensity = 2.6f)
+            }
             // Contact shadow (fliers cast a smaller one far below) and dust kicked up by marching feet.
             val big = e.def.id == "ram" || e.def.id == "wagon"
             marks.shadow(
                 v.x + (if (big) sin(v.yaw) * 0.3f else 0f), v.z + (if (big) cos(v.yaw) * 0.3f else 0f),
                 if (big) 0.62f else if (e.def.flying) 0.22f * e.def.scale else 0.3f * e.def.scale,
             )
-            if (simulating && !e.def.flying && !e.engaged && fx.freeCount(false) > 70 && Random.nextFloat() < dt * 2.6f * e.def.speed) {
+            if (simulating && !frozen && !e.def.flying && !e.engaged && fx.freeCount(false) > 45 && Random.nextFloat() < dt * 2.6f * e.def.speed) {
                 fx.burst(v.x, 0.06f, v.z, 1, dustColor, speed = 0.3f, up = 0.45f, size = 0.07f, life = 0.55f, gravity = -0.25f, grow = true)
             }
             val anim = when {
@@ -2236,6 +2315,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 fx.mote(v.x + (Random.nextFloat() - 0.5f) * 0.35f, 0.45f, v.z + (Random.nextFloat() - 0.5f) * 0.35f, TowerArt.ICE, size = 0.036f, life = 0.4f, glowIntensity = 2.2f, rise = 0.35f)
             }
         }
+        arsenalFx.forgetFrozen(alive)
         val extras = enemyExtras.entries.iterator()
         while (extras.hasNext()) {
             val (id, piece) = extras.next()
@@ -2249,7 +2329,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val (id, v) = it.next()
             if (id !in alive) {
                 if (id in diedIds) {
-                    if (v.flashing) models.setTint(v.model, v.tr, v.tg, v.tb)
+                    if (v.flashing || v.frozen) models.setTint(v.model, v.tr, v.tg, v.tb)
                     corpses += Corpse(v.model, v.x, v.z, v.yaw, enemyVisualScale(v.def))
                 } else {
                     models.setTint(v.model, 1f, 1f, 1f)
@@ -2296,6 +2376,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (visualEra == Era.MEDIEVAL) {
                     when (p.visual) {
                         "frost", "brazier" -> meshPiece("shot-${p.visual}") { TowerArt.shot(this, p.visual) }
+                        "dragon" -> meshPiece("shot-dragon", arkGlowMi) { TowerArt.dragonFire(this) }
+                        "bombard" -> modelPiece("cannonball", 8)
                         "catapult" -> modelPiece("boulder", 16)
                         else -> modelPiece("arrow", 16)
                     }
@@ -2317,6 +2399,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 visualEra == Era.CYBERPUNK && p.visual != "catapult" -> 0.08f
                 p.visual == "catapult" -> if (visualEra == Era.MODERN) 1.7f else 2.4f
                 p.visual == "brazier" -> 0.65f
+                p.visual == "bombard" -> 0.9f
+                p.visual == "dragon" -> 0.3f
                 p.visual == "archer" || p.visual == "frost" -> if (visualEra.index >= Era.INDUSTRIAL.index) 0.18f else 0.5f
                 else -> 0.15f
             }
@@ -2337,6 +2421,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     Era.MEDIEVAL -> when (p.visual) {
                         "frost" -> fx.mote(x, y, z, TowerArt.ICE, size = 0.045f, life = 0.3f, glowIntensity = 2.4f)
                         "brazier" -> fx.mote(x, y, z, TowerArt.FIRE, size = 0.05f, life = 0.3f, glowIntensity = 3f, rise = 0.4f)
+                        "dragon" -> repeat(2) {
+                            fx.mote(
+                                x + (Random.nextFloat() - 0.5f) * 0.16f, y + (Random.nextFloat() - 0.5f) * 0.16f, z + (Random.nextFloat() - 0.5f) * 0.16f,
+                                if (it == 0) TowerArt.FIRE else 0xFFD34D, size = 0.085f, life = 0.36f, glowIntensity = 3.6f, rise = 0.5f,
+                            )
+                        }
+                        "bombard" -> fx.mote(x, y, z, 0x8A8480, size = 0.06f, life = 0.4f, glowIntensity = 1f, rise = 0.2f)
                         "catapult" -> fx.mote(x, y, z, 0xB8A080, size = 0.05f, life = 0.35f, glowIntensity = 1.1f)
                         "ballista", "repeater" -> fx.mote(x, y, z, 0xDDE6FF, size = 0.025f, life = 0.18f)
                         else -> fx.mote(x, y, z, 0xFFF0C8, size = 0.02f, life = 0.15f, glowIntensity = 1.5f)
@@ -2380,8 +2471,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun syncOverlays(dt: Float, simDt: Float) {
         // Range ring + next-level preview ring + selection brackets for the selected structure.
         val sel = hud.selected?.let { game.structures[it.id] }
-        val showRing = sel != null && sel.kind == StructureKind.TOWER
-        if (showRing && sel != null) {
+        val squad = if (sel == null) hud.squadSel?.let { game.squadOf(it, mySlot) } else null
+        val showRing = squad != null || (sel != null && sel.kind == StructureKind.TOWER)
+        if (squad != null) {
+            r3d.setTransform(ringEntity, squad.x, 0f, squad.y, scale = Content.SQUAD_AGGRO_RANGE)
+        } else if (showRing && sel != null) {
             r3d.setTransform(ringEntity, sel.cx, 0f, sel.cy, scale = sel.towerRange)
         }
         setShown(ringEntity, showRing, ringShown).also { ringShown = showRing }
@@ -2442,9 +2536,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val anyVolley = volleyMarkers.isNotEmpty()
         if (anyVolley) {
             val m = volleyMarkers.last()
-            val frac = (1f - m.second / Content.VOLLEY_DELAY).coerceIn(0f, 1f)
+            val (mx, mz, radius, total) = m.first
+            val frac = (1f - m.second / total).coerceIn(0f, 1f)
             r3d.setTint(volleyMi, 0xFF5533, 0.22f + 0.25f * frac)
-            r3d.setTransform(volleyEntity, m.first[0], 0.022f, m.first[1], scale = Content.VOLLEY_RADIUS * (0.92f + 0.08f * frac))
+            r3d.setTransform(volleyEntity, mx, 0.022f, mz, scale = radius * (0.92f + 0.08f * frac))
         }
         setShown(volleyEntity, anyVolley, volleyShown)
         volleyShown = anyVolley
@@ -2480,8 +2575,40 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 "catapult" -> a.play("launch", 0.5f, minGapMs = 120)
                 "frost" -> a.play("chime", 0.18f, rate = 1.3f, minGapMs = 120)
                 "brazier" -> a.play("fire", 0.32f, minGapMs = 110)
+                "spikes" -> a.play("blade", 0.3f, rate = 1.35f, minGapMs = 110)
+                "bombard" -> a.play("boom", 0.42f, rate = 1.3f, minGapMs = 120)
+                "dragon" -> {
+                    a.play("fire", 0.5f, rate = 0.72f, minGapMs = 120)
+                    a.play("roar", 0.14f, rate = 1.5f, minGapMs = 2600)
+                }
             }
+            is GameEvent.Lightning -> a.play("bolt_hit", 0.42f, rate = 1.6f, minGapMs = 90)
+            is GameEvent.NovaCast -> {
+                a.play("frost_hit", 0.8f, rate = 0.8f, minGapMs = 0)
+                a.play("shatter", 0.45f, rate = 0.75f, minGapMs = 0)
+                a.haptic(40, 140)
+            }
+            is GameEvent.MeteorCast -> a.play("whoosh", 0.8f, rate = 0.6f, minGapMs = 0)
+            is GameEvent.MeteorImpact -> {
+                a.play("boom", 1f, rate = 0.65f, minGapMs = 0)
+                a.play("fire", 0.6f, rate = 0.7f, minGapMs = 0)
+                a.haptic(110, 230)
+            }
+            is GameEvent.RallyCast -> {
+                a.play("horn", 0.7f, rate = 1.15f, minGapMs = 0)
+                a.haptic(40, 140)
+            }
+            is GameEvent.SquadHired -> {
+                a.play("militia", 0.6f, minGapMs = 0)
+                a.play("blade", 0.5f, minGapMs = 0)
+                a.haptic(18, 90)
+            }
+            is GameEvent.SquadMoved -> a.play("blade", 0.4f, rate = 1.1f)
+            is GameEvent.SquadTrained -> a.play("upgrade", 0.6f)
             is GameEvent.Hit -> when {
+                ev.visual == "spikes" -> Unit
+                ev.visual == "bombard" -> a.play("boom", 0.6f, rate = 0.8f, minGapMs = 90)
+                ev.visual == "dragon" -> a.play("fire", 0.4f, rate = 0.9f, minGapMs = 90)
                 ev.visual == "catapult" -> a.play("boom", 0.5f, minGapMs = 90)
                 ev.visual == "brazier" -> a.play("fire", 0.22f, rate = 1.3f, minGapMs = 90)
                 ev.visual == "frost" -> a.play("frost_hit", 0.3f, minGapMs = 80)
@@ -2625,6 +2752,24 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.Shot -> {
                 val s = game.structures[ev.structureId] ?: continue
                 val hy = structureVisuals[s.id]?.headY ?: 1f
+                val dx = sin(s.aim)
+                val dz = cos(s.aim)
+                when (ev.visual) {
+                    "bombard" -> {
+                        val mx = s.cx + dx * 0.62f
+                        val mz = s.cy + dz * 0.62f
+                        fx.burst(mx, hy + 0.32f, mz, 8, 0xFFC24A, glow = true, speed = 2.2f, up = 0.8f, size = 0.09f, life = 0.16f, glowIntensity = 3.4f)
+                        fx.burst(mx, hy + 0.32f, mz, 7, 0xBDB8B4, speed = 1.1f, up = 0.7f, size = 0.14f, life = 0.9f, gravity = -0.3f, grow = true)
+                        flashLight(mx, hy + 0.6f, mz, 1f, 0.75f, 0.4f, 0.14f, 60_000f, 4.6f)
+                        shake = max(shake, 0.12f)
+                    }
+                    "dragon" -> {
+                        val mx = s.cx + dx * 0.7f
+                        val mz = s.cy + dz * 0.7f
+                        fx.burst(mx, hy + 0.5f, mz, 9, TowerArt.FIRE, glow = true, speed = 1.8f, up = 0.9f, size = 0.1f, life = 0.28f, glowIntensity = 3.4f)
+                        flashLight(mx, hy + 0.7f, mz, 1f, 0.5f, 0.16f, 0.22f, 60_000f, 5f)
+                    }
+                }
                 val color = when (ev.visual) {
                     "catapult" -> Palette.DIRT
                     "brazier" -> TowerArt.FIRE
@@ -2634,7 +2779,25 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (color != null) fx.burst(s.cx, hy + 0.3f, s.cy, 5, color, speed = 1f, up = 1f, size = 0.06f)
             }
             is GameEvent.Hit -> {
-                if (ev.visual == "frost") {
+                if (ev.visual == "spikes") {
+                    fx.burst(ev.x, 0.2f, ev.y, 5, 0xE8EEF6, glow = true, speed = 1.6f, up = 2.2f, size = 0.035f, life = 0.25f, glowIntensity = 1.8f)
+                    fx.burst(ev.x, 0.1f, ev.y, 5, dustColor, speed = 1.2f, up = 0.9f, size = 0.07f, life = 0.45f, grow = true)
+                } else if (ev.visual == "dragon") {
+                    fx.burst(ev.x, 0.2f, ev.y, 20, TowerArt.FIRE, glow = true, speed = 2.8f, up = 2.6f, size = 0.12f, life = 0.5f, glowIntensity = 3.6f)
+                    fx.burst(ev.x, 0.3f, ev.y, 8, 0xFFE07A, glow = true, speed = 1.4f, up = 3.4f, size = 0.08f, life = 0.45f, glowIntensity = 3.8f)
+                    fx.burst(ev.x, 0.3f, ev.y, 5, 0x4A3A3A, speed = 0.8f, up = 1.2f, size = 0.18f, life = 1f, gravity = -0.3f, grow = true)
+                    fx.shockwave(ev.x, ev.y, ev.splash, TowerArt.FIRE, life = 0.4f, y = 0.068f)
+                    marks.scorch(ev.x, ev.y, ev.splash * 0.75f, seconds = 6f)
+                    flashLight(ev.x, 0.9f, ev.y, 1f, 0.5f, 0.15f, 0.25f, 80_000f, 5f)
+                } else if (ev.visual == "bombard") {
+                    fx.burst(ev.x, 0.15f, ev.y, 20, Palette.DIRT_DARK, speed = 3.6f, up = 4.4f, size = 0.1f, life = 0.9f)
+                    fx.burst(ev.x, 0.25f, ev.y, 12, 0xFFB347, glow = true, speed = 3f, up = 2f, size = 0.11f, life = 0.28f, glowIntensity = 3.4f)
+                    fx.burst(ev.x, 0.3f, ev.y, 6, 0x8A8480, speed = 0.9f, up = 1.1f, size = 0.2f, life = 1.1f, gravity = -0.3f, grow = true)
+                    fx.shockwave(ev.x, ev.y, ev.splash, 0xFFC27A, life = 0.34f, y = 0.068f)
+                    marks.scorch(ev.x, ev.y, ev.splash * 0.75f, seconds = 9f)
+                    flashLight(ev.x, 0.9f, ev.y, 1f, 0.78f, 0.45f, 0.2f, 90_000f, 5f)
+                    shake = max(shake, 0.32f)
+                } else if (ev.visual == "frost") {
                     fx.burst(ev.x, 0.15f, ev.y, 17, TowerArt.ICE, glow = true, speed = 2.1f, up = 1.9f, size = 0.07f, life = 0.55f, glowIntensity = 2.5f)
                     fx.shockwave(ev.x, ev.y, max(0.85f, ev.splash), TowerArt.ICE, life = 0.36f, y = 0.068f)
                 } else if (ev.splash > 0f) {
@@ -2728,7 +2891,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.VolleyCast -> {
                 tutorialUsedVolley = true
-                volleyMarkers += floatArrayOf(ev.x, ev.y) to Content.VOLLEY_DELAY
+                volleyMarkers += floatArrayOf(ev.x, ev.y, Content.VOLLEY_RADIUS, Content.VOLLEY_DELAY) to Content.VOLLEY_DELAY
             }
             is GameEvent.VolleyImpact -> {
                 fx.burst(ev.x, 0.15f, ev.y, 26, Palette.WOOD, speed = 3.2f, up = 2.5f, size = 0.05f, life = 0.7f)
@@ -2738,6 +2901,63 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 flashLight(ev.x, 1.2f, ev.y, 1f, 0.85f, 0.45f, 0.25f, 95_000f, 6.5f)
                 shake = max(shake, 0.2f)
             }
+            is GameEvent.Lightning -> {
+                val s = game.structures[ev.structureId] ?: continue
+                val hy = structureVisuals[s.id]?.headY ?: 1f
+                arsenalFx.lightning(s.cx, hy, s.cy, ev.points)
+                fx.burst(s.cx, hy, s.cy, 5, 0xE6DAFF, glow = true, speed = 1.4f, up = 0.6f, size = 0.04f, life = 0.22f, glowIntensity = 3.6f)
+                for ((x, z) in ev.points) fx.burst(x, 0.42f, z, 5, 0xC9B4FF, glow = true, speed = 2.2f, up = 1.6f, size = 0.045f, life = 0.28f, glowIntensity = 3.6f)
+                flashLight(s.cx, hy + 0.3f, s.cy, 0.72f, 0.6f, 1f, 0.16f, 60_000f, 5f)
+            }
+            is GameEvent.NovaCast -> {
+                val r = Ability.NOVA.radius
+                fx.burst(ev.x, 0.3f, ev.y, 30, TowerArt.ICE, glow = true, speed = 4.4f, up = 2f, size = 0.075f, life = 0.7f, glowIntensity = 3f)
+                fx.burst(ev.x, 0.2f, ev.y, 14, 0xEAFBFF, speed = 2.6f, up = 1f, size = 0.16f, life = 1f, gravity = -0.1f, grow = true)
+                fx.shockwave(ev.x, ev.y, r, 0xBDF3FF, life = 0.5f)
+                fx.shockwave(ev.x, ev.y, r * 0.65f, TowerArt.ICE, life = 0.36f)
+                flashLight(ev.x, 1.2f, ev.y, 0.5f, 0.9f, 1f, 0.45f, 110_000f, 6f)
+                if (ev.frozen > 0) floatingTexts += FloatingText(ev.x, 1.6f, ev.y, "FROZEN ×${ev.frozen}", 0xFF9FEFFF.toInt(), big = true)
+                shake = max(shake, 0.2f)
+            }
+            is GameEvent.MeteorCast -> {
+                volleyMarkers += floatArrayOf(ev.x, ev.y, Ability.METEOR.radius, Content.METEOR_DELAY) to Content.METEOR_DELAY
+                arsenalFx.meteor(ev.x, ev.y)
+            }
+            is GameEvent.MeteorImpact -> {
+                fx.burst(ev.x, 0.2f, ev.y, 34, TowerArt.FIRE, glow = true, speed = 4.6f, up = 4f, size = 0.13f, life = 0.7f, glowIntensity = 3.8f)
+                fx.burst(ev.x, 0.4f, ev.y, 14, 0xFFE07A, glow = true, speed = 2.4f, up = 5f, size = 0.1f, life = 0.55f, glowIntensity = 4f)
+                fx.burst(ev.x, 0.2f, ev.y, 26, Palette.DIRT_DARK, speed = 4f, up = 5.5f, size = 0.12f, life = 1.1f)
+                fx.burst(ev.x, 0.4f, ev.y, 9, 0x4A4040, speed = 1.2f, up = 1.6f, size = 0.3f, life = 1.7f, gravity = -0.3f, grow = true)
+                fx.shockwave(ev.x, ev.y, Ability.METEOR.radius * 1.35f, 0xFF9A3A, life = 0.6f)
+                fx.shockwave(ev.x, ev.y, Ability.METEOR.radius * 0.8f, 0xFFE07A, life = 0.38f)
+                marks.scorch(ev.x, ev.y, Ability.METEOR.radius * 0.95f, seconds = 14f, darkness = 0.7f)
+                flashLight(ev.x, 1.4f, ev.y, 1f, 0.6f, 0.2f, 0.5f, 160_000f, 8f)
+                shake = max(shake, 0.85f)
+                battle?.hitStop = 0.05f
+            }
+            is GameEvent.RallyCast -> {
+                val k = game.keep
+                fx.shockwave(k.cx, k.cy, 6f, 0xFFD34D, life = 0.8f)
+                for (s in game.structures.values) if (s.kind == StructureKind.TOWER) {
+                    fx.ring(s.cx, 0.15f, s.cy, 16, 0xFFD34D, life = 0.55f)
+                    fx.burst(s.cx, 1f, s.cy, 6, 0xFFE07A, glow = true, speed = 0.8f, up = 2.4f, size = 0.05f, life = 0.6f, glowIntensity = 3f)
+                }
+                hud.callout = Callout(calloutId++, "RALLY!", "Towers attack 40% faster", 0xFFFFD34D)
+            }
+            is GameEvent.SquadHired -> {
+                fx.shockwave(ev.x, ev.y, 1.5f, 0x7FB4FF, life = 0.45f)
+                fx.burst(ev.x, 0.2f, ev.y, 14, dustColor, speed = 1.6f, up = 1.2f, size = 0.1f, life = 0.7f, grow = true)
+                fx.burst(ev.x, 0.4f, ev.y, 12, 0x9FD0FF, glow = true, speed = 1.4f, up = 2.6f, size = 0.05f, life = 0.7f, glowIntensity = 2.6f)
+            }
+            is GameEvent.SquadMoved -> fx.shockwave(ev.x, ev.y, 1.1f, 0x7FB4FF, life = 0.4f)
+            is GameEvent.SquadTrained -> {
+                fx.shockwave(ev.x, ev.y, 1.6f, Palette.GOLD, life = 0.5f)
+                for (t in game.troops) if (t.squadId == ev.squadId) {
+                    fx.burst(t.x, 0.5f, t.y, 10, Palette.GOLD, glow = true, speed = 1f, up = 2.6f, size = 0.05f, life = 0.7f, glowIntensity = 3f)
+                }
+                floatingTexts += FloatingText(ev.x, 1.5f, ev.y, "LEVEL ${ev.level}", 0xFFFFD34D.toInt(), big = true)
+            }
+            is GameEvent.SoldierArrived -> fx.burst(ev.x, 0.3f, ev.y, 8, 0x9FD0FF, glow = true, speed = 1f, up = 2f, size = 0.045f, life = 0.55f, glowIntensity = 2.4f)
             is GameEvent.Built -> {
                 cachedPathsKey = ""
                 val s = game.structures[ev.structureId] ?: continue
@@ -2782,7 +3002,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.TroopDied -> {
                 troopDiedIds += ev.troopId
-                toast("A ${Content.unit(ev.defId).name} has fallen", 0xFFFFB0A0)
+                // In battle soldiers are replaced on their own; the realm army is not.
+                if (battle == null) toast("A ${Content.unit(ev.defId).name} has fallen", 0xFFFFB0A0)
             }
             is GameEvent.Report -> {
                 toast(ev.text, if (ev.good) 0xFF7CFC9A else 0xFFFFB070)
@@ -2876,6 +3097,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         val towers = g.availableTowers()
         if (towers != hud.towers) hud.towers = towers
+        val troops = g.availableTroops().map { id ->
+            val d = Content.unit(id)
+            val s = g.squadOf(id, mySlot)
+            val hurt = if (s == null) 1f else g.troops.filter { it.squadId == s.id }.sumOf { (it.hp / it.maxHp).toDouble() }.toFloat() / d.squadSize
+            SquadInfo(
+                id, d.name, hired = s != null, alive = s?.alive ?: 0, size = d.squadSize, level = s?.level ?: 1, kills = s?.kills ?: 0,
+                health = hurt, hireCost = d.squadCost, trainCost = s?.let { g.trainCost(it) },
+                replacementIn = kotlin.math.ceil((s?.nextReplacement ?: 0f).toDouble()).toInt(),
+            )
+        }
+        if (troops != hud.troops) hud.troops = troops
+        if (hud.squadSel != null && troops.none { it.unitId == hud.squadSel && it.hired }) hud.squadSel = null
         val abilities = Ability.entries.filter { g.abilityAllowed(it) && (b != null || it == Ability.VOLLEY || g.structures.values.any { s -> s.defId == "barracks" }) }
         if (abilities != hud.abilities) hud.abilities = abilities
         hud.abilityReady = abilities.associateWith { 1f - g.cooldown(it, mySlot) / g.cooldownMax(it) }
@@ -2935,14 +3168,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 val d = s.towerDef
                 name = if (hud.inBattle) d.name else EvolutionContent.structureName(game.era, d.id)
                 maxLevel = d.upgradeCosts.size + 1
-                val effect = when {
-                    d.isSupport -> ""
-                    !d.hitsAir -> " · Ground only"
-                    d.chillSeconds > 0f -> " · Slow"
-                    d.splash > 0f -> " · Splash"
-                    d.damageType == com.marian1x.agesofsiege.core.DamageType.ANTI_ARMOR -> " · Anti-armor"
-                    else -> ""
-                }
+                val effect = towerTrait(d)?.let { " · $it" }.orEmpty()
                 stats = if (d.isSupport) {
                     val f = 1f + 0.5f * (s.level - 1)
                     "+${(d.auraDamage * f * 100).toInt()}% damage · +${(d.auraRate * f * 100).toInt()}% speed\nfor towers within ${"%.1f".format(s.towerRange)} tiles"
@@ -3037,7 +3263,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             return
         }
         if (hud.mode == InputMode.Normal) {
-            selectFromTap(sx, sy)
+            val squad = squadAt(sx, sy)
+            hud.squadSel = squad
+            if (squad != null) {
+                hud.selected = null
+                audio.play("select", 0.5f)
+            } else selectFromTap(sx, sy)
             refreshHud()
             return
         }
@@ -3071,9 +3302,101 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 } else handleEvents(game.drainEvents())
                 hud.mode = InputMode.Normal
             }
+            is InputMode.Post -> postSquad(mode.unitId, p[0], p[2])
             InputMode.Normal -> Unit
         }
         refreshHud()
+    }
+
+    /** Hires or moves a squad to the tapped point, or to the nearest open tile if the tap just missed the road. */
+    private fun postSquad(unitId: String, x: Float, z: Float) {
+        val g = game
+        var px = x
+        var pz = z
+        if (g.canPost(x, z) != null) {
+            var best = 1.3f
+            for (tx in floor(x).toInt() - 1..floor(x).toInt() + 1) for (ty in floor(z).toInt() - 1..floor(z).toInt() + 1) {
+                val cx = tx + 0.5f
+                val cz = ty + 0.5f
+                val d = hypot(cx - x, cz - z)
+                if (d < best && g.canPost(cx, cz) == null) {
+                    best = d
+                    px = cx
+                    pz = cz
+                }
+            }
+        }
+        val squad = g.squadOf(unitId, mySlot)
+        val r = act(if (squad == null) Command.HireSquad(unitId, px, pz) else Command.MoveSquad(squad.id, px, pz))
+        if (r is CommandResult.Rejected) {
+            toast(r.reason, 0xFFFFB0A0)
+            audio.play("error", 0.6f)
+        } else {
+            handleEvents(game.drainEvents())
+            hud.mode = InputMode.Normal
+        }
+    }
+
+    /** Build bar: a squad card places the squad if it is still at home, or selects it in the field. */
+    fun tapTroop(unitId: String) {
+        val g = game
+        hud.selected = null
+        hud.buildPreview = null
+        if (g.squadOf(unitId, mySlot) != null) {
+            hud.mode = InputMode.Normal
+            hud.squadSel = if (hud.squadSel == unitId) null else unitId
+            audio.play("select", 0.5f)
+            return
+        }
+        hud.squadSel = null
+        if ((hud.mode as? InputMode.Post)?.unitId == unitId) {
+            hud.mode = InputMode.Normal
+            return
+        }
+        if (g.purse(mySlot).gold < Content.unit(unitId).squadCost) {
+            toast("Not enough gold", 0xFFFFB0A0)
+            audio.play("error", 0.5f)
+            return
+        }
+        hud.mode = InputMode.Post(unitId)
+    }
+
+    fun marchSquad() {
+        val unitId = hud.squadSel ?: return
+        hud.mode = if (hud.mode is InputMode.Post) InputMode.Normal else InputMode.Post(unitId)
+        audio.play("toggle", 0.5f)
+    }
+
+    fun trainSquad() {
+        val squad = hud.squadSel?.let { game.squadOf(it, mySlot) } ?: return
+        val r = act(Command.TrainSquad(squad.id))
+        if (r is CommandResult.Rejected) {
+            toast(r.reason, 0xFFFFB0A0)
+            audio.play("error", 0.6f)
+        } else handleEvents(game.drainEvents())
+        refreshHud()
+    }
+
+    /** The squad whose soldier or standard was tapped. */
+    private fun squadAt(sx: Float, sy: Float): String? {
+        val g = game
+        if (g.squads.isEmpty()) return null
+        var best = 24f * density
+        var found: String? = null
+        fun probe(x: Float, z: Float, unitId: String) {
+            if (!r3d.worldToScreen(x, 0.4f, z, screenPos)) return
+            val d = hypot(sx - screenPos[0], sy - screenPos[1])
+            if (d < best) {
+                best = d
+                found = unitId
+            }
+        }
+        for (s in g.squads) {
+            if (s.owner != mySlot) continue
+            probe(s.x, s.y, s.def.id)
+            for (t in g.troops) if (t.squadId == s.id) probe(t.x, t.y, s.def.id)
+        }
+        return found
     }
 
     private val density = context.resources.displayMetrics.density
@@ -3259,6 +3582,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun selectBuild(defId: String?) {
         hud.selected = null
+        hud.squadSel = null
         hud.buildPreview = null
         hud.mode = if (defId == null || (hud.mode as? InputMode.Build)?.defId == defId) InputMode.Normal else InputMode.Build(defId)
     }
@@ -3272,6 +3596,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             return
         }
         hud.selected = null
+        hud.squadSel = null
+        if (!a.targeted) {
+            // Works on the whole battlefield: no need to aim.
+            val r = act(Command.CastAbility(a, game.keep.cx, game.keep.cy))
+            if (r is CommandResult.Rejected) toast(r.reason, 0xFFFFB0A0) else handleEvents(game.drainEvents())
+            hud.mode = InputMode.Normal
+            refreshHud()
+            return
+        }
         val armed = (hud.mode as? InputMode.Cast)?.ability == a
         hud.mode = if (armed) InputMode.Normal else InputMode.Cast(a)
         audio.play("toggle", 0.5f)
@@ -3322,6 +3655,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun deselect() {
         hud.selected = null
+        hud.squadSel = null
     }
 
     fun toggleSpeed() {

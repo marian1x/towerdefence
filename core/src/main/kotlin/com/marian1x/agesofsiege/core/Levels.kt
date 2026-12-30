@@ -93,8 +93,8 @@ class LevelDef(
     val threatGrowth: Float,
     val theme: LevelTheme,
     val tip: String,
-    /** What this level introduces (shown on the briefing). */
-    val unlocks: String = "",
+    /** What the player meets for the first time here (raiders, tricks). */
+    val newHere: String = "",
 ) {
     val map: LevelMap by lazy { LevelMaps.build(this) }
     val waves: List<List<WaveGroup>> by lazy { (1..waveCount).map { LevelWaves.wave(this, it) } }
@@ -125,7 +125,12 @@ data class BattleSetup(
     val perks: Map<String, Int> = emptyMap(),
     /** Co-op battles: players sharing the battlefield (raiders get tougher, everyone has their own gold). */
     val players: Int = 1,
+    /** The player's own cards (solo campaign); null = the level's fixed gear, the same for everyone. */
+    val loadout: Loadout? = null,
 ) {
+    val towers: List<String> get() = loadout?.let { if ("catapult" in it.weapons) it.weapons + "wall" else it.weapons } ?: level.towers
+    val abilities: List<Ability> get() = loadout?.skills ?: level.abilities
+
     fun has(m: BattleModifier) = m in modifiers
     fun perk(id: String) = perks[id] ?: 0
 
@@ -379,7 +384,6 @@ object Levels {
             startGold = 230, towers = basic, abilities = listOf(Ability.VOLLEY), twoStarLeaks = 4,
             hpScale = 0.85f, baseThreat = 6f, threatGrowth = 2.2f, theme = LevelTheme.MEADOW,
             tip = "Build Archer Towers where the road bends – they cover it twice.",
-            unlocks = "Archer Tower · Ballista · Arrow Volley",
         ),
         LevelDef(
             "1-2", 1, 2, "Old Mill Road",
@@ -389,7 +393,7 @@ object Levels {
             startGold = 260, towers = basic, abilities = listOf(Ability.VOLLEY), twoStarLeaks = 5,
             hpScale = 0.9f, baseThreat = 7f, threatGrowth = 2.6f, theme = LevelTheme.MEADOW,
             tip = "Arrows bounce off armor. Ballista bolts deal 170% damage to Brutes.",
-            unlocks = "Axe Brutes",
+            newHere = "Axe Brutes",
         ),
         LevelDef(
             "1-3", 1, 3, "Hilltop Fields",
@@ -402,7 +406,6 @@ object Levels {
             startGold = 300, towers = withCatapult, abilities = listOf(Ability.VOLLEY), twoStarLeaks = 5,
             hpScale = 0.95f, baseThreat = 8f, threatGrowth = 2.8f, theme = LevelTheme.AUTUMN,
             tip = "Walls cost almost nothing. A long maze in front of a Catapult is deadly.",
-            unlocks = "Stone Walls · Catapult",
         ),
         LevelDef(
             "1-4", 1, 4, "Riverford",
@@ -415,7 +418,6 @@ object Levels {
             startGold = 300, towers = withCatapult + "frost", abilities = listOf(Ability.VOLLEY), twoStarLeaks = 5,
             hpScale = 1f, baseThreat = 9f, threatGrowth = 3f, theme = LevelTheme.MEADOW,
             tip = "The Frost Spire slows raiders by 40% – put it where two roads meet.",
-            unlocks = "Frost Spire",
         ),
         LevelDef(
             "1-5", 1, 5, "Shield Wall",
@@ -425,7 +427,7 @@ object Levels {
             startGold = 320, towers = withCatapult + "frost" + "repeater", abilities = listOf(Ability.VOLLEY), twoStarLeaks = 5,
             hpScale = 1.05f, baseThreat = 10f, threatGrowth = 3.2f, theme = LevelTheme.AUTUMN,
             tip = "Splash damage barely scratches Shieldbearers. Repeaters shred them.",
-            unlocks = "Shieldbearers · Repeater",
+            newHere = "Shieldbearers",
         ),
         LevelDef(
             "1-6", 1, 6, "The Warlord's Raid",
@@ -439,7 +441,7 @@ object Levels {
             startGold = 430, towers = withCatapult + "frost" + "repeater" + "banner", abilities = listOf(Ability.VOLLEY), twoStarLeaks = 6,
             hpScale = 1.05f, baseThreat = 9f, threatGrowth = 3f, theme = LevelTheme.AUTUMN,
             tip = "A War Banner makes nearby towers hit harder and shoot faster.",
-            unlocks = "War Banner · Boss: the Warlord",
+            newHere = "Boss: the Warlord",
         ),
         // ------------------------------------------------------------------ Chapter 2: Frostpeak Pass
         LevelDef(
@@ -450,7 +452,7 @@ object Levels {
             startGold = 340, towers = withCatapult + "frost" + "repeater" + "banner", abilities = listOf(Ability.VOLLEY, Ability.TAR),
             twoStarLeaks = 5, hpScale = 1.1f, baseThreat = 11f, threatGrowth = 3.4f, theme = LevelTheme.FROST,
             tip = "Sky Raiders ignore the road. Keep a few archers close to the Keep.",
-            unlocks = "Sky Raiders · Tar Pit",
+            newHere = "Sky Raiders",
         ),
         LevelDef(
             "2-2", 2, 2, "Frozen Lake",
@@ -463,7 +465,7 @@ object Levels {
             startGold = 450, towers = withCatapult + "frost" + "brazier" + "repeater" + "banner", abilities = listOf(Ability.VOLLEY, Ability.TAR),
             twoStarLeaks = 5, hpScale = 1.1f, baseThreat = 9f, threatGrowth = 3.2f, theme = LevelTheme.FROST,
             tip = "Combo: a Flame Brazier hitting a chilled raider SHATTERS it for 160% damage.",
-            unlocks = "Flame Brazier · Shatter combo",
+            newHere = "Shatter combo",
         ),
         LevelDef(
             "2-3", 2, 3, "Shaman's Circle",
@@ -473,7 +475,7 @@ object Levels {
             startGold = 360, towers = withCatapult + "frost" + "brazier" + "repeater" + "banner", abilities = listOf(Ability.VOLLEY, Ability.TAR),
             twoStarLeaks = 6, hpScale = 1.15f, baseThreat = 12f, threatGrowth = 3.6f, theme = LevelTheme.FROST,
             tip = "Set a tower to target STRONGEST or FASTEST from its panel to snipe Shamans.",
-            unlocks = "War Shamans · Targeting priority",
+            newHere = "War Shamans",
         ),
         LevelDef(
             "2-4", 2, 4, "Night Siege",
@@ -498,7 +500,7 @@ object Levels {
             abilities = listOf(Ability.VOLLEY, Ability.TAR, Ability.REINFORCE),
             twoStarLeaks = 6, hpScale = 1.15f, baseThreat = 10f, threatGrowth = 3.5f, theme = LevelTheme.FROST,
             tip = "Call the Militia in front of a Ram – they hold it while your towers work.",
-            unlocks = "Battering Rams · Militia",
+            newHere = "Battering Rams",
         ),
         LevelDef(
             "2-6", 2, 6, "The Ice Warlord",

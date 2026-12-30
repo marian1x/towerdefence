@@ -8,7 +8,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /** Pooled low-poly particle & ground shockwave system: sparks, dust, debris, coins and impact rings. */
-class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh: Mesh) {
+class Fx(private val r: Renderer3D, private val cube: Mesh, private val puff: Mesh, private val spark: Mesh, private val ringMesh: Mesh) {
     private class P(val entity: Int, val mi: MaterialInstance, val glow: Boolean) {
         var x = 0f; var y = 0f; var z = 0f
         var vx = 0f; var vy = 0f; var vz = 0f
@@ -29,13 +29,16 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
     }
 
     private val litPool = ArrayList<P>()
+    /** Smoke, dust, snow and steam: soft round puffs. */
+    private val puffPool = ArrayList<P>()
     private val glowPool = ArrayList<P>()
     private val wavePool = ArrayList<Wave>()
     private val rnd = Random(11)
 
     init {
-        repeat(170) { litPool += make(false) }
-        repeat(150) { glowPool += make(true) }
+        repeat(110) { litPool += make(false, cube) }
+        repeat(90) { puffPool += make(false, puff) }
+        repeat(150) { glowPool += make(true, spark) }
         repeat(24) {
             val mi = r.litInstance(0xFFFFFF, r.ghostMaterial, 0.75f)
             val e = r.createRenderable(ringMesh, mi, shadows = false)
@@ -45,18 +48,18 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         }
     }
 
-    private fun make(glow: Boolean): P {
+    private fun make(glow: Boolean, mesh: Mesh): P {
         val mi = r.litInstance(0xFFFFFF, if (glow) r.glowMaterial else r.litMaterial)
         // Particles never cast shadows (saves shadow-pass draw calls) and stay permanently attached
         // to the scene parked at scale 0 when inactive (avoids per-spawn scene.addEntity/remove churn).
-        val e = r.createRenderable(cube, mi, shadows = false)
+        val e = r.createRenderable(mesh, mi, shadows = false)
         r.setTransform(e, 0f, -50f, 0f, scale = 0f)
         r.scene.addEntity(e)
         return P(e, mi, glow)
     }
 
-    private fun take(glow: Boolean): P? {
-        val pool = if (glow) glowPool else litPool
+    private fun take(glow: Boolean, soft: Boolean = false): P? {
+        val pool = if (glow) glowPool else if (soft) puffPool else litPool
         val p = pool.firstOrNull { !it.active } ?: return null
         p.active = true
         return p
@@ -82,7 +85,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         grow: Boolean = false,
     ) {
         repeat(count) {
-            val p = take(glow) ?: return
+            val p = take(glow, grow) ?: return
             val a = rnd.nextFloat() * 6.2832f
             val s = speed * (0.4f + rnd.nextFloat() * 0.6f)
             p.x = x; p.y = y; p.z = z
@@ -139,8 +142,8 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
         r.setTransform(p.entity, x, y, z, yaw = p.spin, scale = size)
     }
 
-    /** Free particles left in a pool (weather stays polite when the battle needs sparks). */
-    fun freeCount(glow: Boolean) = (if (glow) glowPool else litPool).count { !it.active }
+    /** Free sparks or puffs left (weather and marching dust stay polite when the battle needs them). */
+    fun freeCount(glow: Boolean) = (if (glow) glowPool else puffPool).count { !it.active }
 
     private fun varyColor(c: Int): Int {
         val f = 0.85f + rnd.nextFloat() * 0.3f
@@ -151,7 +154,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
     }
 
     fun update(dt: Float) {
-        for (pool in arrayOf(litPool, glowPool)) for (p in pool) {
+        for (pool in arrayOf(litPool, puffPool, glowPool)) for (p in pool) {
             if (!p.active) continue
             p.life -= dt
             if (p.life <= 0f || p.y < -0.5f) {
@@ -187,7 +190,7 @@ class Fx(private val r: Renderer3D, private val cube: Mesh, private val ringMesh
     }
 
     fun clear() {
-        for (pool in arrayOf(litPool, glowPool)) for (p in pool) if (p.active) {
+        for (pool in arrayOf(litPool, puffPool, glowPool)) for (p in pool) if (p.active) {
             p.active = false
             r.setTransform(p.entity, 0f, -50f, 0f, scale = 0f)
         }

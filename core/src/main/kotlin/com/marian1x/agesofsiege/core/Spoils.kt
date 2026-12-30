@@ -21,8 +21,8 @@ enum class Boon(
 ) {
     FLETCHERS("Fletchers' Guild", "Archer, Ballista and Repeater towers deal +15% damage.", BoonKind.OFFENSE, 3,
         setOf("archer", "ballista", "repeater"), 0.15f),
-    BLACK_POWDER("Black Powder", "Catapults and Flame Braziers deal +15% damage.", BoonKind.OFFENSE, 3,
-        setOf("catapult", "brazier"), 0.15f),
+    BLACK_POWDER("Black Powder", "Catapults, Bombards and fire weapons deal +15% damage.", BoonKind.OFFENSE, 3,
+        setOf("catapult", "brazier", "bombard", "dragon"), 0.15f),
     FROST_RUNES("Frost Runes", "Frost Spires deal +20% damage and chill 0.5 s longer.", BoonKind.OFFENSE, 2,
         setOf("frost"), 0.20f),
     WAR_DRUMS("War Drums", "Every tower attacks 10% faster.", BoonKind.OFFENSE, 3),

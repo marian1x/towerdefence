@@ -23,10 +23,26 @@ enum class TargetPriority(val label: String) {
 }
 
 /** Commander abilities with a cooldown, cast on the battlefield. */
-enum class Ability(val label: String, val cooldown: Float, val radius: Float, val description: String) {
+enum class Ability(
+    val label: String,
+    val cooldown: Float,
+    val radius: Float,
+    val description: String,
+    /** False when it works on the whole battlefield and needs no target. */
+    val targeted: Boolean = true,
+) {
     VOLLEY("Volley", 20f, 1.8f, "A rain of arrows hits every raider in the area."),
     REINFORCE("Militia", 38f, 0f, "Three militiamen join the fight for 20 seconds."),
     TAR("Tar Pit", 26f, 1.6f, "Sticky tar slows raiders in the area for 6 seconds."),
+    NOVA("Frost Nova", 34f, 2.2f, "Freezes every raider in the area solid for 3 seconds. Fire shatters them."),
+    METEOR("Meteor", 48f, 2.1f, "A burning rock falls from the sky and flattens everything below."),
+    RALLY("Rally Horn", 45f, 0f, "All towers attack 40% faster for 10 seconds.", targeted = false),
+    ;
+
+    companion object {
+        /** The abilities of the home base; the others belong to campaign cards. */
+        val realm = listOf(VOLLEY, REINFORCE, TAR)
+    }
 }
 
 enum class DamageType { PIERCE, ANTI_ARMOR, EXPLOSIVE }
@@ -86,6 +102,14 @@ data class TowerDef(
     /** Support towers: damage bonus for towers in range, per level (0 = not a support tower). */
     val auraDamage: Float = 0f,
     val auraRate: Float = 0f,
+    /** Traps lie on the raiders' path, never block it and strike whatever steps on them. */
+    val trap: Boolean = false,
+    /** Lightning: extra raiders each strike jumps to. */
+    val chain: Int = 0,
+    val burnDps: Float = 0f,
+    val burnSeconds: Float = 0f,
+    /** How many may stand in one battle (0 = any number). */
+    val maxCount: Int = 0,
 ) {
     val isSupport get() = auraDamage > 0f
 }
@@ -135,6 +159,13 @@ data class UnitDef(
     val damageType: DamageType,
     /** Strength used by auto-resolved battles on the world map. */
     val power: Float,
+    /** Campaign squads: soldiers per squad, gold to hire it and seconds until a fallen soldier is replaced. */
+    val squadSize: Int = 3,
+    val squadCost: Int = 0,
+    val respawnSeconds: Float = 12f,
+    /** Raiders this unit is trained against, and the damage multiplier it deals to them. */
+    val bonusVs: Set<String> = emptySet(),
+    val bonusMult: Float = 1f,
 )
 
 enum class Difficulty(val label: String, val rivalGrowth: Float, val raidHp: Float) {
@@ -222,6 +253,43 @@ object Content {
         ),
     )
 
+    /** Weapons won in the campaign. They are never offered in the home base or in shared-gear modes. */
+    val arsenal: List<TowerDef> = listOf(
+        TowerDef(
+            id = "spikes", name = "Spike Trap",
+            description = "Lies on the raiders' path and stabs all who step on it, armor or not.",
+            cost = Cost(gold = 75),
+            damage = 26f, range = 0.8f, fireRate = 0.75f, damageType = DamageType.PIERCE, hitsAir = false,
+            upgradeCosts = listOf(Cost(gold = 85), Cost(gold = 140), Cost(gold = 210), Cost(gold = 300)),
+            trap = true,
+        ),
+        TowerDef(
+            id = "storm", name = "Storm Obelisk",
+            description = "Lightning strikes one raider and jumps to three more.",
+            cost = Cost(gold = 190),
+            damage = 24f, range = 3.4f, fireRate = 0.7f, damageType = DamageType.EXPLOSIVE,
+            upgradeCosts = listOf(Cost(gold = 170), Cost(gold = 270), Cost(gold = 380), Cost(gold = 510)),
+            chain = 3,
+        ),
+        TowerDef(
+            id = "bombard", name = "Bombard",
+            description = "A heavy cannon that blows holes in armored columns. Can't hit flyers.",
+            cost = Cost(gold = 270),
+            damage = 62f, range = 4.6f, fireRate = 0.3f, damageType = DamageType.ANTI_ARMOR,
+            splash = 1.1f, projectileSpeed = 12f, homing = false, hitsAir = false,
+            upgradeCosts = listOf(Cost(gold = 240), Cost(gold = 360), Cost(gold = 490), Cost(gold = 650)),
+        ),
+        TowerDef(
+            id = "dragon", name = "Dragon Tower",
+            description = "Legendary. A living dragon burns raiders on land and in the air. Only one per battle.",
+            cost = Cost(gold = 420),
+            damage = 44f, range = 4.2f, fireRate = 0.85f, damageType = DamageType.EXPLOSIVE,
+            splash = 1.25f, projectileSpeed = 11f,
+            upgradeCosts = listOf(Cost(gold = 380), Cost(gold = 540), Cost(gold = 720), Cost(gold = 950)),
+            burnDps = 12f, burnSeconds = 3f, maxCount = 1,
+        ),
+    )
+
     val enemies: List<EnemyDef> = listOf(
         EnemyDef("raider", "Raider", hp = 36f, speed = 1.45f, armor = Armor.LIGHT, bounty = 3, keepDamage = 1, scale = 1f, damage = 4f,
             description = "Lightly armored. Arrows cut them down."),
@@ -250,17 +318,28 @@ object Content {
             "swordsman", "Swordsman", "Sturdy melee infantry that holds raiders back.",
             hp = 130f, damage = 10f, range = 0.65f, attackRate = 1f, speed = 1.6f,
             cost = Cost(gold = 35, wood = 10), damageType = DamageType.PIERCE, power = 10f,
+            squadCost = 110, respawnSeconds = 10f,
         ),
         UnitDef(
             "bowman", "Bowman", "Shoots from range; fragile up close.",
             hp = 70f, damage = 8f, range = 3f, attackRate = 0.9f, speed = 1.5f,
             cost = Cost(gold = 40, wood = 20), damageType = DamageType.PIERCE, power = 9f,
+            squadCost = 130,
         ),
         UnitDef(
             "knight", "Knight", "Heavy cavalry. Crushes armored foes.",
             hp = 260f, damage = 20f, range = 0.75f, attackRate = 0.8f, speed = 2.1f,
             cost = Cost(gold = 100, stone = 30), damageType = DamageType.ANTI_ARMOR, power = 26f,
+            squadSize = 2, squadCost = 210, respawnSeconds = 16f,
         ),
+    )
+
+    /** Campaign troop that can't be recruited at the Barracks. */
+    val pikeman = UnitDef(
+        "pikeman", "Pikeman", "Long pikes that stop Outriders, Rams and Warlords: triple damage against them.",
+        hp = 170f, damage = 13f, range = 1.05f, attackRate = 0.9f, speed = 1.5f,
+        cost = Cost(gold = 60, wood = 30), damageType = DamageType.PIERCE, power = 14f,
+        squadCost = 180, bonusVs = setOf("outrider", "ram", "warlord"), bonusMult = 3f,
     )
 
     /** Summoned by the Militia ability (not recruitable). */
@@ -281,7 +360,20 @@ object Content {
     const val SHATTER_MULTIPLIER = 1.6f
     const val BOSS_SUMMON_INTERVAL = 9f
     const val BOSS_SMASH_INTERVAL = 5f
-    private val unitMap = (units + militia).associateBy { it.id }
+    /** Campaign squads: how far from their post soldiers chase, levels, and the strength each level adds. */
+    const val SQUAD_AGGRO_RANGE = 1.9f
+    const val SQUAD_MAX_LEVEL = 3
+    const val SQUAD_LEVEL_BONUS = 0.5f
+    const val NOVA_SECONDS = 3f
+    const val NOVA_BOSS_SECONDS = 1.2f
+    const val NOVA_CHILL_SECONDS = 2.5f
+    const val METEOR_DELAY = 1.1f
+    const val RALLY_SECONDS = 10f
+    const val RALLY_RATE = 1.4f
+    /** Lightning: reach of each jump (tiles) and the share of damage it keeps. */
+    const val CHAIN_REACH = 1.9f
+    const val CHAIN_FALLOFF = 0.8f
+    private val unitMap = (units + militia + pikeman).associateBy { it.id }
     fun unit(id: String) = unitMap.getValue(id)
     fun isUnit(id: String) = id in unitMap
 
@@ -416,6 +508,62 @@ object Content {
                 fireRateMult = 1.15f, extraTargets = 1,
             )
         }
+        "storm" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Overcharge", "+35% lightning damage",
+                damageMult = 1.35f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Thunderhead", "+0.9 range · +10% damage",
+                damageMult = 1.10f, rangeBonus = 0.9f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Arc Web", "Jumps to 3 more raiders · +10% speed",
+                fireRateMult = 1.10f, extraTargets = 3,
+            )
+        }
+        "bombard" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Siege Gun", "+25% damage · +35% vs Bosses & Rams",
+                damageMult = 1.25f, bossDamageBonus = 0.35f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Long Barrel", "+0.9 range · +0.30 blast radius",
+                rangeBonus = 0.9f, splashBonus = 0.30f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Drilled Crew", "+30% attack speed",
+                fireRateMult = 1.30f,
+            )
+        }
+        "dragon" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Elder Flame", "+25% damage · burns twice as hot",
+                damageMult = 1.25f, burnDps = 24f, burnSeconds = 3.5f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Great Wings", "+0.9 range · +0.35 fire radius",
+                rangeBonus = 0.9f, splashBonus = 0.35f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Dragon Fury", "+30% attack speed",
+                fireRateMult = 1.30f,
+            )
+        }
+        "spikes" -> when (spec) {
+            TowerSpecialization.POWER -> SpecProfile(
+                "Barbed Spikes", "+25% damage · wounds raiders (up to +30% dmg taken)",
+                damageMult = 1.25f, shredPerHit = 0.10f,
+            )
+            TowerSpecialization.REACH -> SpecProfile(
+                "Wide Bed", "+0.4 reach",
+                rangeBonus = 0.4f,
+            )
+            TowerSpecialization.RAPID -> SpecProfile(
+                "Spring Plate", "+35% attack speed",
+                fireRateMult = 1.35f,
+            )
+        }
         else -> SpecProfile(
             spec.label, spec.benefit,
             damageMult = spec.damageMultiplier,
@@ -424,7 +572,7 @@ object Content {
         )
     }
 
-    private val towerMap = towers.associateBy { it.id }
+    private val towerMap = (towers + arsenal).associateBy { it.id }
     private val enemyMap = enemies.associateBy { it.id }
     private val buildingMap = buildings.associateBy { it.id }
     fun tower(id: String) = towerMap.getValue(id)

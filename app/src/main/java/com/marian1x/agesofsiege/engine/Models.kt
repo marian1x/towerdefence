@@ -318,6 +318,19 @@ object Models {
         ico(0.14f, Palette.STONE_DARK, 1, jitter = 0.2f, seed = 3)
     }
 
+    /** A smooth little ball for smoke and dust. */
+    fun puff(b: MeshBuilder) = with(b) {
+        val (verts, faces) = MeshBuilder.icosphere(1)
+        for (f in faces) {
+            val p = verts[f[0]]
+            val q = verts[f[1]]
+            val r = verts[f[2]]
+            triN(p * 0.6f, q * 0.6f, r * 0.6f, p, q, r, Palette.WHITE, Palette.WHITE, Palette.WHITE)
+        }
+    }
+
+    fun spark(b: MeshBuilder) = with(b) { ico(0.58f, Palette.WHITE, 0) }
+
     fun cube(b: MeshBuilder) = with(b) {
         box(-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f, Palette.WHITE)
     }

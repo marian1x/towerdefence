@@ -224,6 +224,27 @@ def knight():
     return k
 
 
+def pikeman():
+    k = Kit(6)
+    legs(k, LEATHER_D, IRON, thick=1.05)
+    torso(k, 0x3E5A9A, belt=GOLD_D, wide=1.05, skirt=GOLD)
+    k.bone = "torso"
+    k.hull([(sx * x, yy, z) for sx in (-1, 1) for x, yy, z in ((0.1, 0.34, 0.07), (0.1, 0.34, 0.1), (0.115, 0.24, 0.08), (0.115, 0.24, 0.112), (0.02, 0.2, 0.115))], STEEL, mat=GLOSS)
+    arms(k, BLUE, SKIN, cuff=STEEL)
+    pads(k, STEEL, GOLD, r=0.085)
+    y, r = head(k, SKIN, brow=0x5A3A22)
+    # Broad kettle hat.
+    k.lathe([(r * 1.42, y + r * 0.26), (r * 1.4, y + r * 0.34), (r + 0.02, y + r * 0.5), (r * 0.8, y + r * 0.9), (r * 0.4, y + r * 1.12), (0.0, y + r * 1.18)], STEEL, n=16, mat=GLOSS, dense=9)
+    k.lathe([(r + 0.03, y + r * 0.46), (r + 0.022, y + r * 0.6)], GOLD, n=16, mat=GLOSS)
+    # A pike twice as long as the man, pointing at the enemy.
+    k.bone = "arm-right"
+    x = -0.345
+    k.beam((x, 0.29, -0.42), (x, 0.29, 0.78), 0.034, WOOD)
+    k.hull([(x + a, 0.29 + b, z) for a, b, z in ((0.055, 0, 0.84), (-0.055, 0, 0.84), (0, 0.02, 0.84), (0, -0.02, 0.84), (0, 0, 1.02), (0, 0, 0.76))], STEEL, mat=GLOSS)
+    k.hull([(x + a, 0.29 + b, 0.74 + e) for a, b, e in ((0.03, 0, 0), (-0.03, 0, 0), (0, 0.03, 0), (0, -0.03, 0), (0.09, -0.02, -0.12), (0.0, -0.1, -0.13))], BLUE_L)
+    return k
+
+
 def villager():
     k = Kit(4)
     legs(k, LEATHER_D, 0x6A5A48)
@@ -379,7 +400,7 @@ def shaman():
     return k
 
 
-FIGURES = dict(archer_crew=archer_crew, swordsman=swordsman, knight=knight, villager=villager, villager_f=villager_f,
+FIGURES = dict(archer_crew=archer_crew, swordsman=swordsman, knight=knight, pikeman=pikeman, villager=villager, villager_f=villager_f,
                raider=raider, outrider=outrider, brute=brute, warlord=warlord, rival=rival, shaman=shaman)
 
 

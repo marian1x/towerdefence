@@ -1,6 +1,6 @@
 """Renders exported game models: a QA contact sheet and/or transparent UI icons.
 
-  blender --background --factory-startup --python tools/blender/render_previews.py -- <project-root> sheet|icons
+  blender --background --factory-startup --python tools/blender/render_previews.py -- <project-root> sheet|icons|enemies|chars [only-key ...]
 """
 import json
 import math
@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import common as c  # noqa: E402
 import kit  # noqa: E402
 
-ROOT, MODE = sys.argv[sys.argv.index("--") + 1:][:2]
+ROOT, MODE, *ONLY = sys.argv[sys.argv.index("--") + 1:]
 MODELS = os.path.join(ROOT, "app", "src", "main", "assets", "models")
 ICONS = os.path.join(ROOT, "app", "src", "main", "res", "drawable-nodpi")
 OUTDIR = os.path.join(ROOT, "tools", "blender", "out")
@@ -41,7 +41,7 @@ def load(name, x=0.0, y=0.0, z=0.0, rot=0.0, scale=1.0, pose=None, frame=6):
 def tower(kind, level, x=0.0, z=0.0):
     objs = load("%s_%d" % (kind, level), x=x, z=z)
     head_y = META["%s_%d" % (kind, level)].get("headY", 0.0)
-    if kind in ("frost", "brazier", "banner"):
+    if kind in ("frost", "brazier", "banner", "spikes", "storm"):
         return objs
     if kind == "archer":
         objs += load("archer_crew", x=x, y=head_y, z=z, scale=0.5, pose="holding-both-shoot")
@@ -76,6 +76,10 @@ ICON_SET = {
     "brazier": lambda: tower("brazier", 1),
     "repeater": lambda: tower("repeater", 1),
     "banner": lambda: tower("banner", 1),
+    "spikes": lambda: tower("spikes", 1),
+    "storm": lambda: tower("storm", 1),
+    "bombard": lambda: tower("bombard", 1),
+    "dragon": lambda: tower("dragon", 1),
     "wall": lambda: load("wall_block"),
     "house": lambda: load("house_1"),
     "lumber": lambda: load("lumber_1"),
@@ -84,6 +88,7 @@ ICON_SET = {
     "unit_swordsman": lambda: load("swordsman", pose="idle", frame=4),
     "unit_bowman": lambda: load("archer_crew", pose="holding-both-shoot", frame=4),
     "unit_knight": lambda: load("knight", pose="idle", frame=4),
+    "unit_pikeman": lambda: load("pikeman", pose="idle", frame=4),
 }
 
 
@@ -114,10 +119,68 @@ def tar_barrel():
     return [k.finish("tar")]
 
 
+def nova_crystal():
+    """A star of ice shards."""
+    k = kit.Kit(6)
+
+    def shard(yaw, roll, r, h):
+        with k.at(0, 0.3, 0, yaw=yaw):
+            with k.at(roll=roll):
+                ring = lambda rr, y: [(math.cos(i * kit.TAU / 6) * rr, y, math.sin(i * kit.TAU / 6) * rr) for i in range(6)]
+                k.hull([(0, 0, 0)] + ring(r, h * 0.45) + ring(r * 0.7, h * 0.7) + [(0, h, 0)], kit.ICE, mat=kit.FROST)
+    shard(0, 0, 0.11, 0.56)
+    for i in range(6):
+        shard(-20, 60 * i + 60, 0.085, 0.42 if i % 2 else 0.5)
+    for i in range(5):
+        shard(i * 72 + 90, 62, 0.07, 0.34)
+    k.ball(0.13, 0xE8FBFF, 0, 0.3, 0, mat=kit.FROST, n=12)
+    return [k.finish("nova", ground=False)]
+
+
+def meteor():
+    k = kit.Kit(7)
+    k.rock(0.25, 0, 0.26, 0, color=0x4A3432, squash=0.95, seed=3)
+    for i in range(9):
+        a, b = i * 2.4, 0.5 + 0.8 * math.sin(i * 1.7)
+        x, y, z = math.cos(a) * math.cos(b) * 0.225, 0.26 + math.sin(b) * 0.2, math.sin(a) * math.cos(b) * 0.225
+        k.rock(0.06, x, y, z, color=kit.FIRE, seed=i)
+    # Flames streaming up and back.
+    for i, (dx, r, h, col) in enumerate(((0.0, 0.2, 0.75, kit.FIRE_L), (-0.13, 0.13, 0.55, 0xFFA02E), (0.14, 0.13, 0.6, 0xFFA02E), (-0.02, 0.16, 0.5, kit.FIRE))):
+        with k.at(dx * 0.7, 0.3, -0.05 * i, roll=-24 - dx * 60):
+            k.lathe([(0.0, 0.0), (r, h * 0.12), (r * 0.8, h * 0.4), (r * 0.35, h * 0.72), (0.0, h)], col, n=9, mat=kit.GLOW,
+                    colors=[0xD83A10, kit.FIRE, kit.mix(kit.FIRE, col, 0.6), col])
+    return [k.finish("meteor", ground=False)]
+
+
+def war_horn():
+    k = kit.Kit(8)
+    pts = [(-0.42, 0.42, 0.03), (-0.34, 0.27, 0.05), (-0.2, 0.17, 0.075), (-0.02, 0.15, 0.1), (0.16, 0.23, 0.13), (0.3, 0.4, 0.17)]
+    for i in range(len(pts) - 1):
+        (x0, y0, r0), (x1, y1, r1) = pts[i], pts[i + 1]
+        dx, dy = x1 - x0, y1 - y0
+        n = math.hypot(dx, dy)
+
+        def ring(x, y, r):
+            return [(x - dy / n * math.cos(a) * r, y + dx / n * math.cos(a) * r, math.sin(a) * r) for a in (j * kit.TAU / 12 for j in range(12))]
+        k.hull(ring(x0, y0, r0) + ring(x1, y1, r1), 0xF2EAD2 if i % 2 else 0xE2D2A8, mat=kit.GLOSS)
+        if i in (1, 3, 4):
+            e = 0.03 if i < 4 else 0.05
+            k.hull(ring(x1 - dx / n * e, y1 - dy / n * e, r1 + 0.018) + ring(x1 + dx / n * 0.015, y1 + dy / n * 0.015, r1 + 0.02), kit.GOLD, mat=kit.GLOSS)
+    k.hull([(0.3 - 0.02 + math.cos(a) * 0.0, 0.42, 0) for a in (0,)] + [(0.31 - 0.83 * math.cos(a) * 0.14, 0.415 + 0.5 * math.cos(a) * 0.14, math.sin(a) * 0.14) for a in (j * kit.TAU / 12 for j in range(12))], 0x5A3A22)
+    # Blue cord with a tassel.
+    for (a, b) in (((-0.34, 0.24, 0.05), (-0.2, -0.02, 0.08)), ((-0.2, -0.02, 0.08), (0.02, -0.04, 0.09)), ((0.02, -0.04, 0.09), (0.14, 0.12, 0.09))):
+        k.beam(a, b, 0.035, kit.BLUE_L, bevel=0.01)
+    k.hull([(-0.09 + d, y, 0.09 + e) for d, y in ((-0.03, -0.03), (0.03, -0.03), (-0.055, -0.2), (0.055, -0.2)) for e in (-0.02, 0.03)], kit.BLUE)
+    return [k.finish("horn", ground=False)]
+
+
 ABILITY_ICON_SET = {
     "ability_volley": falling_arrows,
     "ability_militia": lambda: load("swordsman", pose="attack-melee-right", frame=4),
     "ability_tar": tar_barrel,
+    "ability_nova": nova_crystal,
+    "ability_meteor": meteor,
+    "ability_rally": war_horn,
 }
 
 
@@ -136,6 +199,8 @@ ENEMY_ICON_SET = {
 def icons(only_enemies=False):
     items = ENEMY_ICON_SET if only_enemies else {**ICON_SET, **ABILITY_ICON_SET, **ENEMY_ICON_SET}
     for key, fn in items.items():
+        if ONLY and key not in ONLY:
+            continue
         c.reset()
         objs = fn()
         # Little fill light: the icons sit on dark cards and need their shadows.
@@ -155,7 +220,7 @@ def icons(only_enemies=False):
 
 def chars():
     c.reset()
-    for i, name in enumerate(["raider", "brute", "outrider", "warlord", "rival", "shaman", "archer_crew", "swordsman", "knight"]):
+    for i, name in enumerate(["raider", "brute", "outrider", "warlord", "rival", "shaman", "archer_crew", "swordsman", "knight", "pikeman"]):
         load(name, x=i * 1.3, z=0.0, pose="walk", frame=8)
         load(name, x=i * 1.3, z=1.6, pose="holding-right", frame=2)
     c.setup_render(res=1200, transparent=False)

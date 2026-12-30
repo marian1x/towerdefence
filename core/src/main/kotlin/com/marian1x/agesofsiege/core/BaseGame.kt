@@ -89,6 +89,8 @@ class Enemy(
     var slowTimer = 0f
     /** Permafrost deeper chill duration. */
     var deepSlowTimer = 0f
+    /** Frost Nova: frozen solid, neither moves nor fights. */
+    var frozenTimer = 0f
     /** Brittle Ice: takes +25% damage from all sources while active. */
     var brittleTimer = 0f
     /** Greek Fire / Greek Pot: burning DoT state. */
@@ -138,6 +140,10 @@ class Troop(
     var homeY = Float.NaN
     /** Player slot whose ability summoned it (kill gold goes there). */
     var owner = 0
+    /** Campaign squad this soldier belongs to (0 = none), its full health and its damage multiplier. */
+    var squadId = 0
+    var maxHp = def.hp
+    var might = 1f
     val summoned get() = ttl >= 0f
     val rank get() = Content.rankFor(xp)
     fun toData() = TroopData(def.id, hp, xp, kills)
@@ -178,6 +184,27 @@ class Projectile(
     var progress = 0f
 }
 
+/**
+ * A campaign squad guarding a post on the battlefield. Hired once with gold; fallen soldiers are replaced after a
+ * while, and the squad can be moved for free or trained to a higher level.
+ */
+class Squad(val id: Int, val def: UnitDef, val owner: Int, var x: Float, var y: Float) {
+    var level = 1
+        internal set
+    var kills = 0
+        internal set
+    /** Soldier in each place (troop id, or -1 while it waits for a replacement) and the seconds left to wait. */
+    internal val soldiers = IntArray(def.squadSize) { -1 }
+    internal val waits = FloatArray(def.squadSize)
+    val alive: Int get() = soldiers.count { it >= 0 }
+    /** Seconds until the next replacement arrives (0 = the squad is complete). */
+    val nextReplacement: Float get() = soldiers.indices.filter { soldiers[it] < 0 }.minOfOrNull { waits[it] } ?: 0f
+    val might get() = 1f + Content.SQUAD_LEVEL_BONUS * (level - 1)
+
+    fun postX(place: Int) = x + (place - (def.squadSize - 1) / 2f) * 0.45f
+    fun postY(place: Int) = y + if (def.squadSize == 3 && place == 1) 0.35f else 0f
+}
+
 class PendingVolley(val x: Float, val y: Float, var timer: Float, val damage: Float, val owner: Int = 0)
 
 /**
@@ -201,6 +228,8 @@ class BattleStats {
     var kills = 0
     val killsByType = HashMap<String, Int>()
     val killsByTower = HashMap<String, Int>()
+    val killsByTroop = HashMap<String, Int>()
+    val castsByAbility = HashMap<Ability, Int>()
     var killScore = 0
     var shatters = 0
     var bossKills = 0
@@ -260,6 +289,18 @@ sealed class GameEvent {
     data class TreasureSighted(val enemyId: Int, val x: Float, val y: Float) : GameEvent()
     /** A Treasure Wagon reached the Keep and slipped away with its gold. */
     data class TreasureEscaped(val x: Float, val y: Float) : GameEvent()
+    // Campaign cards.
+    /** Lightning from a tower through every raider in [points] (x, y pairs). */
+    data class Lightning(val structureId: Int, val points: List<Pair<Float, Float>>) : GameEvent()
+    data class NovaCast(val x: Float, val y: Float, val frozen: Int) : GameEvent()
+    data class MeteorCast(val x: Float, val y: Float) : GameEvent()
+    data class MeteorImpact(val x: Float, val y: Float) : GameEvent()
+    data object RallyCast : GameEvent()
+    data class SquadHired(val squadId: Int, val x: Float, val y: Float) : GameEvent()
+    data class SquadMoved(val squadId: Int, val x: Float, val y: Float) : GameEvent()
+    data class SquadTrained(val squadId: Int, val level: Int, val x: Float, val y: Float) : GameEvent()
+    /** A replacement soldier joined its squad. */
+    data class SoldierArrived(val troopId: Int, val x: Float, val y: Float) : GameEvent()
 }
 
 /** Every player action is a command. Co-op battles send them over the network and the server validates them. */
@@ -285,6 +326,13 @@ sealed class Command {
     data class Recruit(val unitId: String) : Command()
     @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("boon")
     data class ChooseBoon(val boon: Boon) : Command()
+    /** Hires the squad of [unitId] and posts it at a point on the raiders' path. */
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("hire")
+    data class HireSquad(val unitId: String, val x: Float, val y: Float) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("march")
+    data class MoveSquad(val squadId: Int, val x: Float, val y: Float) : Command()
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("train")
+    data class TrainSquad(val squadId: Int) : Command()
 }
 
 sealed class CommandResult {
@@ -344,6 +392,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val obstacles = ArrayList<Obstacle>()
     val volleys = ArrayList<PendingVolley>()
     val tarPits = ArrayList<TarPit>()
+    val meteors = ArrayList<PendingVolley>()
+    val squads = ArrayList<Squad>()
+    /** Rally Horn: seconds of faster attacks left. */
+    var rallyTimer = 0f
+        private set
     val events = ArrayList<GameEvent>()
     val troops = ArrayList<Troop>()
     val stats = BattleStats()
@@ -451,9 +504,9 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val volleyCooldown: Float get() = cooldown(Ability.VOLLEY)
 
     fun abilityAllowed(a: Ability): Boolean = when {
-        setup == null -> true
+        setup == null -> a in Ability.realm
         setup.has(BattleModifier.NO_ABILITIES) -> false
-        else -> a in setup.level.abilities
+        else -> a in setup.abilities
     }
 
     private val blocked = BooleanArray(WIDTH * HEIGHT)
@@ -492,10 +545,25 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     /** Towers the player may build here. */
     fun availableTowers(): List<String> {
-        val l = level ?: return Content.towers.map { it.id }
-        return l.towers.filter { id ->
-            !(id == "wall" && (roadsOnly || setup?.has(BattleModifier.NO_WALLS) == true))
+        val s = setup ?: return Content.towers.map { it.id }
+        return s.towers.filter { id ->
+            !(id == "wall" && (roadsOnly || s.has(BattleModifier.NO_WALLS)))
         }
+    }
+
+    /** Troops the player may hire here. */
+    fun availableTroops(): List<String> = setup?.loadout?.troops.orEmpty()
+    fun squadOf(unitId: String, player: Int = 0): Squad? = squads.firstOrNull { it.def.id == unitId && it.owner == player }
+    fun trainCost(s: Squad): Int? = if (s.level >= Content.SQUAD_MAX_LEVEL) null else s.def.squadCost * (s.level + 1) / 2
+
+    /** Why a squad can't guard this point (null = fine). */
+    fun canPost(x: Float, y: Float): String? {
+        if (!x.isFinite() || !y.isFinite()) return "Invalid target"
+        val tx = floor(x).toInt()
+        val ty = floor(y).toInt()
+        return if (!inBounds(tx, ty) || blocked[idx(tx, ty)]) {
+            if (roadsOnly) "Troops guard the road" else "Troops can't stand there"
+        } else null
     }
 
     private fun generateObstacles() {
@@ -537,7 +605,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         structures[s.id] = s
         for (yy in s.y until s.y + s.h) for (xx in s.x until s.x + s.w) {
             val i = idx(xx, yy)
-            blocked[i] = true
+            if (s.kind != StructureKind.TOWER || !s.towerDef.trap) blocked[i] = true
             occupant[i] = s.id
             if (s.kind == StructureKind.KEEP) goal[i] = true
         }
@@ -642,8 +710,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (!inBounds(x, y)) return "Outside the base"
         val i = idx(x, y)
         if (occupant[i] >= 0) return "Tile is occupied"
+        val trap = Content.isTower(defId) && Content.tower(defId).trap
+        if (trap && roadsOnly && tiles[i] == Tile.GRASS) return "Traps go on the road"
         when (tiles[i]) {
-            Tile.ROAD -> return "Can't build on the road"
+            Tile.ROAD -> if (!trap) return "Can't build on the road"
             Tile.WATER -> return "Can't build on water"
             Tile.TREE, Tile.ROCK -> return "Tile is occupied"
             Tile.GRASS -> Unit
@@ -655,10 +725,14 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 return if (defId == "wall") "Walls are useless here – raiders stay on the road" else "Not available in this battle"
             }
         }
-        if (enemies.any { it.alive && !it.def.flying && enemyTile(it) == i }) return "Enemies in the way"
+        val maxCount = if (Content.isTower(defId)) Content.tower(defId).maxCount else 0
+        if (maxCount > 0 && structures.values.count { it.defId == defId && it.owner == player } >= maxCount) {
+            return "Only $maxCount ${Content.tower(defId).name} per battle"
+        }
+        if (!trap && enemies.any { it.alive && !it.def.flying && enemyTile(it) == i }) return "Enemies in the way"
         val cost = costOf(defId)
         if (!res.canAfford(cost)) return "Not enough ${if (goldOnly) "gold" else "resources"}"
-        if (!blocked[i]) {
+        if (!blocked[i] && !trap) {
             blocked[i] = true
             val ok = pathsOk()
             blocked[i] = false
@@ -850,6 +924,42 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             is Command.CastVolley -> execute(Command.CastAbility(Ability.VOLLEY, cmd.x, cmd.y), player)
             is Command.CastAbility -> castAbility(cmd.ability, cmd.x, cmd.y, player)
             is Command.ChooseBoon -> chooseBoon(cmd.boon)
+            is Command.HireSquad -> hireSquad(cmd.unitId, cmd.x, cmd.y, player)
+            is Command.MoveSquad -> {
+                val s = squads.firstOrNull { it.id == cmd.squadId && it.owner == player }
+                val err = canPost(cmd.x, cmd.y)
+                when {
+                    s == null -> CommandResult.Rejected("No such squad")
+                    err != null -> CommandResult.Rejected(err)
+                    else -> {
+                        s.x = cmd.x
+                        s.y = cmd.y
+                        for (t in troops) if (t.squadId == s.id) assignPost(t, s, s.soldiers.indexOf(t.id))
+                        events += GameEvent.SquadMoved(s.id, s.x, s.y)
+                        CommandResult.Ok
+                    }
+                }
+            }
+            is Command.TrainSquad -> {
+                val s = squads.firstOrNull { it.id == cmd.squadId && it.owner == player }
+                val cost = s?.let { trainCost(it) }
+                when {
+                    s == null -> CommandResult.Rejected("No such squad")
+                    cost == null -> CommandResult.Rejected("Max level")
+                    res.gold < cost -> CommandResult.Rejected("Not enough gold")
+                    else -> {
+                        res.gold -= cost
+                        s.level++
+                        for (t in troops) if (t.squadId == s.id) {
+                            t.maxHp = t.def.hp * s.might
+                            t.hp = t.maxHp
+                            t.might = s.might
+                        }
+                        events += GameEvent.SquadTrained(s.id, s.level, s.x, s.y)
+                        CommandResult.Ok
+                    }
+                }
+            }
             is Command.Recruit -> {
                 val def = Content.unit(cmd.unitId)
                 when {
@@ -872,8 +982,56 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         val s = setup ?: return 1f
         return when (defId) {
             "archer", "ballista", "repeater" -> 1f + 0.06f * s.perk("fletchers")
-            "catapult", "brazier" -> 1f + 0.06f * s.perk("siege")
+            "catapult", "brazier", "bombard", "dragon" -> 1f + 0.06f * s.perk("siege")
             else -> 1f
+        }
+    }
+
+    private fun hireSquad(unitId: String, x: Float, y: Float, player: Int): CommandResult {
+        if (unitId !in availableTroops()) return CommandResult.Rejected("Not available in this battle")
+        if (squadOf(unitId, player) != null) return CommandResult.Rejected("This squad is already in the field")
+        canPost(x, y)?.let { return CommandResult.Rejected(it) }
+        val def = Content.unit(unitId)
+        if (purses[player].gold < def.squadCost) return CommandResult.Rejected("Not enough gold")
+        purses[player].gold -= def.squadCost
+        val s = Squad(nextId++, def, player, x, y)
+        squads += s
+        for (place in 0 until def.squadSize) addSoldier(s, place)
+        events += GameEvent.SquadHired(s.id, x, y)
+        return CommandResult.Ok
+    }
+
+    private fun addSoldier(s: Squad, place: Int): Troop {
+        val t = Troop(nextId++, s.def, s.postX(place), s.postY(place), s.def.hp * s.might, 0, 0)
+        t.squadId = s.id
+        t.owner = s.owner
+        t.maxHp = t.hp
+        t.might = s.might
+        assignPost(t, s, place)
+        s.soldiers[place] = t.id
+        troops += t
+        return t
+    }
+
+    private fun assignPost(t: Troop, s: Squad, place: Int) {
+        t.homeX = s.postX(place)
+        t.homeY = s.postY(place)
+    }
+
+    /** Replaces fallen squad soldiers after their waiting time. */
+    private fun updateSquads() {
+        for (s in squads) for (place in s.soldiers.indices) {
+            val id = s.soldiers[place]
+            if (id >= 0) {
+                if (troops.any { it.id == id }) continue
+                s.soldiers[place] = -1
+                s.waits[place] = s.def.respawnSeconds
+            } else {
+                s.waits[place] -= DT
+                if (s.waits[place] > 0f) continue
+                val t = addSoldier(s, place)
+                events += GameEvent.SoldierArrived(t.id, t.x, t.y)
+            }
         }
     }
 
@@ -883,7 +1041,25 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (!x.isFinite() || !y.isFinite()) return CommandResult.Rejected("Invalid target")
         cooldowns[player][a] = cooldownMax(a)
         stats.abilitiesUsed++
+        stats.castsByAbility[a] = (stats.castsByAbility[a] ?: 0) + 1
         when (a) {
+            Ability.NOVA -> {
+                var frozen = 0
+                for (e in enemies) if (e.alive && dist(e.x, e.y, x, y) <= a.radius) {
+                    e.frozenTimer = max(e.frozenTimer, if (e.def.boss) Content.NOVA_BOSS_SECONDS else Content.NOVA_SECONDS)
+                    e.slowTimer = max(e.slowTimer, Content.NOVA_CHILL_SECONDS)
+                    frozen++
+                }
+                events += GameEvent.NovaCast(x, y, frozen)
+            }
+            Ability.METEOR -> {
+                meteors += PendingVolley(x, y, Content.METEOR_DELAY, 130f + 17f * wave, player)
+                events += GameEvent.MeteorCast(x, y)
+            }
+            Ability.RALLY -> {
+                rallyTimer = Content.RALLY_SECONDS
+                events += GameEvent.RallyCast
+            }
             Ability.VOLLEY -> {
                 volleys += PendingVolley(x, y, Content.VOLLEY_DELAY, 40f + 6f * wave, player)
                 events += GameEvent.VolleyCast(x, y)
@@ -938,9 +1114,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         towersAct()
         moveProjectiles()
         updateVolleys()
+        updateMeteors()
         updateTar()
         enemies.removeAll { !it.alive }
         troops.removeAll { !it.alive }
+        updateSquads()
         projectiles.removeAll { !it.alive }
         if (pendingEnemies.isNotEmpty()) {
             enemies += pendingEnemies
@@ -1242,6 +1420,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (!e.alive) continue
             e.prevX = e.x
             e.prevY = e.y
+            if (e.frozenTimer > 0f) {
+                e.frozenTimer = (e.frozenTimer - DT).coerceAtLeast(0f)
+                continue
+            }
             var speedMultiplier = when {
                 e.deepSlowTimer > 0f -> Content.DEEP_SLOW_MULTIPLIER
                 e.slowTimer > 0f -> Content.CHILLED_SPEED_MULTIPLIER
@@ -1420,7 +1602,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             val ranged = t.def.range > 1.5f
             for (e in enemies) {
                 if (!e.alive || (e.def.flying && !ranged)) continue
-                if (dist(homeX, homeY, e.x, e.y) > Content.TROOP_AGGRO_RANGE + t.def.range) continue
+                if (dist(homeX, homeY, e.x, e.y) > (if (t.squadId != 0) Content.SQUAD_AGGRO_RANGE else Content.TROOP_AGGRO_RANGE) + t.def.range) continue
                 val d = dist(t.x, t.y, e.x, e.y)
                 if (d < best) {
                     best = d
@@ -1434,7 +1616,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 } else if (t.cooldown <= 0f) {
                     t.cooldown = 1f / t.def.attackRate
                     t.sinceAttack = 0f
-                    val dmg = t.def.damage * Content.rankDamageMult(t.rank) * era.troopPowerMult * armoryTroopDamage
+                    val dmg = t.def.damage * Content.rankDamageMult(t.rank) * era.troopPowerMult * armoryTroopDamage *
+                        t.might * (if (target.def.id in t.def.bonusVs) t.def.bonusMult else 1f)
                     if (ranged) {
                         projectiles += Projectile(
                             nextId++, t.id, "bowman", t.def.damageType, dmg, 0f, true, target.id,
@@ -1447,7 +1630,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 }
             } else {
                 if (dist(t.x, t.y, homeX, homeY) > 0.05f) moveToward(t, homeX, homeY)
-                if (!t.summoned) t.hp = min(t.def.hp, t.hp + 6f * DT)
+                if (!t.summoned) t.hp = min(t.maxHp, t.hp + 6f * DT)
             }
         }
     }
@@ -1471,14 +1654,69 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         return if (t < 0) FlowField.INF - 1 else d[t]
     }
 
+    /** A trap strikes every walking raider on it; spikes find the gaps in any armor. */
+    private fun trapAct(s: Structure) {
+        if (s.cooldown > 0f) return
+        val range = s.towerRange
+        val spec = s.specProfile
+        var hit = false
+        for (e in enemies) {
+            if (!e.alive || e.def.flying || dist(s.cx, s.cy, e.x, e.y) > range) continue
+            hit = true
+            damage(e, s.towerDamage, s.towerDef.damageType, s, visual = s.defId, payer = s.owner, armorPierce = 1f)
+            if (spec != null && spec.shredPerHit > 0f) e.armorShred = min(Content.MAX_ARMOR_SHRED, e.armorShred + spec.shredPerHit)
+        }
+        if (!hit) return
+        s.cooldown = attackPause(s)
+        s.sinceShot = 0f
+        events += GameEvent.Shot(s.id, s.defId)
+        events += GameEvent.Hit(s.cx, s.cy, s.towerDamage.toInt(), s.towerDef.damageType, range, s.defId)
+    }
+
+    /** Lightning hits [first] and jumps from raider to raider, a little weaker each time. */
+    private fun strikeLightning(s: Structure, first: Enemy) {
+        val struck = ArrayList<Enemy>()
+        val points = ArrayList<Pair<Float, Float>>()
+        var next: Enemy? = first
+        var dmg = s.towerDamage
+        val jumps = s.towerDef.chain + (s.specProfile?.extraTargets ?: 0)
+        while (next != null) {
+            val e: Enemy = next
+            struck += e
+            points += e.x to e.y
+            damage(e, dmg, s.towerDef.damageType, s, visual = s.defId, payer = s.owner)
+            if (struck.size > jumps) break
+            dmg *= Content.CHAIN_FALLOFF
+            next = null
+            var best = Content.CHAIN_REACH
+            for (o in enemies) {
+                if (!o.alive || o in struck) continue
+                val dd = dist(o.x, o.y, e.x, e.y)
+                if (dd <= best) {
+                    best = dd
+                    next = o
+                }
+            }
+        }
+        events += GameEvent.Shot(s.id, s.defId)
+        events += GameEvent.Lightning(s.id, points)
+    }
+
+    private fun attackPause(s: Structure) = 1f / (if (rallyTimer > 0f) s.towerFireRate * Content.RALLY_RATE else s.towerFireRate)
+
     private fun towersAct() {
         val d = flow.dist
+        if (rallyTimer > 0f) rallyTimer = max(0f, rallyTimer - DT)
         for (s in structures.values) {
             if (s.kind != StructureKind.TOWER) continue
             val def = s.towerDef
             if (def.isSupport) continue
             s.sinceShot += DT
             if (s.cooldown > 0f) s.cooldown -= DT
+            if (def.trap) {
+                trapAct(s)
+                continue
+            }
             val spec = s.specProfile
             val range = s.towerRange
             var target: Enemy? = null
@@ -1513,8 +1751,12 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (target == null) continue
             s.aim = Det.atan2(target.x - s.cx, target.y - s.cy)
             if (s.cooldown > 0f) continue
-            s.cooldown = 1f / s.towerFireRate
+            s.cooldown = attackPause(s)
             s.sinceShot = 0f
+            if (def.chain > 0) {
+                strikeLightning(s, target)
+                continue
+            }
             val baseChill = if (def.chillSeconds > 0f) def.chillSeconds + 0.35f * (setup?.perk("frostcraft") ?: 0) + (spec?.chillBonusSec ?: 0f) +
                 0.5f * boonStacks(Boon.FROST_RUNES) else 0f
             val splash = s.towerSplash
@@ -1530,8 +1772,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     bossDamageBonus = spec?.bossDamageBonus ?: 0f,
                     deepSlow = spec?.deepSlow == true,
                     brittleSeconds = spec?.brittleSeconds ?: 0f,
-                    burnDps = spec?.burnDps ?: 0f,
-                    burnSeconds = spec?.burnSeconds ?: 0f,
+                    burnDps = max(def.burnDps, spec?.burnDps ?: 0f),
+                    burnSeconds = max(def.burnSeconds, spec?.burnSeconds ?: 0f),
                     shredPerHit = spec?.shredPerHit ?: 0f,
                 )
             }
@@ -1625,6 +1867,24 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
     }
 
+    private fun updateMeteors() {
+        val it = meteors.iterator()
+        while (it.hasNext()) {
+            val m = it.next()
+            m.timer -= DT
+            if (m.timer > 0f) continue
+            for (e in enemies) if (e.alive && dist(e.x, e.y, m.x, m.y) <= Ability.METEOR.radius) {
+                damage(e, m.damage, DamageType.EXPLOSIVE, null, visual = "meteor", payer = m.owner)
+                e.burnTimer = max(e.burnTimer, 4f)
+                e.burnDps = max(e.burnDps, m.damage * 0.06f)
+                e.burnOwnerId = 0
+                e.burnPayer = m.owner
+            }
+            events += GameEvent.MeteorImpact(m.x, m.y)
+            it.remove()
+        }
+    }
+
     private fun updateTar() {
         val it = tarPits.iterator()
         while (it.hasNext()) {
@@ -1652,8 +1912,9 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (e.brittleTimer > 0f) dealt *= Content.BRITTLE_MULTIPLIER
         if (e.armorShred > 0f) dealt *= (1f + e.armorShred)
         // Combo: fire on a chilled raider shatters the ice.
-        if (visual == "brazier" && e.slowTimer > 0f) {
+        if ((visual == "brazier" || visual == "dragon" || visual == "meteor") && e.slowTimer > 0f) {
             dealt *= Content.SHATTER_MULTIPLIER
+            e.frozenTimer = 0f
             e.slowTimer = 0f
             e.deepSlowTimer = 0f
             stats.shatters++
@@ -1684,6 +1945,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (troop != null) {
                 troop.xp += e.def.bounty * 3
                 troop.kills++
+                stats.killsByTroop[troop.def.id] = (stats.killsByTroop[troop.def.id] ?: 0) + 1
+                if (troop.squadId != 0) squads.firstOrNull { it.id == troop.squadId }?.let { it.kills++ }
             }
             val child = e.def.splitInto
             if (child != null && e.def.splitCount > 0) {
@@ -1736,6 +1999,13 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         for (t in troops) { mix(t.id.toLong()); mix(t.x); mix(t.y); mix(t.hp) }
         for (p in projectiles) { mix(p.id.toLong()); mix(p.x); mix(p.y) }
         for ((b, n) in boons) { mix(b.ordinal.toLong()); mix(n.toLong()) }
+        // Campaign cards only: shared-gear battles must hash exactly like servers that don't know the cards.
+        if (setup?.loadout != null) {
+            for (s in squads) { mix(s.id.toLong()); mix(s.level.toLong()); mix(s.x); mix(s.y); for (w in s.waits) mix(w) }
+            for (e in enemies) mix(e.frozenTimer)
+            for (m in meteors) { mix(m.x); mix(m.y); mix(m.timer) }
+            mix(rallyTimer)
+        }
         return h
     }
 

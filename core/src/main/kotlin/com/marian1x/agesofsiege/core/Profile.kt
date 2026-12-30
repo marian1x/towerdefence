@@ -71,6 +71,8 @@ data class RecordOutcome(
     val newBest: Boolean,
     val firstWin: Boolean,
     val coinsGained: Int = 0,
+    /** Card opened by this win. */
+    val newCard: Card? = null,
 )
 
 data class ArcadeRecord(val best: Int, val newBest: Boolean, val glory: Int)
@@ -107,7 +109,17 @@ class PlayerProfile(
     val armoryRanks: MutableMap<String, Int> = mutableMapOf(),
     val ownedSkins: MutableSet<String> = mutableSetOf(),
     val equippedSkins: MutableMap<String, String> = mutableMapOf(),
+    /** Cards whose reveal the player has already seen. */
+    val seenCards: MutableSet<String> = mutableSetOf(),
 ) {
+    // ------------------------------------------------------------ cards
+
+    fun owns(card: Card): Boolean = Cards.levelFor(card)?.let { stars(it) >= 1 } ?: true
+    val ownedCards: List<Card> get() = Cards.all.filter { owns(it) }
+    /** Won cards still waiting for their reveal. */
+    val unseenCards: List<Card> get() = ownedCards.filter { it.id !in seenCards && Cards.levelFor(it) != null }
+    fun loadout(): Loadout = Loadout.of(ownedCards)
+
     val needsTutorial: Boolean get() = !tutorialDone && battlesWon == 0
     fun record(id: String) = levels.getOrPut(id) { LevelRecord() }
     fun stars(id: String) = levels[id]?.stars ?: 0
@@ -322,7 +334,10 @@ class PlayerProfile(
             bonusGlory += a.glory
         }
         val coinsGained = coinsBefore?.let { crownCoins - it } ?: 0
-        return RecordOutcome(newStars, gloryEarned - gloryBefore, unlocked, finished, newBest, firstWin, coinsGained)
+        return RecordOutcome(
+            newStars, gloryEarned - gloryBefore, unlocked, finished, newBest, firstWin, coinsGained,
+            newCard = if (firstWin) Cards.rewardFor(r.levelId) else null,
+        )
     }
 
     fun toJson(): String = json.encodeToString(serializer(), this)

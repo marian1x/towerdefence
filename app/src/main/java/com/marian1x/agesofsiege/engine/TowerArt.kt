@@ -33,6 +33,32 @@ internal object TowerArt {
         }
     }
 
+    /** A trap lies flat on the road: its upgrades are inlaid bands, never something raiders would trip over. */
+    fun trapDetail(builder: MeshBuilder, level: Int, specialization: TowerSpecialization?, trim: Int) = with(builder) {
+        val color = when (specialization) {
+            TowerSpecialization.POWER -> 0xD7584A
+            TowerSpecialization.REACH -> 0x49BDD6
+            TowerSpecialization.RAPID -> 0x63BD78
+            null -> BRASS
+        }
+        if (level >= 4) prism(8, 0.5f, 0.485f, 0.012f, 0.03f, BASALT, BRASS)
+        if (specialization != null || level >= 5) ring(0.4f, 0.47f, 0.036f, 24, color)
+        if (trim > 0) ring(0.48f, 0.52f, 0.034f, 24, 0xFFD34D)
+    }
+
+    /** The dragon's fireball: white-hot core with a tail of flame along the flight. */
+    fun dragonFire(builder: MeshBuilder) = with(builder) {
+        ico(0.15f, 0xFF7A24, 1)
+        push {
+            rotateX(-MeshBuilder.TAU / 4f)
+            cone(7, 0.13f, 0.02f, 0.46f, 0xFF5A1E)
+        }
+        push {
+            translate(0f, 0f, 0.06f)
+            ico(0.1f, 0xFFE98A, 1)
+        }
+    }
+
     fun shot(builder: MeshBuilder, visual: String) = with(builder) {
         if (visual == "frost") {
             rotateX(MeshBuilder.TAU / 4f)

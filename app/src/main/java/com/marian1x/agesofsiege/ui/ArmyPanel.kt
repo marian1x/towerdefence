@@ -28,6 +28,7 @@ import com.marian1x.agesofsiege.game.Overlay
 internal fun unitIcon(id: String) = when (id) {
     "bowman" -> R.drawable.ic_unit_bowman
     "knight" -> R.drawable.ic_unit_knight
+    "pikeman" -> R.drawable.ic_unit_pikeman
     else -> R.drawable.ic_unit_swordsman
 }
 

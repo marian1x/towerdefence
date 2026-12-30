@@ -247,79 +247,6 @@ class LevelsTest {
         assertEquals(plain.keepMaxHp + 8, rich.keepMaxHp)
     }
 
-    /** A plain greedy player: builds where towers cover the most path, upgrades, casts Volley. */
-    private fun bot(l: LevelDef, mode: LevelMode = LevelMode.NORMAL): BaseGame {
-        val g = BaseGame(11, BattleSetup(l, mode))
-        val towers = g.availableTowers().filter { it != "wall" }
-        val plan = listOf("archer", "ballista", "archer", "frost", "catapult", "repeater", "brazier", "banner", "ballista")
-            .filter { it in towers }
-        var next = 0
-        var timer = 0f
-        while (g.outcome == null && g.time < 3600f) {
-            g.step()
-            g.drainEvents()
-            timer += BaseGame.DT
-            if (timer < 0.5f) continue
-            timer = 0f
-            val g2 = g
-            if (g2.cooldown(Ability.VOLLEY) <= 0f && g2.abilityAllowed(Ability.VOLLEY)) {
-                g2.enemies.minByOrNull { (it.x - g2.keep.cx) * (it.x - g2.keep.cx) + (it.y - g2.keep.cy) * (it.y - g2.keep.cy) }
-                    ?.let { g2.execute(Command.CastAbility(Ability.VOLLEY, it.x, it.y)) }
-            }
-            val towersBuilt = g.structures.values.count { it.kind == StructureKind.TOWER }
-            val upgradable = g.structures.values.filter { it.kind == StructureKind.TOWER && g.upgradeCost(it) != null }
-                .minByOrNull { g.upgradeCost(it)!!.gold }
-            if (towersBuilt >= 5 + g.wave / 2 && upgradable != null) {
-                if (g.res.canAfford(g.upgradeCost(upgradable)!!)) g.execute(Command.Upgrade(upgradable.id))
-                continue
-            }
-            val id = plan[next % plan.size]
-            if (!g.res.canAfford(g.costOf(id))) continue
-            val def = Content.tower(id)
-            // The route raiders actually walk: follow the flow field down from every gate.
-            val route = HashSet<Int>()
-            for ((gx, gy) in g.gates) {
-                var cx = gx
-                var cy = gy
-                repeat(200) {
-                    route += g.idx(cx, cy)
-                    var bx = cx
-                    var by = cy
-                    var bd = g.flow.dist[g.idx(cx, cy)]
-                    for (k in 0 until 4) {
-                        val nx = cx + FlowField.DX[k]
-                        val ny = cy + FlowField.DY[k]
-                        if (!g.inBounds(nx, ny)) continue
-                        val nd = g.flow.dist[g.idx(nx, ny)]
-                        if (nd < bd) { bd = nd; bx = nx; by = ny }
-                    }
-                    if (bx == cx && by == cy) return@repeat
-                    cx = bx
-                    cy = by
-                }
-            }
-            var best: Pair<Int, Int>? = null
-            var bestScore = -1f
-            for (y in 0 until BaseGame.HEIGHT) for (x in 0 until BaseGame.WIDTH) {
-                if (g.tiles[g.idx(x, y)] != Tile.GRASS || g.structureAt(x, y) != null || g.idx(x, y) in route) continue
-                var score = 0f
-                val r = def.range.toInt() + 1
-                for (yy in y - r..y + r) for (xx in x - r..x + r) {
-                    if (!g.inBounds(xx, yy) || g.idx(xx, yy) !in route) continue
-                    if (dist(x + 0.5f, y + 0.5f, xx + 0.5f, yy + 0.5f) > def.range) continue
-                    score += 1f + 100f / (g.flow.dist[g.idx(xx, yy)] + 100f)
-                }
-                if (score > bestScore && g.canPlace(id, x, y) == null) {
-                    bestScore = score
-                    best = x to y
-                }
-            }
-            val spot = best ?: continue
-            if (g.execute(Command.Place(id, spot.first, spot.second)) is CommandResult.Ok) next++
-        }
-        return g
-    }
-
     @Test
     fun soloCampaignReinforcementsOverlapAndLeaveSharedModesUntouched() {
         val level = Levels.get("3-6")!!
@@ -349,7 +276,7 @@ class LevelsTest {
         val report = StringBuilder()
         val results = HashMap<String, BaseGame>()
         for (l in Levels.all) {
-            val g = bot(l)
+            val g = TestBot.play(l)
             results[l.id] = g
             report.append("${l.id} ${l.name}: ${g.outcome} wave ${g.wave}/${l.waveCount} leaks ${g.leaks} stars ${g.stars} gold ${g.res.gold.toInt()}\n")
         }

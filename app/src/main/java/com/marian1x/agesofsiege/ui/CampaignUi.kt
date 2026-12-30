@@ -163,7 +163,7 @@ fun CampaignMapScreen(c: GameController) {
     var starsShown by remember(cel?.id) { mutableIntStateOf(cel?.let { it.stars - it.newStars } ?: 0) }
     LaunchedEffect(cel?.id) {
         val cl = cel ?: return@LaunchedEffect
-        snapshotFlow { hud.curtain }.first { it == null }
+        snapshotFlow { hud.curtain == null && hud.overlay != Overlay.CARDS }.first { it }
         delay(350)
         for (k in starsShown until cl.stars) {
             starsShown = k + 1
@@ -400,6 +400,8 @@ fun CampaignMapScreen(c: GameController) {
                 GameText("NEXT: ${current.id} ${current.name}", color = GoldLight, fontFamily = GameFont, fontSize = 16.sp)
                 Spacer(Modifier.height(2.dp))
                 GameText(current.intro, color = TextDim, fontSize = 11.sp, maxLines = 2)
+                Spacer(Modifier.height(6.dp))
+                RewardRow(current, profile)
                 Spacer(Modifier.height(8.dp))
                 MenuButton("PLAY BATTLE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.openBriefing(current) }
             }
@@ -427,7 +429,7 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
         2 -> Color(0xFFA8D8F2)
         else -> Color(0xFFFFAD91)
     }
-    val setup = BattleSetup(level, mode, perks = profile.perks)
+    val setup = BattleSetup(level, mode, perks = profile.perks, loadout = profile.loadout())
     GameDialog(
         "${level.id} · ${level.name}",
         width = 560,
@@ -510,9 +512,11 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
         GameText("${setup.startingGold} starting gold · 2 stars with at most ${level.twoStarLeaks} leaks",
             color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp))
         GameText(level.tip, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-        if (level.unlocks.isNotBlank()) {
-            GameText("Unlocks ${level.unlocks}", color = GoldLight, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+        if (level.newHere.isNotBlank()) {
+            GameText("New here: ${level.newHere}", color = GoldLight, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
         }
+        Spacer(Modifier.height(6.dp))
+        RewardRow(level, profile)
         SectionLabel("Raiders (tap for counters & stats)")
         for (id in level.enemyIds) {
             val e = Content.enemy(id)
@@ -700,6 +704,19 @@ fun ResultsDialog(c: GameController, s: BattleSummary) {
         }
         val r = s.record
         if (r != null) {
+            r.newCard?.let { card ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp).tray(PanelCardBg, 11.dp, rim = cardGlow(card)).padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Image(painterResource(cardIconRes(card)), contentDescription = null, modifier = Modifier.size(46.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        GameText("NEW ${cardLabel(card)} WON", color = cardGlow(card), fontFamily = GameFont, fontSize = 12.sp)
+                        GameText(card.name, color = Color.White, fontFamily = GameFont, fontSize = 19.sp)
+                    }
+                }
+            }
             if (r.coinsGained > 0) {
                 GameText("+${r.coinsGained} Crown Coins · Spend in the Royal Armory", color = GoldLight, fontSize = 13.sp)
             }
@@ -1225,7 +1242,7 @@ internal fun RacePanel(c: GameController, modifier: Modifier = Modifier) {
     }
 }
 
-/** Compact ability buttons (Volley, Militia, Tar Pit) with cooldown sweeps & numeric countdown. */
+/** Compact ability buttons with cooldown sweeps & numeric countdown. */
 @Composable
 internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
     val hud = c.hud
@@ -1245,13 +1262,7 @@ internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
-                        painterResource(
-                            when (a) {
-                                Ability.VOLLEY -> R.drawable.ic_ability_volley
-                                Ability.REINFORCE -> R.drawable.ic_ability_militia
-                                Ability.TAR -> R.drawable.ic_ability_tar
-                            },
-                        ),
+                        painterResource(abilityIconRes(a)),
                         contentDescription = a.label,
                         modifier = Modifier.padding(bottom = 3.dp).size(s * 0.84f),
                     )
