@@ -16,6 +16,13 @@ for key_name in AGES_OF_SIEGE_HOST_KEY AGES_OF_SIEGE_LOBBY_KEY; do
     fi
 done
 
+# The relay and the game server share this key; the keeper's page uses it to manage the leaderboards.
+admin_env=/etc/ages-of-siege/admin.env
+if [ ! -s "$admin_env" ]; then
+    printf 'AOS_ADMIN_KEY=%s\n' "$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')" > "$admin_env"
+fi
+chmod 0600 "$admin_env"
+
 install -m 0644 ages-of-siege-relay.service /etc/systemd/system/ages-of-siege-relay.service
 systemctl daemon-reload
 systemctl enable ages-of-siege-relay.service

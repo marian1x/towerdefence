@@ -110,7 +110,8 @@ Long-term competitive multiplayer mode combining **Travian-style persistent worl
 | Step | Content | Status |
 |---|---|---|
 | 1 Online base | One city per player, kept on the server (`gameserver/WorldStore.kt`: sealed journal and snapshots, orders are never carried out twice). Shared rules in `core/OnlineCity.kt`: income per hour while away, two builders, build times from a minute to three days, storage by Keep level. Raids are played on the phone and fought again on the server from the command log before anything is paid. | ✅ Checked on an emulator against a local server |
-| 2 Several worlds | Own start dates, fast start for late joiners, 7-day shield, raids between players with strength limits | Next |
+| 2a Several worlds and the keeper's page | Worlds with own rules and start dates, a list in the app, a head start for late joiners (`core/OnlineWorld.kt`, `gameserver/WorldService.kt`). A page for the server's keeper with statistics, players, letters, gifts, penalties, bans, leaderboards and a log whose city changes can be taken back (`gameserver/AdminServer.kt`, `resources/admin/`). A season ends with the Ark launch from the winner's city and stories about the best three | ✅ Checked on an emulator against a local server |
+| 2b Raids between players | 7-day shield, strength limits, small chance to steal an unused jewel | Next |
 | 3 Jewels | Six types, very rare drops to collect from the map; improve armour, towers, buildings and the Keep. A failed upgrade costs the jewel, never the item | Planned |
 | 4 Keep prestige | Skins from coins and events, archers and cannons on the Keep towers, crafted from artifacts | Planned |
 | 5 Player market | Own price, counter-offers, item + coins swaps, small fee, waiting time for new accounts | Planned |
@@ -119,9 +120,17 @@ Long-term competitive multiplayer mode combining **Travian-style persistent worl
 Items are only found, won or traded for now. No paid random chests, energy timers or penalties for missed days.
 Offline Evolution stays separate and faster; its difficulty decides how cleverly the rival plays.
 
-The server hosts a world only when `AOS_WORLD_ID` is set (`server/ages-of-siege-game.service`). World `1` lives in
-`world-1` in the service's state folder. A new id starts an empty world and leaves the old folder alone. Raise
-`CityRules.VERSION` whenever a rule changes: phones with other rules are asked to update instead of being corrected.
+The server hosts worlds only when `AOS_WORLD_ID` is set (`server/ages-of-siege-game.service`); it names the first one.
+More worlds are made on the keeper's page. Each lives in `world-<id>` in the service's state folder, archived ones in
+`archive/`. Raise `CityRules.VERSION` whenever a rule changes: phones with other rules are asked to update instead of
+being corrected. Until the online eras and the Ark exist (step 6), the keeper ends a season by hand.
+
+#### The keeper's page
+https://salavat.home.ro/towerdefense/ → nginx → `127.0.0.1:47824` (part of the game server, `AOS_ADMIN_PORT`).
+- The first password is random: `sudo cat /var/lib/private/ages-of-siege-game/admin-password.txt`. Change it on the page
+  under Account; the file disappears then. Forgotten: delete `admin.json` there and restart the game service.
+- `server/install-admin-nginx.sh <site file>` adds the page to the site and puts everything back if nginx refuses it.
+- The relay lets the page manage the leaderboards with `AOS_ADMIN_KEY` (`/etc/ages-of-siege/admin.env`, made by `install-pi.sh`).
 
 ## Commercial polish & visual overhaul (approved 2026-12-01)
 Goal: elevate UI, 3D graphics/VFX, and gameplay depth to Google Play commercial quality before starting Evolution Mode.

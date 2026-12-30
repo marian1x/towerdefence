@@ -98,8 +98,33 @@ export function createScores(file) {
         return { t: 'error', text: 'invalid request' };
     }
 
-    /** Takes over a socket that passed the handshake. */
-    function attach(socket) {
+    /** Requests of the server's keeper (the admin page of the game server). */
+    function manage(line) {
+        let msg;
+        try {
+            msg = JSON.parse(line);
+        } catch {
+            return { t: 'error', text: 'invalid request' };
+        }
+        if (msg?.t === 'boards') {
+            const list = Object.entries(boards)
+                .sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0))
+                .map(([board, { at, entries }]) => ({ board, at: at ?? 0, entries }));
+            return { t: 'boards', boards: list };
+        }
+        if (msg?.t === 'remove') {
+            const list = Object.hasOwn(boards, String(msg.board)) ? boards[msg.board] : null;
+            const index = list ? list.entries.findIndex(e => e.name === msg.name) : -1;
+            if (index < 0) return { t: 'error', text: 'no such score' };
+            list.entries.splice(index, 1);
+            save();
+            return { t: 'ok' };
+        }
+        return { t: 'error', text: 'invalid request' };
+    }
+
+    /** Takes over a socket that passed the handshake; [answer] is [handle] for players and [manage] for the keeper. */
+    function attach(socket, answer = handle) {
         let pending = '';
         const timer = setTimeout(() => socket.destroy(), REQUEST_TIMEOUT_MS);
         socket.write('READY\n');
@@ -113,11 +138,11 @@ export function createScores(file) {
             const newline = pending.indexOf('\n');
             if (newline < 0) return;
             clearTimeout(timer);
-            const reply = handle(pending.slice(0, newline));
+            const reply = answer(pending.slice(0, newline));
             socket.end(JSON.stringify(reply) + '\n');
         });
         socket.once('close', () => clearTimeout(timer));
     }
 
-    return { attach, handle };
+    return { attach, handle, manage };
 }

@@ -10,8 +10,8 @@ const lobbyKey = 'example-lobby-key-for-testing-only';
 const room = 'a'.repeat(32);
 const otherRoom = 'b'.repeat(32);
 
-async function startRelay(t) {
-    const server = createRelay(hostKey, lobbyKey);
+async function startRelay(t, adminKey = null) {
+    const server = createRelay(hostKey, lobbyKey, null, 47823, adminKey);
     const clients = new Set();
     t.after(() => {
         for (const client of clients) client.destroy();
@@ -110,6 +110,41 @@ test('friends share leaderboards; strangers and bad scores are refused', async t
     reader.send(JSON.stringify({ t: 'top', board: 'daily-20000' }));
     const top = JSON.parse(await reader.read());
     assert.deepEqual(top.entries.map(e => [e.name, e.score]), [['Bob', 1200], ['Alice', 900]]);
+});
+
+test('only the keeper with the admin key can list and remove scores', async t => {
+    const adminKey = 'example-admin-key-for-testing-only';
+    const client = await startRelay(t, adminKey);
+    for (const key of [lobbyKey, hostKey, 'x'.repeat(adminKey.length)]) {
+        const stranger = await client();
+        stranger.send(`AOS1 ADMIN ${key}`);
+        assert.equal(await stranger.read(), 'ERROR admin-key');
+    }
+    const ask = async (hello, message) => {
+        const c = await client();
+        c.send(hello);
+        assert.equal(await c.read(), 'READY');
+        c.send(JSON.stringify(message));
+        return JSON.parse(await c.read());
+    };
+    const player = `AOS1 SCORES ${lobbyKey}`;
+    const keeper = `AOS1 ADMIN ${adminKey}`;
+    for (const [name, score] of [['Alice', 900], ['Cheater', 9000]]) {
+        await ask(player, { t: 'submit', board: 'daily-20000', name, score, stars: 2, wave: 9 });
+    }
+    assert.equal((await ask(player, { t: 'remove', board: 'daily-20000', name: 'Alice' })).t, 'error');
+    const names = async () => (await ask(keeper, { t: 'boards' })).boards.map(b => [b.board, b.entries.map(e => e.name)]);
+    assert.deepEqual(await names(), [['daily-20000', ['Cheater', 'Alice']]]);
+    assert.deepEqual(await ask(keeper, { t: 'remove', board: 'daily-20000', name: 'Cheater' }), { t: 'ok' });
+    assert.equal((await ask(keeper, { t: 'remove', board: '__proto__', name: 'Cheater' })).t, 'error');
+    assert.deepEqual(await names(), [['daily-20000', ['Alice']]]);
+});
+
+test('without an admin key nobody is the keeper', async t => {
+    const client = await startRelay(t);
+    const c = await client();
+    c.send('AOS1 ADMIN null');
+    assert.equal(await c.read(), 'ERROR admin-key');
 });
 
 test('forwards friends to the game server and refuses strangers', async t => {

@@ -52,7 +52,7 @@ class OnlineCityTest {
         assertTrue(site.refused(CityOrder.Build("house", a.first, a.second)).isNotEmpty())
 
         val busy = site.done(CityOrder.Build("archer", b.first, b.second))
-        assertEquals("Both builders are busy", busy.refused(CityOrder.Build("archer", c.first, c.second)))
+        assertEquals("All builders are busy", busy.refused(CityOrder.Build("archer", c.first, c.second)))
         // Walls need no builder.
         assertEquals(3, busy.done(CityOrder.Build("wall", c.first, c.second)).structures.size)
 
@@ -74,16 +74,16 @@ class OnlineCityTest {
         assertEquals(1, up.structures.first().level)
         assertTrue(up.refused(CityOrder.Upgrade(s.x, s.y)).contains("already"))
         assertTrue(up.refused(CityOrder.Sell(s.x, s.y)).contains("builders"))
-        val second = rich(up.later(CityRules.buildMs("archer", 2)))
+        val second = rich(up.later(CityRules.buildMs(up, "archer", 2)))
         assertEquals(2, second.structures.first().level)
         assertEquals("Upgrade the Keep to level 2 first", second.refused(CityOrder.Upgrade(s.x, s.y)))
 
         val stone = second.done(CityOrder.UpgradeKeep)
         assertEquals("The Keep is already being upgraded", stone.refused(CityOrder.UpgradeKeep))
-        val keep2 = rich(stone.later(CityRules.keepMs(1)))
+        val keep2 = rich(stone.later(CityRules.keepMs(stone)))
         assertEquals(2, keep2.keepLevel)
         assertEquals(2, CityRules.plan(keep2).keep.level)
-        val third = keep2.done(CityOrder.Upgrade(s.x, s.y)).later(CityRules.buildMs("archer", 3))
+        val third = keep2.done(CityOrder.Upgrade(s.x, s.y)).later(CityRules.buildMs(keep2, "archer", 3))
         assertEquals(3, third.structures.first().level)
         val doctrine = rich(third).done(CityOrder.Specialize(s.x, s.y, TowerSpecialization.POWER))
         assertEquals(TowerSpecialization.POWER, doctrine.structures.first().specialization)
@@ -93,7 +93,7 @@ class OnlineCityTest {
     @Test
     fun everythingCanBePaidFromAFullStore() {
         fun fits(c: Cost, keep: Int, what: String) =
-            assertTrue("$what costs $c", maxOf(c.gold, c.wood, c.stone) <= CityRules.storage(keep))
+            assertTrue("$what costs $c", maxOf(c.gold, c.wood, c.stone) <= 1000 * keep)
         for (t in Content.towers) {
             fits(t.cost, 1, t.id)
             t.upgradeCosts.forEachIndexed { i, c -> fits(c, i + 1, "${t.id} ${i + 2}") }
@@ -126,7 +126,7 @@ class OnlineCityTest {
     @Test
     fun incomeStopsAtTheStoreButLootMayOverfillIt() {
         val week = CityRules.newCity(3, start).later(7 * 24 * hour)
-        assertEquals(CityRules.storage(1), week.resources.gold)
+        assertEquals(CityRules.storage(week), week.resources.gold)
         val loot = week.copy(gold = 1500 * hour)
         assertEquals(1500, loot.later(hour).resources.gold)
     }
@@ -159,7 +159,13 @@ class OnlineCityTest {
         assertEquals(live.won, report.won)
         assertTrue("six archers hold wave 4", report.won)
         assertEquals(5, after.wave)
-        assertEquals(CityRules.raidCoins(4).toLong(), after.coins)
+        assertEquals(CityRules.raidCoins(open).toLong(), after.coins)
+        assertEquals(18, CityRules.raidCoins(open))
+        assertEquals(1, after.deeds.raidsWon)
+        assertEquals(1, after.deeds.bestStreak)
+        assertEquals(report.kills, after.deeds.kills)
+        assertTrue(after.deeds.kills > 0 && report.ticks > 0 && after.deeds.closestCall in 1..100)
+        assertEquals(1, after.heroRecord("Ann", start).joinedDay)
         assertEquals(open.resources.gold + report.gold, after.resources.gold)
         assertTrue(after.structures.sumOf { it.kills } > 0)
         assertNull(after.raid)
@@ -220,6 +226,60 @@ class OnlineCityTest {
         assertEquals("Unknown soldier", ready.refused(CityOrder.Recruit("dragon")))
         assertEquals("Unknown building", ready.refused(CityOrder.Build("casino", 3, 3)))
         assertTrue(ready.refused(CityOrder.Build("archer", -4, 99)).isNotEmpty())
+    }
+
+    @Test
+    fun everyWorldHasItsOwnNumbers() {
+        val rules = WorldRules(buildSpeed = 200, income = 150, raidCoins = 300, builders = 1, storage = 3000, plunder = 50, startGold = 2000, startCoins = 7)
+        val city = CityRules.newCity(77, start, rules)
+        val normal = CityRules.newCity(77, start)
+        assertEquals(2000, city.resources.gold)
+        assertEquals(7L, city.coins)
+        assertEquals(CityRules.perHour(normal).gold * 3 / 2, CityRules.perHour(city).gold)
+        assertEquals(CityRules.buildMs(normal, "archer", 3), 2 * CityRules.buildMs(city, "archer", 3))
+        assertEquals(3000, city.later(365 * 24 * hour).resources.gold)
+        val (a, b) = spots(city, 2)
+        val busy = city.done(CityOrder.Build("archer", a.first, a.second))
+        assertEquals("All builders are busy", busy.refused(CityOrder.Build("archer", b.first, b.second)))
+        val open = busy.later(minute / 2).done(CityOrder.StartRaid("raid-0006"))
+        val fled = open.done(CityOrder.EndRaid("raid-0006", emptyList(), retreat = true))
+        assertEquals(open.resources.gold - open.resources.gold / 2, fled.resources.gold)
+        assertEquals(1, fled.deeds.raidsLost)
+        // Nonsense from a form can't break a world.
+        val wild = WorldRules(0, -5, -1, 99, 0, 400, -1, -1, -1, -1, -3, 0, 99).sane()
+        assertTrue(wild.buildSpeed > 0 && wild.builders in 1..5 && wild.storage >= 1000 && wild.plunder <= 50 && wild.lateSpeed >= 100)
+        assertEquals(WorldRules(), WorldRules().sane())
+    }
+
+    @Test
+    fun latecomersCatchUpUntilTheirKeepIsStrong() {
+        val opened = start - 8 * WorldTime.DAY_MS
+        assertEquals(0, CityRules.newCity(77, start, WorldRules(), start - 6 * WorldTime.DAY_MS).fastKeep)
+        assertEquals(0, CityRules.newCity(77, start, WorldRules(lateAfterDays = 0), opened).fastKeep)
+        val late = CityRules.newCity(77, start, WorldRules(), opened)
+        val usual = CityRules.newCity(77, start)
+        assertTrue(late.hasFastStart)
+        assertEquals(4 * CityRules.perHour(usual).gold, CityRules.perHour(late).gold)
+        assertEquals(CityRules.keepMs(usual), 4 * CityRules.keepMs(late))
+        assertEquals(9, late.heroRecord("Ann", opened).joinedDay)
+        // The head start ends the moment the Keep is ready, however long nobody looks.
+        val almost = CityRules.grant(late.copy(keepLevel = 2), 3000, 3000, 3000).done(CityOrder.UpgradeKeep)
+        val ready = almost.keepJob!!.endsMs
+        assertFalse(CityRules.at(almost, ready).hasFastStart)
+        assertEquals(CityRules.at(CityRules.at(almost, ready), ready + hour), CityRules.at(almost, ready + hour))
+    }
+
+    @Test
+    fun theKeeperOfTheServerCanHelpAndPunish() {
+        val city = rich()
+        assertEquals(1000, CityRules.grant(city, gold = 100).resources.gold)
+        val fined = CityRules.grant(city.copy(coins = 30), gold = -5000, coins = -50)
+        assertEquals(0, fined.resources.gold)
+        assertEquals(0L, fined.coins)
+        val (x, y) = spots(city, 1).first()
+        val done = CityRules.finishWork(rich(city.done(CityOrder.Build("house", x, y))).done(CityOrder.UpgradeKeep))
+        assertTrue(done.jobs.isEmpty())
+        assertEquals(2, done.keepLevel)
     }
 
     @Test

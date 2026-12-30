@@ -7,6 +7,8 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.marian1x.agesofsiege.BuildConfig
+import com.marian1x.agesofsiege.core.Banned
 import com.marian1x.agesofsiege.core.BattleCmd
 import com.marian1x.agesofsiege.core.BattleEnd
 import com.marian1x.agesofsiege.core.BattleHash
@@ -19,6 +21,8 @@ import com.marian1x.agesofsiege.core.GameHello
 import com.marian1x.agesofsiege.core.GameInfo
 import com.marian1x.agesofsiege.core.GameWelcome
 import com.marian1x.agesofsiege.core.NetMsg
+import com.marian1x.agesofsiege.core.NoticeRead
+import com.marian1x.agesofsiege.core.Notices
 import com.marian1x.agesofsiege.core.PartyCreate
 import com.marian1x.agesofsiege.core.PartyInfo
 import com.marian1x.agesofsiege.core.PartyJoin
@@ -26,8 +30,10 @@ import com.marian1x.agesofsiege.core.PartyLeave
 import com.marian1x.agesofsiege.core.PartyLevel
 import com.marian1x.agesofsiege.core.PartyStart
 import com.marian1x.agesofsiege.core.PartyState
+import com.marian1x.agesofsiege.core.PlayerCard
 import com.marian1x.agesofsiege.core.RealmFormat
 import com.marian1x.agesofsiege.core.RealmStart
+import com.marian1x.agesofsiege.core.WorldsList
 import com.marian1x.agesofsiege.net.Connection
 import com.marian1x.agesofsiege.net.GameServerAccess
 
@@ -52,6 +58,10 @@ class PartySession(private val c: GameController, private val context: Context, 
     var cityRules = 0
         private set
 
+    /** The server's keeper shut this player out; the app stops calling. The reason is in [status]. */
+    var banned = false
+        private set
+
     private val main = Handler(Looper.getMainLooper())
     private var link: Connection? = null
     private var pendingJoin: String? = null
@@ -68,7 +78,7 @@ class PartySession(private val c: GameController, private val context: Context, 
     }
 
     private fun connect() {
-        if (state == State.CLOSED) return
+        if (state == State.CLOSED || banned) return
         state = State.CONNECTING
         GameServerAccess.connect(context) { result ->
             if (state == State.CLOSED) {
@@ -79,7 +89,13 @@ class PartySession(private val c: GameController, private val context: Context, 
                 val conn = Connection(socket, ::onMessage, ::onClosed)
                 link = conn
                 conn.start()
-                conn.send(GameHello(name, GameServerAccess.token(context), partyCode = party?.code ?: pendingJoin, realmSupported = true))
+                val p = c.profile
+                conn.send(
+                    GameHello(
+                        name, GameServerAccess.token(context), partyCode = party?.code ?: pendingJoin, realmSupported = true,
+                        card = PlayerCard(BuildConfig.VERSION_CODE, p.commanderRank, p.totalStars, p.battlesWon),
+                    ),
+                )
                 pendingJoin = null
             }.onFailure {
                 state = State.OFFLINE
@@ -117,6 +133,9 @@ class PartySession(private val c: GameController, private val context: Context, 
                 c.city?.onOnline()
             }
             is CityView -> c.city?.onView(msg)
+            is WorldsList -> c.city?.onWorlds(msg)
+            is Notices -> c.lettersArrived(msg.list)
+            is Banned -> onBanned(conn, msg)
             is PartyState -> {
                 if (c.city != null) {
                     // Visiting the online city: a party from earlier would pull this phone into its battle.
@@ -149,6 +168,25 @@ class PartySession(private val c: GameController, private val context: Context, 
         }
     }
 
+    private fun onBanned(conn: Connection, msg: Banned) {
+        banned = true
+        link = null
+        conn.close("banned")
+        state = State.OFFLINE
+        val hours = (msg.untilMs - msg.nowMs + 3_599_999L) / 3_600_000L
+        val end = when {
+            msg.untilMs == 0L -> "any more"
+            hours <= 1L -> "for another hour"
+            hours < 48L -> "for another $hours hours"
+            else -> "for another ${(hours + 23) / 24} days"
+        }
+        status = "You can't play online $end. Reason: ${msg.reason}"
+        c.mp?.onServerRealmMessage(this, NetMsg.Bye(status))
+        party = null
+        if (c.battle?.coop != null) c.onCoopPartyGone()
+        c.city?.onGone(status)
+    }
+
     fun tick(dt: Float) {
         val conn = link ?: return
         pingTimer -= dt
@@ -167,6 +205,10 @@ class PartySession(private val c: GameController, private val context: Context, 
         }
         conn.send(msg)
         return true
+    }
+
+    internal fun letterRead(id: Long) {
+        if (online) link?.send(NoticeRead(id))
     }
 
     internal fun sendCity(msg: NetMsg) {

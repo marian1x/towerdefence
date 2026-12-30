@@ -117,6 +117,13 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         applyModifiers()
     }
 
+    /** Shows the city of the season's winner the way it looks on the last day: as a megacity with the Ark's launch pad. */
+    fun showFinale(city: CityState) {
+        evolution = EvolutionState(era = Era.CYBERPUNK, keepLevel = city.keepLevel, arkStage = EvolutionContent.ARK_STAGES.size)
+        base.sync(city.toSave(), announce = false)
+        applyModifiers()
+    }
+
     fun updateSettings(s: CampaignSettings) {
         settings = s
         applyModifiers()

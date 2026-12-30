@@ -8,7 +8,7 @@ const MAX_HANDSHAKE_BYTES = 256;
 const MAX_ROOMS = 8;
 const HANDSHAKE_TIMEOUT_MS = 5000;
 
-export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 47823) {
+export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 47823, adminKey = null) {
     if (!KEY_PATTERN.test(hostKey ?? '')) {
         throw new Error('Set AGES_OF_SIEGE_HOST_KEY to a random 32–128 character key.');
     }
@@ -16,7 +16,11 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 478
     if (lobbyKey && !KEY_PATTERN.test(lobbyKey)) {
         throw new Error('Set AGES_OF_SIEGE_LOBBY_KEY to a random 32–128 character key.');
     }
+    if (adminKey && !KEY_PATTERN.test(adminKey)) {
+        throw new Error('Set AOS_ADMIN_KEY to a random 32–128 character key.');
+    }
     const secret = Buffer.from(hostKey);
+    const adminSecret = adminKey ? Buffer.from(adminKey) : null;
     const lobbySecret = lobbyKey ? Buffer.from(lobbyKey) : null;
     const lobby = createLobby(lobbyKey);
     const scores = createScores(scoresFile);
@@ -106,6 +110,15 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 478
                 }
                 return;
             }
+            if (command === 'ADMIN' && key === undefined) {
+                // The admin page of the game server on this machine; without a key nobody gets in.
+                if (!adminSecret || !matchesKey(code, adminSecret)) reject('admin-key');
+                else {
+                    clearTimeout(handshakeTimeout);
+                    scores.attach(socket, scores.manage);
+                }
+                return;
+            }
             if (!ROOM_PATTERN.test(code ?? '')) {
                 reject('invalid-request');
                 return;
@@ -159,6 +172,6 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 478
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const dataDir = process.env.STATE_DIRECTORY ?? process.env.AGES_OF_SIEGE_DATA ?? '.';
     const gamePort = Number(process.env.AOS_GAME_PORT ?? 47823);
-    const server = createRelay(process.env.AGES_OF_SIEGE_HOST_KEY, process.env.AGES_OF_SIEGE_LOBBY_KEY, `${dataDir}/scores.json`, gamePort);
+    const server = createRelay(process.env.AGES_OF_SIEGE_HOST_KEY, process.env.AGES_OF_SIEGE_LOBBY_KEY, `${dataDir}/scores.json`, gamePort, process.env.AOS_ADMIN_KEY);
     server.listen(47822, '127.0.0.1', () => console.log('Game relay listening on 127.0.0.1:47822'));
 }

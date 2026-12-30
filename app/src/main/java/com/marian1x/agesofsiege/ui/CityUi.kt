@@ -2,6 +2,7 @@ package com.marian1x.agesofsiege.ui
 
 import android.graphics.Paint
 import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +33,12 @@ import com.marian1x.agesofsiege.core.CityReport
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Content
+import com.marian1x.agesofsiege.core.Notice
+import com.marian1x.agesofsiege.core.NoticeKind
 import com.marian1x.agesofsiege.core.StructureKind
+import com.marian1x.agesofsiege.core.WorldInfo
+import com.marian1x.agesofsiege.core.WorldPhase
+import com.marian1x.agesofsiege.core.WorldTime
 import com.marian1x.agesofsiege.game.CityPlay
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.Overlay
@@ -56,13 +62,13 @@ private fun nameOf(defId: String) = if (Content.isTower(defId)) Content.tower(de
 private fun jobName(city: CityState, job: CityJob): String =
     if (job.isKeep) "Keep" else city.structures.firstOrNull { it.x == job.x && it.y == job.y }?.let { nameOf(it.defId) } ?: "Building"
 
-/** Before the city is on screen: connecting, or the reason why it can't be shown. */
+/** Before the city is on screen: connecting, choosing a world, or the reason why there is nothing to show. */
 @Composable
 internal fun CityGateDialog(c: GameController) {
     val context = LocalContext.current
     GameDialog("Online City", width = 440, onClose = c::leaveCity) {
         GameText(
-            "One city, always growing: it earns and builds on the server while you are away, and every raid is checked there.",
+            "Your city earns and builds on the server while you are away. Every world has its own cities and its own end.",
             color = Color.White, fontSize = 14.sp, lineHeight = 19.sp,
         )
         Spacer(Modifier.height(12.dp))
@@ -79,13 +85,80 @@ internal fun CityGateDialog(c: GameController) {
             }
         } else {
             val problem = play?.issue
-            GameText(
+            val worlds = play?.worlds?.takeIf { play.worldId == null && play.online }
+            if (problem != null || worlds == null) GameText(
                 problem ?: if (play?.online == true) "Opening the city gates…" else play?.status.orEmpty(),
                 color = if (problem != null) Color(0xFFFFB070) else GoldLight, fontSize = 14.sp, lineHeight = 18.sp,
             )
+            if (worlds != null) {
+                if (problem != null) Spacer(Modifier.height(8.dp))
+                if (worlds.isEmpty()) GameText("No world is open at the moment. Please come back later.", color = GoldLight, fontSize = 14.sp)
+                for (w in worlds) WorldRow(play, w)
+            }
             Spacer(Modifier.height(12.dp))
             MenuButton("BACK", Modifier.fillMaxWidth(), icon = GameIcon.BACK, onClick = c::leaveCity)
         }
+    }
+}
+
+/** One online world: what it is like, and the way in. */
+@Composable
+private fun WorldRow(play: CityPlay, w: WorldInfo) {
+    val now = play.nowMs
+    val ended = w.phase == WorldPhase.ENDED
+    val mine = w.myKeep > 0 && !ended
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp).tray(PanelCardBg, 11.dp, rim = if (mine) Gold else PanelBorderSoft).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            GameText(w.name, fontFamily = GameFont, fontSize = 17.sp, color = if (mine) GoldLight else Color.White, maxLines = 1)
+            val rulers = if (w.players == 1) "1 ruler" else "${w.players} rulers"
+            GameText(
+                when {
+                    ended -> "The season is over · $rulers"
+                    w.startMs > now -> "Opens in ${duration(w.startMs - now)}"
+                    else -> "Day ${WorldTime.day(w.startMs, now)} · $rulers"
+                },
+                color = TextDim, fontSize = 12.sp,
+            )
+            val note = when {
+                ended -> null
+                mine -> "Your Keep: level ${w.myKeep}"
+                w.startMs > now -> null
+                w.phase == WorldPhase.LOCKED -> "Closed for a moment"
+                !w.open -> "Full at the moment"
+                w.fastStart -> "Newcomers get a head start"
+                else -> null
+            }
+            if (note != null) GameText(note, color = if (mine) GoldLight else if (w.fastStart && w.open) Success else Color(0xFFFFB070), fontSize = 12.sp)
+            if (w.message.isNotBlank() && !ended) GameText(w.message, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 3)
+        }
+        if (play.canEnter(w)) {
+            Spacer(Modifier.width(10.dp))
+            MenuButton(if (ended) "WATCH THE END" else if (mine) "ENTER" else "JOIN", primary = !ended) { play.enter(w) }
+        }
+    }
+}
+
+/** A letter from the keeper of the game server. */
+@Composable
+internal fun LetterDialog(letter: Notice, onRead: () -> Unit) {
+    BackHandler(onBack = onRead)
+    val (title, icon, color) = when (letter.kind) {
+        NoticeKind.NEWS -> Triple("A letter for you", GameIcon.SCROLL, GoldLight)
+        NoticeKind.GIFT -> Triple("A gift for you", GameIcon.CROWN, GoldLight)
+        NoticeKind.WARNING -> Triple("A warning", GameIcon.SHIELD, Color(0xFFFFB070))
+        NoticeKind.PENALTY -> Triple("A penalty", GameIcon.SKULL, Color(0xFFFF9A8A))
+    }
+    GameDialog(title, width = 400, onClose = onRead) {
+        Row(verticalAlignment = Alignment.Top) {
+            VectorIcon(icon, color = color, size = 24.dp)
+            Spacer(Modifier.width(10.dp))
+            GameText(letter.text, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        MenuButton("OK", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK, onClick = onRead)
     }
 }
 
@@ -97,7 +170,15 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
     if (!play.calm) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val income = CityRules.perHour(city)
-        val store = CityRules.storage(city.keepLevel)
+        if (play.message.isNotBlank() || play.locked) Box(
+            Modifier.widthIn(max = 260.dp).tray(PanelCardBg, 9.dp, rim = if (play.locked) Color(0xFFFFB070) else PanelBorderSoft).padding(horizontal = 9.dp, vertical = 4.dp),
+        ) {
+            GameText(
+                play.message.ifBlank { "Closed for a moment: you can look, but not build." },
+                color = if (play.locked) Color(0xFFFFB070) else Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 3,
+            )
+        }
+        val store = CityRules.storage(city)
         val have = city.resources
         val full = maxOf(have.gold, have.wood, have.stone) >= store
         Row(
@@ -117,7 +198,10 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(5.dp))
             GameText("${city.coins} coins", fontFamily = GameFont, color = GoldLight, fontSize = 13.sp)
         }
-        for (i in 0 until CityRules.BUILDERS) {
+        if (city.hasFastStart) Box(Modifier.tray(PanelCardBg, 9.dp, rim = Success).padding(horizontal = 9.dp, vertical = 4.dp)) {
+            GameText("Head start: ${times(city.rules.lateSpeed)} faster until Keep level ${city.fastKeep}", color = Success, fontSize = 11.sp)
+        }
+        for (i in 0 until city.rules.builders) {
             val job = city.jobs.sortedBy { it.endsMs }.getOrNull(i)
             Column(Modifier.width(172.dp).tray(PanelCardBg, 9.dp, rim = PanelBorderSoft).padding(horizontal = 9.dp, vertical = 4.dp)) {
                 if (job == null) GameText("Builder ${i + 1} is free", color = Success, fontSize = 11.sp) else {
@@ -137,6 +221,9 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
     }
 }
 
+/** 400 percent -> "4×", 250 -> "2.5×". */
+private fun times(percent: Int): String = (if (percent % 100 == 0) "${percent / 100}" else "${percent / 10 / 10f}") + "×"
+
 private fun progress(job: CityJob, now: Long): Float =
     ((now - job.startMs).toFloat() / (job.endsMs - job.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
 
@@ -154,9 +241,9 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(9.dp))
                 VectorIcon(GameIcon.CROWN, color = GoldLight, size = 13.dp)
                 Spacer(Modifier.width(3.dp))
-                GameText("+${CityRules.raidCoins(city.wave)}", color = GoldLight, fontSize = 12.sp)
+                GameText("+${CityRules.raidCoins(city)}", color = GoldLight, fontSize = 12.sp)
                 Spacer(Modifier.width(9.dp))
-                val ready = play.online && !play.waiting
+                val ready = play.online && !play.waiting && !play.locked
                 Box(
                     Modifier.raised(if (ready) Face.Green else Face.Grey, 9.dp, 2.5.dp)
                         .clickable(enabled = ready) { UiSound.click(); c.startCityRaid() }
@@ -225,7 +312,7 @@ internal fun CityKeepDialog(c: GameController) {
     val level = city.keepLevel
     GameDialog("The Keep · level $level", width = 440, onClose = { c.hud.overlay = Overlay.NONE }) {
         val cost = CityRules.keepCost(level)
-        KeepRow("Store of each resource", CityRules.storage(level), CityRules.storage(level + 1), cost != null)
+        KeepRow("Store of each resource", CityRules.storage(city), CityRules.storage(city, level + 1), cost != null)
         KeepRow("Buildings and towers", CityRules.maxBuildings(level), CityRules.maxBuildings(level + 1), cost != null)
         KeepRow("Walls", CityRules.maxWalls(level), CityRules.maxWalls(level + 1), cost != null)
         KeepRow("Highest building level", CityRules.maxLevel(level), CityRules.maxLevel(level + 1), cost != null)
@@ -241,21 +328,21 @@ internal fun CityKeepDialog(c: GameController) {
             else -> {
                 val have = city.resources
                 val enough = have.gold >= cost.gold && have.wood >= cost.wood && have.stone >= cost.stone
-                val free = city.jobs.size < CityRules.BUILDERS
+                val free = city.jobs.size < city.rules.builders
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CostRow(cost, enough, fontSize = 14)
-                    GameText(duration(CityRules.keepMs(level)), color = TextDim, fontSize = 13.sp)
+                    GameText(duration(CityRules.keepMs(city)), color = TextDim, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 MenuButton(
-                    if (free) "UPGRADE THE KEEP" else "BOTH BUILDERS ARE BUSY", Modifier.fillMaxWidth(),
-                    primary = true, enabled = enough && free && play.online, icon = GameIcon.CASTLE, onClick = c::upgradeCityKeep,
+                    if (free) "UPGRADE THE KEEP" else "ALL BUILDERS ARE BUSY", Modifier.fillMaxWidth(),
+                    primary = true, enabled = enough && free && play.online && !play.locked, icon = GameIcon.CASTLE, onClick = c::upgradeCityKeep,
                 )
             }
         }
         Spacer(Modifier.height(8.dp))
         GameText(
-            "Day ${(play.nowMs - play.worldStartMs).coerceAtLeast(0L) / 86_400_000L + 1} of this world",
+            "Day ${WorldTime.day(play.worldStartMs, play.nowMs)} of ${play.worldName}",
             color = TextDim, fontSize = 11.sp,
         )
     }
@@ -302,7 +389,7 @@ internal fun CityActions(c: GameController, s: SelectedInfo) {
         if (up != null) {
             val hud = c.hud
             val ok = hud.gold >= up.gold && hud.wood >= up.wood && hud.stone >= up.stone &&
-                s.level < CityRules.maxLevel(city.keepLevel) && city.jobs.size < CityRules.BUILDERS
+                s.level < CityRules.maxLevel(city.keepLevel) && city.jobs.size < city.rules.builders
             ActionButton("LVL ${s.level + 1}", up, ok, Face.Green, Modifier.weight(1f)) { c.upgradeSelected() }
         }
         ActionButton("SELL", s.refund, true, Face.Red, Modifier.weight(1f)) { c.sellSelected() }
@@ -310,7 +397,7 @@ internal fun CityActions(c: GameController, s: SelectedInfo) {
     if (s.upgradeCost != null) {
         val blocked = s.level >= CityRules.maxLevel(city.keepLevel)
         GameText(
-            if (blocked) "Needs Keep level ${s.level}" else "Takes ${duration(CityRules.buildMs(s.defId, s.level + 1))}",
+            if (blocked) "Needs Keep level ${s.level}" else "Takes ${duration(CityRules.buildMs(city, s.defId, s.level + 1))}",
             color = if (blocked) Color(0xFFFFB070) else TextDim, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp),
         )
     }
@@ -320,7 +407,7 @@ internal fun CityActions(c: GameController, s: SelectedInfo) {
 @Composable
 internal fun CityMenu(c: GameController, play: CityPlay) {
     val raid = play.raid
-    GameDialog(if (raid != null) "Raid ${raid.wave}" else "Online City", width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
+    GameDialog(if (raid != null) "Raid ${raid.wave}" else play.worldName.ifBlank { "Online City" }, width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
         QuickAudioStrip(c)
         Spacer(Modifier.height(10.dp))
         MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }
@@ -331,12 +418,16 @@ internal fun CityMenu(c: GameController, play: CityPlay) {
         }
         Spacer(Modifier.height(8.dp))
         if (raid != null) {
-            GameText("Giving up counts as a lost raid: the raiders take a tenth of your store.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+            GameText("Giving up counts as a lost raid: the raiders take ${play.city?.rules?.plunder ?: 10}% of your store.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(6.dp))
             MenuButton("GIVE UP THE RAID", Modifier.fillMaxWidth(), danger = true, onClick = c::retreatFromRaid)
         } else {
             GameText("Your city keeps earning and building while you are away.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(6.dp))
+            if ((play.worlds?.size ?: 0) > 1) {
+                MenuButton("OTHER WORLDS", Modifier.fillMaxWidth(), icon = GameIcon.COMPASS) { play.chooseAgain() }
+                Spacer(Modifier.height(8.dp))
+            }
             MenuButton("LEAVE THE CITY", Modifier.fillMaxWidth(), icon = GameIcon.BACK, onClick = c::leaveCity)
         }
     }

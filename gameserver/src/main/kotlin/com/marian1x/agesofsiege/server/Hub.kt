@@ -1,6 +1,7 @@
 package com.marian1x.agesofsiege.server
 
 import com.marian1x.agesofsiege.core.BaseGame
+import com.marian1x.agesofsiege.core.Banned
 import com.marian1x.agesofsiege.core.BattleCmd
 import com.marian1x.agesofsiege.core.BattleEnd
 import com.marian1x.agesofsiege.core.BattleHash
@@ -10,6 +11,7 @@ import com.marian1x.agesofsiege.core.BattleStart
 import com.marian1x.agesofsiege.core.CityDo
 import com.marian1x.agesofsiege.core.CityRead
 import com.marian1x.agesofsiege.core.CityRules
+import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.CommandResult
 import com.marian1x.agesofsiege.core.GameHello
 import com.marian1x.agesofsiege.core.GameInfo
@@ -18,6 +20,8 @@ import com.marian1x.agesofsiege.core.Levels
 import com.marian1x.agesofsiege.core.Lockstep
 import com.marian1x.agesofsiege.core.MatchRules
 import com.marian1x.agesofsiege.core.NetMsg
+import com.marian1x.agesofsiege.core.NoticeRead
+import com.marian1x.agesofsiege.core.Notices
 import com.marian1x.agesofsiege.core.Outcome
 import com.marian1x.agesofsiege.core.PartyCreate
 import com.marian1x.agesofsiege.core.PartyInfo
@@ -31,6 +35,7 @@ import com.marian1x.agesofsiege.core.PartyState
 import com.marian1x.agesofsiege.core.PlayerResult
 import com.marian1x.agesofsiege.core.RealmFormat
 import com.marian1x.agesofsiege.core.SlotCommand
+import com.marian1x.agesofsiege.core.WorldsRead
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -49,6 +54,7 @@ class Hub(
     private val world: WorldService? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    internal var metrics: Metrics? = null
     private val random = SecureRandom()
 
     private class Session(val client: Client) {
@@ -58,6 +64,11 @@ class Hub(
         var realmSupported = false
         /** Hash of the phone's private token: the key of this player's online city. */
         var owner: String? = null
+        var since = 0L
+        /** The world this player looked at last, "" = none in this session. */
+        var worldId = ""
+        /** The app understands letters from the server's keeper. */
+        var letters = false
     }
 
     class Member(val playerId: String, var name: String, var slot: Int) {
@@ -108,6 +119,7 @@ class Hub(
     fun disconnected(client: Client) {
         val s = sessions.remove(client) ?: return
         val id = s.playerId ?: return
+        gone(s)
         val party = partyOf[id] ?: return
         val m = party.members.firstOrNull { it.session === s } ?: return
         m.session = null
@@ -126,6 +138,12 @@ class Hub(
         }
     }
 
+    private fun gone(s: Session) {
+        val played = now() - s.since
+        s.owner?.let { players.left(it, played) }
+        metrics?.left(played)
+    }
+
     fun message(client: Client, msg: NetMsg) {
         val s = sessions[client] ?: return
         s.lastHeard = now()
@@ -138,10 +156,16 @@ class Hub(
         val me = party?.members?.firstOrNull { it.playerId == id }
         when (msg) {
             is NetMsg.Ping -> Unit
-            is CityRead, is CityDo -> {
-                val owner = s.owner ?: return
-                world?.request(owner, s.name, msg as? CityDo, client::send)
+            is CityRead -> {
+                s.worldId = msg.worldId
+                world?.request(s.owner ?: return, s.name, msg.worldId, null, client::send)
             }
+            is CityDo -> {
+                s.worldId = msg.worldId
+                world?.request(s.owner ?: return, s.name, msg.worldId, msg, client::send)
+            }
+            is WorldsRead -> world?.list(s.owner ?: return, client::send)
+            is NoticeRead -> players.read(s.owner ?: return, msg.id)
             is PartyCreate -> {
                 if (msg.realmFormat != null && !s.realmSupported) return client.send(GameInfo("Update the app to play Realm", true))
                 if (msg.realmFormat == null && Levels.get(msg.levelId) == null) {
@@ -204,9 +228,13 @@ class Hub(
             return
         }
         if (msg.token.length !in 16..128) return s.client.close("token")
-        val name = msg.name.trim().filter { it >= ' ' }.take(18).ifBlank { "Commander" }
         val owner = hash(msg.token)
-        val id = players.idFor(owner, name)
+        val new = players.get(owner) == null
+        val record = players.arrived(owner, msg.name.trim().filter { it >= ' ' }.take(18).ifBlank { "Commander" }, msg.card)
+        val name = record.shownName
+        val id = record.id
+        players.banOf(owner)?.let { return dismiss(s.client, it) }
+        metrics?.arrived(owner, new)
         val party = partyOf[id]
         if (party?.realmFormat != null && !msg.realmSupported) {
             s.client.send(GameInfo("Update the app to rejoin your Realm party", true))
@@ -217,13 +245,17 @@ class Hub(
         // One connection per player: the newest wins.
         sessions.values.firstOrNull { it !== s && it.playerId == id }?.let {
             sessions.remove(it.client)
+            gone(it)
             it.client.send(GameInfo("You connected from another device.", true))
             it.client.close("replaced")
         }
         s.playerId = id
         s.name = name
         s.owner = owner
+        s.since = now()
+        s.letters = msg.card != null
         s.client.send(GameWelcome(id, realmSupported = true, cityRules = if (world != null) CityRules.VERSION else 0))
+        deliver(s)
         val m = party?.members?.firstOrNull { it.playerId == id && !it.left }
         if (party != null && m != null) {
             m.name = name
@@ -232,6 +264,52 @@ class Hub(
             s.client.send(PartyState(null))
             msg.partyCode?.let { message(s.client, PartyJoin(it)) }
         }
+    }
+
+    private fun dismiss(client: Client, ban: Ban) {
+        val end = if (ban.untilMs == 0L) "for good" else "for another ${((ban.untilMs - now()) / 3_600_000L).coerceAtLeast(0L).let { if (it >= 48) "${it / 24} days" else "${it + 1} hours" }}"
+        client.send(GameInfo("You can't play online $end: ${ban.reason}", true)) // apps that don't know Banned yet
+        client.send(Banned(ban.reason, ban.untilMs, now()))
+        client.close("banned")
+    }
+
+    private fun deliver(s: Session) {
+        val letters = s.owner?.let(players::get)?.notices.orEmpty()
+        if (letters.isEmpty()) return
+        if (s.letters) s.client.send(Notices(letters)) else s.client.send(GameInfo(letters.last().text))
+    }
+
+    // ------------------------------------------------------------ the server's keeper
+
+    class Online(val playerId: String, val name: String, val since: Long, val worldId: String, val party: String?)
+
+    fun online(): List<Online> = sessions.values.mapNotNull { s -> s.playerId?.let { Online(it, s.name, s.since, s.worldId, partyOf[it]?.code) } }
+
+    private fun sessionOf(owner: String) = sessions.values.firstOrNull { it.owner == owner }
+
+    /** Shows a player something they didn't ask for; a city only if they are looking at that world. */
+    fun push(owner: String, msg: NetMsg) {
+        val s = sessionOf(owner) ?: return
+        if (msg is CityView && msg.worldId != s.worldId) return
+        s.client.send(msg)
+    }
+
+    /** Brings new letters to a player who is online; the others get them at the next visit. */
+    fun deliver(owner: String) {
+        sessionOf(owner)?.let(::deliver)
+    }
+
+    /** Ends the connection: with the reason if the player is banned, otherwise the app simply comes back. */
+    fun kick(owner: String): Boolean {
+        val s = sessionOf(owner) ?: return false
+        val ban = players.banOf(owner)
+        if (ban != null) dismiss(s.client, ban) else s.client.close("kicked")
+        return true
+    }
+
+    /** The keeper gave a player a new name. */
+    fun renamed(owner: String, name: String) {
+        sessionOf(owner)?.name = name
     }
 
     private fun hash(token: String): String =
@@ -323,6 +401,7 @@ class Hub(
             p.phase = PartyPhase.BATTLE
             broadcastState(p)
             for (m in active) realm.attach(m.slot)
+            metrics?.coopBattle()
             log("party ${p.code} started Realm ${format.label} with ${active.size} players")
             return
         }
@@ -332,6 +411,7 @@ class Hub(
         p.phase = PartyPhase.BATTLE
         broadcastState(p)
         for (m in active) (m.session as? Session)?.client?.send(BattleStart(b.id, seed, p.levelId, names, m.slot))
+        metrics?.coopBattle()
         log("party ${p.code} battle ${p.levelId} with ${names.joinToString()}")
     }
 
@@ -393,6 +473,7 @@ class Hub(
     /** Called every couple of seconds: pings, silent connections, abandoned parties. */
     fun housekeeping() {
         val t = now()
+        metrics?.online(sessions.values.count { it.playerId != null })
         for ((client, s) in sessions.toList()) {
             if (t - s.lastHeard > 20_000) client.close("timeout") else client.send(NetMsg.Ping)
         }

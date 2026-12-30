@@ -5,8 +5,12 @@ After=network.target
 [Service]
 # The Node relay forwards "AOS1 GAME" connections from friends to this port on loopback.
 Environment=AOS_GAME_PORT=47823
-# Online Evolution: one city per player, kept in world-<id>. A new id starts an empty world; the old one stays on disk.
+# Online worlds, kept in world-<id>. This names the first one; more are made on the keeper's page.
 Environment=AOS_WORLD_ID=1
+# The keeper's page on loopback; nginx shows it at /towerdefense/ (ages-of-siege-admin.nginx.conf).
+Environment=AOS_ADMIN_PORT=47824
+# AOS_ADMIN_KEY, shared with the relay: lets the page manage the leaderboards.
+EnvironmentFile=-/etc/ages-of-siege/admin.env
 Environment="JAVA_OPTS=-Xmx384m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
 ExecStart=/opt/ages-of-siege-game/bin/ages-of-siege-game
 Restart=on-failure

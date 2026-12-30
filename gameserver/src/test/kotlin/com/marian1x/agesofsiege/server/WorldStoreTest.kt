@@ -181,7 +181,7 @@ class WorldStoreTest {
         hub.message(phone, GameHello("Tester", "stable-token-for-world-test"))
         assertEquals(CityRules.VERSION, (next() as GameWelcome).cityRules)
         next() // party status
-        hub.message(phone, NetCodec.decode(NetCodec.encode(CityRead)))
+        hub.message(phone, NetCodec.decode(NetCodec.encode(CityRead())))
         val view = next() as CityView
         assertEquals(1, view.city!!.keepLevel)
         hub.message(phone, NetCodec.decode(NetCodec.encode(CityDo("request-1", build(view)))))

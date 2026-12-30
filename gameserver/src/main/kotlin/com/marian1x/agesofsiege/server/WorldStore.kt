@@ -1,11 +1,10 @@
 package com.marian1x.agesofsiege.server
 
-import com.marian1x.agesofsiege.core.CityDo
-import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
-import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.Item
-import com.marian1x.agesofsiege.core.NetMsg
+import com.marian1x.agesofsiege.core.SeasonFinale
+import com.marian1x.agesofsiege.core.WorldPhase
+import com.marian1x.agesofsiege.core.WorldRules
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -18,10 +17,6 @@ import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
 import java.nio.file.StandardOpenOption.WRITE
-import java.security.SecureRandom
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 
 /** Everything one player owns in an online world. */
@@ -34,6 +29,29 @@ internal data class Account(
     val items: List<Item> = emptyList(),
     /** The latest orders carried out: a phone that asks again after a lost answer must not pay twice. */
     val recent: List<String> = emptyList(),
+    /** Left out of the ranking and of the chronicle by the server's keeper. */
+    val hidden: Boolean = false,
+    /** Raids that were over sooner than the game can play them: the sign of a changed app. */
+    val suspicious: Int = 0,
+)
+
+/** What makes a world different from the others. Changed by the server's keeper only. */
+@Serializable
+internal data class WorldMeta(
+    val name: String,
+    val phase: WorldPhase = WorldPhase.OPEN,
+    /** When the world opens or opened its gates. */
+    val startMs: Long,
+    val endedMs: Long = 0,
+    /** Shown to everybody in this world. */
+    val message: String = "",
+    val maxPlayers: Int = 1000,
+    /** New rulers are welcome. */
+    val open: Boolean = true,
+    val rules: WorldRules = WorldRules(),
+    val finale: SeasonFinale? = null,
+    /** The winner's city as it stood on the last day. */
+    val finaleCity: CityState? = null,
 )
 
 /**
@@ -52,12 +70,19 @@ internal class WorldStore(
     val id: String,
     now: Long = System.currentTimeMillis(),
     private val linesPerJournal: Int = 2000,
+    /** Settings of a world that doesn't exist yet. */
+    fresh: WorldMeta? = null,
 ) : AutoCloseable {
     @Serializable
-    private data class Snapshot(val world: String, val startMs: Long, val seq: Long, val accounts: List<Account>)
+    private data class Snapshot(val world: String, val startMs: Long, val seq: Long, val accounts: List<Account>, val meta: WorldMeta? = null)
 
     @Serializable
-    private data class Line(val seq: Long, val accounts: List<Account>)
+    private data class Line(
+        val seq: Long,
+        val accounts: List<Account> = emptyList(),
+        val removed: List<String> = emptyList(),
+        val meta: WorldMeta? = null,
+    )
 
     companion object {
         private val SNAPSHOT = Regex("snapshot-(\\d{12})\\.json")
@@ -82,10 +107,12 @@ internal class WorldStore(
     private var journal: FileChannel? = null
     private var broken = false
 
-    /** When this world opened its gates. */
-    var startMs = now
+    var meta = fresh ?: WorldMeta(name = "World $id", startMs = now)
         private set
+    /** When this world opened its gates. */
+    val startMs get() = meta.startMs
     val size get() = accounts.size
+    val all: Collection<Account> get() = accounts.values
 
     init {
         Files.createDirectories(directory)
@@ -97,7 +124,7 @@ internal class WorldStore(
             val snapshot = snapshots.asReversed().firstNotNullOfOrNull { (_, path) -> readSnapshot(path) }
                 ?: throw IOException("World $id has no readable snapshot")
             if (snapshot.world != id) throw IOException("This folder belongs to world ${snapshot.world}")
-            startMs = snapshot.startMs
+            meta = snapshot.meta ?: WorldMeta(name = "World $id", startMs = snapshot.startMs)
             seq = snapshot.seq
             snapshotSeq = snapshot.seq
             snapshot.accounts.forEach(::put)
@@ -109,14 +136,18 @@ internal class WorldStore(
     fun account(owner: String): Account? = accounts[owner]
 
     /** Stores the new state of these accounts: all of them or, if anything fails, none. */
-    fun commit(vararg changed: Account) {
+    fun commit(vararg changed: Account) = commit(changed.asList())
+
+    /** The same, together with accounts to delete and new settings of the world. */
+    fun commit(changed: List<Account>, removed: List<String> = emptyList(), newMeta: WorldMeta? = null) {
         if (broken) throw IOException("World $id can't be written")
-        require(changed.isNotEmpty() && changed.distinctBy { it.owner }.size == changed.size) { "One new state per account" }
-        checkItems(changed.asList())
+        require(changed.isNotEmpty() || removed.isNotEmpty() || newMeta != null) { "Nothing to store" }
+        require((changed.map { it.owner } + removed).let { it.toSet().size == it.size }) { "One new state per account" }
+        checkItems(changed, removed)
         val out = journal ?: throw IOException("World $id is closed")
         val before = out.size()
         try {
-            val bytes = ByteBuffer.wrap(seal(json.encodeToString(Line(seq + 1, changed.asList()))).toByteArray())
+            val bytes = ByteBuffer.wrap(seal(json.encodeToString(Line(seq + 1, changed, removed, newMeta))).toByteArray())
             out.position(before)
             while (bytes.hasRemaining()) out.write(bytes)
             out.force(false)
@@ -126,7 +157,7 @@ internal class WorldStore(
             throw t
         }
         seq++
-        changed.forEach(::put)
+        apply(changed, removed, newMeta)
         if (seq - snapshotSeq >= linesPerJournal) {
             // The change itself is safe: a full disk here only means a longer journal.
             runCatching { startGeneration() }.onFailure { System.err.println("World $id snapshot failed: $it") }
@@ -138,6 +169,12 @@ internal class WorldStore(
         journal = null
     }
 
+    private fun apply(changed: List<Account>, removed: List<String>, newMeta: WorldMeta?) {
+        for (owner in removed) accounts.remove(owner)?.items?.forEach { if (itemOwner[it.id] == owner) itemOwner.remove(it.id) }
+        changed.forEach(::put)
+        if (newMeta != null) meta = newMeta
+    }
+
     private fun put(a: Account) {
         accounts[a.owner]?.items?.forEach { if (itemOwner[it.id] == a.owner) itemOwner.remove(it.id) }
         accounts[a.owner] = a
@@ -145,8 +182,8 @@ internal class WorldStore(
     }
 
     /** An item can never be in two hands. */
-    private fun checkItems(changed: List<Account>) {
-        val owners = changed.mapTo(HashSet()) { it.owner }
+    private fun checkItems(changed: List<Account>, removed: List<String>) {
+        val owners = changed.mapTo(HashSet(removed)) { it.owner }
         val seen = HashSet<Long>()
         for (a in changed) for (item in a.items) {
             val holder = itemOwner[item.id]
@@ -170,8 +207,8 @@ internal class WorldStore(
             val line = json.decodeFromString<Line>(text)
             if (line.seq <= seq) continue
             if (line.seq != seq + 1) throw IOException("Journal ${path.fileName} misses change ${seq + 1}")
-            checkItems(line.accounts)
-            line.accounts.forEach(::put)
+            checkItems(line.accounts, line.removed)
+            apply(line.accounts, line.removed, line.meta)
             seq = line.seq
         }
     }
@@ -184,7 +221,7 @@ internal class WorldStore(
         if (snapshots.none { it.first == seq && readSnapshot(it.second) != null }) {
             val temp = directory.resolve("snapshot.tmp")
             FileChannel.open(temp, CREATE, WRITE, TRUNCATE_EXISTING).use { out ->
-                val bytes = ByteBuffer.wrap(seal(json.encodeToString(Snapshot(id, startMs, seq, accounts.values.toList()))).toByteArray())
+                val bytes = ByteBuffer.wrap(seal(json.encodeToString(Snapshot(id, startMs, seq, accounts.values.toList(), meta))).toByteArray())
                 while (bytes.hasRemaining()) out.write(bytes)
                 out.force(true)
             }
@@ -204,47 +241,5 @@ internal class WorldStore(
     /** Makes new file names survive a power cut (Linux; Windows can't and doesn't need to). */
     private fun syncDirectory() {
         runCatching { FileChannel.open(directory, READ).use { it.force(true) } }
-    }
-}
-
-/** Answers phones about their cities. One bounded worker thread keeps the disk and battle replays off the game loop. */
-class WorldService internal constructor(private val store: WorldStore, private val clock: () -> Long = System::currentTimeMillis) {
-    private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(256)) { job ->
-        Thread(job, "world-writer").apply { isDaemon = true }
-    }
-    private val random = SecureRandom()
-
-    internal fun request(owner: String, name: String, order: CityDo?, reply: (NetMsg) -> Unit) {
-        val accepted = runCatching {
-            worker.execute {
-                val answer = runCatching { answer(owner, name, order) }.getOrElse {
-                    System.err.println("World ${store.id}: $it")
-                    unavailable(order, "The online world can't answer right now")
-                }
-                reply(answer)
-            }
-        }
-        if (accepted.isFailure) reply(unavailable(order, "The online world is busy. Please try again."))
-    }
-
-    private fun unavailable(order: CityDo?, why: String) =
-        CityView(store.id, clock(), store.startMs, requestId = order?.requestId, error = why)
-
-    /** Carries out [order] (null = just look) and describes the city afterwards. */
-    internal fun answer(owner: String, name: String, order: CityDo?): CityView {
-        val account = store.account(owner)
-            ?: Account(owner, name, CityRules.newCity(random.nextInt(0x1000000).toLong(), clock())).also { store.commit(it) }
-        // The clock may be set back; a city never goes back in time.
-        val now = maxOf(clock(), account.city.updatedMs)
-        val city = CityRules.at(account.city, now)
-        fun view(c: CityState, a: Account, error: String? = null) =
-            CityView(store.id, now, store.startMs, c, a.items, order?.requestId, error)
-        if (order == null || order.requestId in account.recent) return view(city, account)
-        if (order.requestId.length !in 8..64) return view(city, account, "Invalid request")
-        val outcome = CityRules.order(city, order.order)
-        if (outcome.error != null) return view(city, account, outcome.error)
-        val updated = account.copy(name = name, city = outcome.city, recent = (account.recent + order.requestId).takeLast(64))
-        store.commit(updated)
-        return view(updated.city, updated)
     }
 }

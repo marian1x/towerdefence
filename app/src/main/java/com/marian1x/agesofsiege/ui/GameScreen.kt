@@ -198,6 +198,7 @@ fun GameScreen(c: GameController) {
                 play.report?.let { if (hud.overlay == Overlay.NONE) CityReportDialog(play, it) }
             }
         }
+        c.letters.firstOrNull()?.let { if (c.canReadLetters) LetterDialog(it) { c.letterRead(it) } }
         if (hud.screen != Screen.MENU) {
             WaitingForFriend(c)
             if (hud.screen == Screen.GAME) CoopWaiting(c)

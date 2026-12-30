@@ -83,6 +83,7 @@ data class GameHello(
     val protocol: Int = MatchRules.PROTOCOL,
     val partyCode: String? = null,
     val realmSupported: Boolean = false,
+    val card: PlayerCard? = null,
 ) : NetMsg()
 
 @Serializable @SerialName("gWelcome")

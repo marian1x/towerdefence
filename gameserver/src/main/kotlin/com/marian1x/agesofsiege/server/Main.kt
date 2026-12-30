@@ -24,24 +24,42 @@ private const val MAX_CLIENTS = 64
 /**
  * Entry point. Listens on 127.0.0.1 only: the Node relay authenticates friends (lobby key, TLS) and forwards
  * "AOS1 GAME" connections here. Environment: AOS_GAME_PORT (default 47823), STATE_DIRECTORY or AOS_DATA,
- * AOS_WORLD_ID (the online Evolution world; none without it).
+ * AOS_WORLD_ID (turns the online worlds on; names the first one if there is none yet), AOS_ADMIN_PORT (the
+ * keeper's page, see [AdminServer]; none without it), AOS_ADMIN_KEY (lets that page manage the relay's leaderboards).
  */
 fun main() {
     val port = System.getenv("AOS_GAME_PORT")?.toIntOrNull() ?: 47823
     val dir = File(System.getenv("STATE_DIRECTORY") ?: System.getenv("AOS_DATA") ?: ".")
     val players = PlayerStore(File(dir, "players.json"))
     val loop = Executors.newSingleThreadScheduledExecutor { Thread(it, "game-loop") }
+    val metrics = Metrics(File(dir, "metrics.json"))
     val world = System.getenv("AOS_WORLD_ID")?.takeIf { it.isNotBlank() }?.let { id ->
         require(id.matches(Regex("[A-Za-z0-9_-]{1,48}"))) { "Invalid AOS_WORLD_ID" }
-        val store = WorldStore(dir.toPath().resolve("world-$id"), id)
-        println("Online world $id: ${store.size} cities")
-        WorldService(store)
+        // The first start founds the first world; afterwards worlds come and go on the admin page.
+        if (dir.list().orEmpty().none { it.startsWith("world-") || it == "archive" }) WorldStore(dir.toPath().resolve("world-$id"), id).close()
+        WorldService(dir.toPath())
     }
     val hub = Hub(players, world = world)
+    hub.metrics = metrics
+    if (world != null) {
+        world.metrics = metrics
+        world.push = { owner, msg -> loop.execute { safe { hub.push(owner, msg) } } }
+        for (w in world.overview().worlds) println("Online world ${w.id} (${w.meta.name}): ${w.players} cities")
+    }
     loop.scheduleAtFixedRate({ safe { hub.tick() } }, Lockstep.TURN_MS, Lockstep.TURN_MS, TimeUnit.MILLISECONDS)
     loop.scheduleAtFixedRate({ safe { hub.housekeeping() } }, 2, 2, TimeUnit.SECONDS)
-    loop.scheduleAtFixedRate({ safe { players.saveIfDirty() } }, 30, 30, TimeUnit.SECONDS)
-    Runtime.getRuntime().addShutdownHook(Thread { players.saveIfDirty() })
+    loop.scheduleAtFixedRate({ safe { players.saveIfDirty(); metrics.saveIfDirty() } }, 30, 30, TimeUnit.SECONDS)
+    Runtime.getRuntime().addShutdownHook(Thread {
+        // On the loop, in turn with everything else that touches the players.
+        runCatching { loop.submit { players.saveIfDirty(); metrics.saveIfDirty() }.get(5, TimeUnit.SECONDS) }
+    })
+    System.getenv("AOS_ADMIN_PORT")?.toIntOrNull()?.let { adminPort ->
+        // A problem with the page must never keep the players out.
+        runCatching {
+            AdminServer(adminPort, dir, loop, hub, players, world, metrics, Leaderboards(System.getenv("AOS_ADMIN_KEY"))).start()
+            println("Admin page on 127.0.0.1:$adminPort${AdminServer.BASE}/")
+        }.onFailure { System.err.println("The admin page can't start: $it") }
+    }
 
     val server = ServerSocket(port, 50, InetAddress.getLoopbackAddress())
     println("Ages of Siege game server listening on 127.0.0.1:$port (${players.size} known players)")

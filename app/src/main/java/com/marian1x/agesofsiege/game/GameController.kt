@@ -1089,13 +1089,32 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         private set
 
     fun openParty(): PartySession {
-        party?.let { if (it.state != PartySession.State.CLOSED) return it }
+        party?.let { if (it.state != PartySession.State.CLOSED && !it.banned) return it }
         return PartySession(this, context, playerName()).also { party = it }
     }
 
     fun closeParty() {
         party?.close()
         party = null
+        letters.clear() // unread ones come again with the next visit
+    }
+
+    /** Unread letters from the keeper of the game server, the oldest first. */
+    val letters = androidx.compose.runtime.mutableStateListOf<com.marian1x.agesofsiege.core.Notice>()
+
+    internal fun lettersArrived(list: List<com.marian1x.agesofsiege.core.Notice>) {
+        val new = list.filter { n -> letters.none { it.id == n.id } }
+        if (new.isEmpty()) return
+        letters += new
+        audio.play("reveal", 0.6f)
+    }
+
+    /** Letters wait until nothing else is going on. */
+    val canReadLetters: Boolean get() = launch == null && !inMatch && (battle == null || battle?.finished == true) && city?.raid == null && arcade.run == null
+
+    fun letterRead(letter: com.marian1x.agesofsiege.core.Notice) {
+        letters.remove(letter)
+        party?.letterRead(letter.id)
     }
 
     internal fun partyMessage(text: String, error: Boolean) = toast(text, if (error) 0xFFFFB0A0 else 0xFF9FD8FF)
@@ -1250,6 +1269,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         city = null
         closeParty()
         hud.overlay = Overlay.NONE
+        closeCityView()
+    }
+
+    private fun closeCityView() {
         if (!showingCity) return
         showingCity = false
         clearVisuals()
@@ -1257,6 +1280,26 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         buildWorld()
         resetHudForNewGame()
         hud.screen = Screen.MENU
+    }
+
+    /** The visit ended, but the player is still at the gate and may choose another world. */
+    internal fun cityLost() {
+        closeCityView()
+        hud.overlay = Overlay.CITY_GATE
+    }
+
+    /** The season of an online world is over: the Ark leaves from the city of the [winner]. */
+    internal fun cityFinale(finale: SeasonFinale, winner: com.marian1x.agesofsiege.core.CityState?) {
+        if (!showingCity) save()
+        showingCity = true
+        clearVisuals()
+        campaign = Campaign(winner?.seed ?: 1L, CampaignSettings(playerName()))
+        winner?.let { campaign.showFinale(it) }
+        campaign.base.drainEvents()
+        resetHudForNewGame()
+        r3d.camTargetX = 14f
+        r3d.camTargetZ = 8.6f
+        startLaunch(finale)
     }
 
     /** The city changed: only what is different moves on screen. */
@@ -1289,7 +1332,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         refreshHud()
     }
 
-    internal fun cityRaidClosed(state: com.marian1x.agesofsiege.core.CityState) {
+    /** Back to the calm city; [fought] = false if the server's keeper stopped the raid. */
+    internal fun cityRaidClosed(state: com.marian1x.agesofsiege.core.CityState, fought: Boolean) {
         clearVisuals()
         hud.selected = null
         hud.mode = InputMode.Normal
@@ -1298,7 +1342,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         campaign.showCity(state, announce = false)
         campaign.base.drainEvents()
         cachedPathsKey = ""
-        audio.play(if (state.report?.won == true) "victory" else "defeat", 0.8f, minGapMs = 0)
+        if (fought) audio.play(if (state.report?.won == true) "victory" else "defeat", 0.8f, minGapMs = 0)
+        else toast("The raid was called off", 0xFF9FD8FF)
         refreshHud()
     }
 
@@ -1725,6 +1770,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             cam.applyZoomPitch()
         }
         viewBeforeLaunch = null
+        if (city != null) return leaveCity() // the world this show was about is no more
         refreshHud()
     }
 
@@ -3540,9 +3586,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** What a building earns: per minute in your own realm, per hour in the online world. */
     private fun income(d: com.marian1x.agesofsiege.core.BuildingDef, level: Int): String {
-        val online = city != null
-        val p = d.produces * (Content.levelProductionMult(level) * (if (online) com.marian1x.agesofsiege.core.CityRules.INCOME_PER_HOUR else 1))
-        val unit = if (online) "hour" else "min"
+        val online = city?.city
+        val normal = d.produces * (Content.levelProductionMult(level) * (if (online != null) com.marian1x.agesofsiege.core.CityRules.INCOME_PER_HOUR else 1))
+        fun earned(n: Int) = if (online != null) com.marian1x.agesofsiege.core.CityRules.earned(online, n) else n
+        val p = com.marian1x.agesofsiege.core.Cost(earned(normal.gold), earned(normal.wood), earned(normal.stone))
+        val unit = if (online != null) "hour" else "min"
         return listOfNotNull(
             p.gold.takeIf { it > 0 }?.let { "+$it gold/$unit" },
             p.wood.takeIf { it > 0 }?.let { "+$it wood/$unit" },

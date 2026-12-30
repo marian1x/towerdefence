@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 EnvironmentFile=/etc/ages-of-siege/relay.env
+EnvironmentFile=-/etc/ages-of-siege/admin.env
 ExecStart=/usr/bin/node /opt/ages-of-siege/relay.mjs
 Restart=on-failure
 DynamicUser=yes
