@@ -69,24 +69,59 @@ object Cards {
  * (Daily, Weekly, Race and Co-op, where everyone plays with the same equipment).
  */
 data class Loadout(
-    /** Tower ids; walls come along for free and don't count against [MAX_WEAPONS]. */
+    /** Tower ids. */
     val weapons: List<String>,
     val skills: List<Ability>,
     val troops: List<String>,
+    /** Stone walls come along for free once the player's masons can build Catapults. */
+    val walls: Boolean = "catapult" in weapons,
 ) {
+    val cardIds: List<String> get() = weapons + skills.map { it.name } + troops
+
+    /** What this army has no answer to on [level], in words for the player (empty = ready). */
+    fun gaps(level: LevelDef): List<String> {
+        val foes = level.enemyIds.map { Content.enemy(it) }
+        val guns = weapons.map { Content.tower(it) }.filter { !it.isSupport }
+        return buildList {
+            if (foes.any { it.flying } && guns.none { it.hitsAir }) add("Sky Raiders come here and nothing in your army can hit them.")
+            if (foes.count { it.armor == Armor.HEAVY } >= 2 && guns.none { it.damageType == DamageType.ANTI_ARMOR || it.trap }) {
+                add("Heavy armor ahead. Bring a Ballista, a Repeater, a Bombard or Spike Traps.")
+            }
+        }
+    }
+
     companion object {
         const val MAX_WEAPONS = 6
         const val MAX_SKILLS = 3
         const val MAX_TROOPS = 2
 
-        fun of(cards: List<Card>): Loadout {
-            val weapons = cards.filter { it.kind == CardKind.WEAPON }.map { it.id }
-            return Loadout(
-                // The masons that build catapults also build walls.
-                weapons = weapons,
-                skills = cards.mapNotNull { it.ability },
-                troops = cards.filter { it.kind == CardKind.TROOP }.map { it.id },
-            )
+        fun limit(kind: CardKind) = when (kind) {
+            CardKind.WEAPON -> MAX_WEAPONS
+            CardKind.SKILL -> MAX_SKILLS
+            CardKind.TROOP -> MAX_TROOPS
+        }
+
+        /** Best first: what a player who never chose gets. Cheap towers stay in so the first waves can be met. */
+        private val favourites = listOf(
+            "archer", "ballista", "frost", "storm", "brazier", "dragon", "repeater", "catapult", "bombard", "banner", "spikes",
+            Ability.VOLLEY.name, Ability.METEOR.name, Ability.NOVA.name, Ability.TAR.name, Ability.REINFORCE.name, Ability.RALLY.name,
+            "knight", "pikeman", "swordsman", "bowman",
+        )
+
+        fun of(cards: List<Card>, walls: Boolean = cards.any { it.id == "catapult" }) = Loadout(
+            weapons = cards.filter { it.kind == CardKind.WEAPON }.map { it.id },
+            skills = cards.mapNotNull { it.ability },
+            troops = cards.filter { it.kind == CardKind.TROOP }.map { it.id },
+            walls = walls,
+        )
+
+        /** At most [limit] cards of each kind, in the order given. */
+        fun within(cards: List<Card>): List<Card> = CardKind.entries.flatMap { k -> cards.filter { it.kind == k }.take(limit(k)) }
+
+        /** A sensible army from everything the player owns. */
+        fun pick(owned: List<Card>): List<Card> {
+            val chosen = within(owned.sortedBy { favourites.indexOf(it.id) }).map { it.id }
+            return owned.filter { it.id in chosen }
         }
     }
 }

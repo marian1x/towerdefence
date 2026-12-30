@@ -54,7 +54,7 @@ internal fun SquadCard(c: GameController, s: SquadInfo, width: Dp) {
         }
         Spacer(Modifier.height(2.dp))
         GameText(
-            s.name, color = if (affordable || selected) Color.White else TextDim, fontSize = 10.5.sp, lineHeight = 13.sp, fontFamily = GameFont,
+            s.name, color = if (affordable || selected) Color.White else TextDim, fontSize = cardNameSize(width), lineHeight = 13.sp, fontFamily = GameFont,
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         if (s.hired) {

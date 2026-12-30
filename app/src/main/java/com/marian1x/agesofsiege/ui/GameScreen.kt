@@ -112,6 +112,7 @@ fun GameScreen(c: GameController) {
             hud.overlay == Overlay.ARCADE -> c.backFromArcade()
             hud.overlay == Overlay.ARMORY -> c.closeArmory()
             hud.overlay == Overlay.CARDS -> c.collectCards()
+            hud.overlay == Overlay.LOADOUT -> c.closeLoadout()
             hud.overlay == Overlay.RESULTS -> c.leaveBattle()
             hud.overlay == Overlay.LEADERBOARD -> hud.overlay = if (c.battle?.finished == true) Overlay.RESULTS else Overlay.NONE
             hud.overlay == Overlay.SETTINGS || hud.overlay == Overlay.NEW_GAME || hud.overlay == Overlay.CONFIRM_RESTART ->
@@ -178,6 +179,7 @@ fun GameScreen(c: GameController) {
             Overlay.ARCADE -> ArcadeScreen(c)
             Overlay.ARMORY -> ArmoryDialog(c)
             Overlay.CARDS -> CardReveal(c)
+            Overlay.LOADOUT -> LoadoutDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false) {
@@ -944,7 +946,7 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
             BoxWithConstraints(Modifier.weight(1f, fill = false)) {
             // Slightly narrower cards when that shows all of them without scrolling.
             val fit = (maxWidth - 2.dp - 4.dp * (count - 1)) / count
-            val cardWidth = if (fit >= 74.dp) minOf(fit, 86.dp) else 86.dp
+            val cardWidth = if (fit >= 64.dp) minOf(fit, 86.dp) else 86.dp
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(end = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -978,6 +980,9 @@ private fun BuildCategory(label: String, selected: Boolean, onClick: () -> Unit)
         GameText(label, fontFamily = GameFont, fontSize = 12.sp)
     }
 }
+
+/** Long names ("Storm Obelisk") still fit on the narrow cards of a full army. */
+internal fun cardNameSize(width: Dp) = if (width < 76.dp) 9.sp else 10.5.sp
 
 @Composable
 private fun BuildCard(
@@ -1019,7 +1024,7 @@ private fun BuildCard(
         GameText(
             nameOf(id, era),
             color = if (affordable || selected) Color.White else TextDim,
-            fontSize = 10.5.sp,
+            fontSize = cardNameSize(width),
             lineHeight = 13.sp,
             fontFamily = GameFont,
             textAlign = TextAlign.Center,

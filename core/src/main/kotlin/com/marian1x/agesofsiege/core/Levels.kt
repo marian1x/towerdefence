@@ -128,7 +128,7 @@ data class BattleSetup(
     /** The player's own cards (solo campaign); null = the level's fixed gear, the same for everyone. */
     val loadout: Loadout? = null,
 ) {
-    val towers: List<String> get() = loadout?.let { if ("catapult" in it.weapons) it.weapons + "wall" else it.weapons } ?: level.towers
+    val towers: List<String> get() = loadout?.let { if (it.walls) it.weapons + "wall" else it.weapons } ?: level.towers
     val abilities: List<Ability> get() = loadout?.skills ?: level.abilities
 
     fun has(m: BattleModifier) = m in modifiers

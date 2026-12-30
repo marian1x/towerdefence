@@ -111,6 +111,8 @@ class PlayerProfile(
     val equippedSkins: MutableMap<String, String> = mutableMapOf(),
     /** Cards whose reveal the player has already seen. */
     val seenCards: MutableSet<String> = mutableSetOf(),
+    /** Card ids the player takes to battle; null until they choose for themselves. */
+    var gear: List<String>? = null,
 ) {
     // ------------------------------------------------------------ cards
 
@@ -118,7 +120,46 @@ class PlayerProfile(
     val ownedCards: List<Card> get() = Cards.all.filter { owns(it) }
     /** Won cards still waiting for their reveal. */
     val unseenCards: List<Card> get() = ownedCards.filter { it.id !in seenCards && Cards.levelFor(it) != null }
-    fun loadout(): Loadout = Loadout.of(ownedCards)
+
+    /** The cards that go to battle: the player's own choice, or a sensible army while they haven't chosen. */
+    val equippedCards: List<Card>
+        get() {
+            val owned = ownedCards
+            val mine = gear?.let { g -> Loadout.within(owned.filter { it.id in g }) }
+            // An army without a single weapon can't fight.
+            return if (mine == null || mine.none { it.kind == CardKind.WEAPON }) Loadout.pick(owned) else mine
+        }
+
+    fun loadout(): Loadout = Loadout.of(equippedCards, walls = owns(Cards.get("catapult")!!))
+
+    /** Takes a card along or leaves it home. Returns why it can't (null = done). */
+    fun toggleGear(card: Card): String? {
+        if (!owns(card)) return "Not in your collection yet"
+        val now = equippedCards
+        val limit = Loadout.limit(card.kind)
+        val same = now.filter { it.kind == card.kind }
+        gear = when {
+            same.any { it.id == card.id } -> {
+                if (card.kind == CardKind.WEAPON && same.size == 1) return "Take at least one weapon"
+                now.filter { it.id != card.id }
+            }
+            same.size >= limit -> return "$limit ${card.kind.label.lowercase()}s at most. Tap one to leave it home."
+            else -> now + card
+        }.map { it.id }
+        return null
+    }
+
+    /** Newly won cards join the army by themselves while there is a free place. */
+    fun equipNew(cards: List<Card>) {
+        val g = gear ?: return
+        val now = ArrayList(equippedCards)
+        for (c in cards) if (c.id !in g && now.count { it.kind == c.kind } < Loadout.limit(c.kind)) now += c
+        gear = now.map { it.id }
+    }
+
+    fun autoGear() {
+        gear = null
+    }
 
     val needsTutorial: Boolean get() = !tutorialDone && battlesWon == 0
     fun record(id: String) = levels.getOrPut(id) { LevelRecord() }

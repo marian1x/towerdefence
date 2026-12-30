@@ -357,6 +357,7 @@ fun CampaignMapScreen(c: GameController) {
                 }
             }
             Spacer(Modifier.weight(1f))
+            Chip("ARMY", face = Face.Gold, icon = GameIcon.SWORDS, onClick = { c.openLoadout() })
             Chip(
                 text = "${profile.glory} Glory",
                 face = Face.Purple,
@@ -469,6 +470,9 @@ fun BriefingDialog(c: GameController, level: LevelDef) {
             MenuButton(if (showStory) "HIDE STORY" else "REPLAY VICTORY STORY", icon = GameIcon.SCROLL) { showStory = !showStory }
             if (showStory) StoryCard(story, Levels.next(level.id) == null)
         }
+
+        SectionLabel("Your army")
+        ArmyRow(c, level)
 
         SectionLabel("Mode")
         val modes = listOf(LevelMode.NORMAL, LevelMode.HEROIC, LevelMode.IRON, LevelMode.ENDLESS)

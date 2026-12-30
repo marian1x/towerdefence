@@ -65,7 +65,7 @@ class CardsTest {
     fun theCampaignPathNeverLosesGear() {
         val p = PlayerProfile()
         for (l in Levels.all) {
-            val mine = p.loadout()
+            val mine = Loadout.of(p.ownedCards)
             val setup = BattleSetup(l, loadout = mine)
             // Walls arrive with the catapult; the banner and repeater follow their old schedule.
             assertTrue("${l.id}: ${l.towers - setup.towers.toSet()} missing", setup.towers.containsAll(l.towers))
@@ -270,5 +270,61 @@ class CardsTest {
         println(report)
         for (id in listOf("1-1", "1-2", "1-3", "1-4", "1-5")) assertEquals("$id\n$report", Outcome.WON, wins[id]!!.outcome)
         assertTrue(report.toString(), wins["3-6"]!!.stars < 3)
+    }
+
+    // ------------------------------------------------------------ choosing the army
+
+    private fun veteran() = PlayerProfile().also { p -> for (l in Levels.all) p.record(l.id).stars = 3 }
+
+    @Test
+    fun armiesRespectTheLimitsAndKeepWalls() {
+        val l = veteran().loadout()
+        assertEquals(Loadout.MAX_WEAPONS, l.weapons.size)
+        assertEquals(Loadout.MAX_SKILLS, l.skills.size)
+        assertEquals(Loadout.MAX_TROOPS, l.troops.size)
+        assertTrue("the first wave needs something cheap", l.weapons.any { Content.tower(it).cost.gold <= 80 })
+        assertTrue("walls don't take a place", BattleSetup(Levels.get("3-6")!!, loadout = l).towers.contains("wall"))
+    }
+
+    @Test
+    fun theChosenArmyIsRememberedAndChecked() {
+        val p = veteran()
+        assertNotNull(p.toggleGear(Cards.get("spikes")!!), "six weapons are already chosen")
+        val out = p.equippedCards.first { it.kind == CardKind.WEAPON }
+        assertNull(p.toggleGear(out))
+        assertNull(p.toggleGear(Cards.get("spikes")!!))
+        val back = PlayerProfile.fromJson(p.toJson())
+        assertTrue("spikes" in back.loadout().weapons)
+        assertFalse(out.id in back.loadout().weapons)
+        // One weapon always stays.
+        for (c in p.equippedCards.filter { it.kind == CardKind.WEAPON }.drop(1)) assertNull(p.toggleGear(c))
+        assertNotNull(p.toggleGear(p.equippedCards.first { it.kind == CardKind.WEAPON }))
+        p.autoGear()
+        assertEquals(Loadout.MAX_WEAPONS, p.loadout().weapons.size)
+    }
+
+    @Test
+    fun cardsThePlayerDoesNotOwnStayHome() {
+        val p = PlayerProfile()
+        assertNotNull(p.toggleGear(Cards.get("dragon")!!))
+        p.gear = listOf("dragon", "archer")
+        assertEquals(listOf("archer"), p.loadout().weapons)
+    }
+
+    @Test
+    fun newCardsFillFreePlaces() {
+        val p = PlayerProfile()
+        assertNull(p.toggleGear(Cards.get("ballista")!!))
+        p.record("1-1").stars = 1
+        p.equipNew(p.unseenCards)
+        assertEquals(listOf("swordsman"), p.loadout().troops)
+        assertFalse("cards left home on purpose stay there", "ballista" in p.loadout().weapons)
+    }
+
+    @Test
+    fun theBriefingWarnsAboutGaps() {
+        val flyers = Levels.all.first { l -> l.enemyIds.any { Content.enemy(it).flying } }
+        assertTrue(Loadout(listOf("catapult"), emptyList(), emptyList()).gaps(flyers).isNotEmpty())
+        assertTrue(veteran().loadout().gaps(flyers).isEmpty())
     }
 }

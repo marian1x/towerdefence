@@ -153,7 +153,7 @@ data class MapCelebration(
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -290,6 +290,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** Campaign progress (stars, Glory, quests...). */
     val profile: PlayerProfile = loadProfile()
     private var armoryBack = Overlay.NONE
+    private var loadoutBack = Overlay.NONE
     /** The level battle being fought, or null for the realm base. */
     var battle: LevelBattle? = null
         private set
@@ -587,12 +588,36 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** The player has seen the new cards: they join the collection for good. */
     fun collectCards() {
+        profile.equipNew(hud.newCards)
         profile.seenCards += hud.newCards.map { it.id }
         saveProfile()
         hud.overlay = Overlay.NONE
         hud.newCards = emptyList()
         briefAfterCards?.let { openBriefing(it) }
         briefAfterCards = null
+    }
+
+    /** The army picker, from the campaign map or from a briefing (it goes back where it came from). */
+    fun openLoadout() {
+        loadoutBack = if (hud.overlay == Overlay.BRIEFING) Overlay.BRIEFING else Overlay.NONE
+        hud.overlay = Overlay.LOADOUT
+    }
+
+    fun closeLoadout() {
+        hud.overlay = loadoutBack
+        loadoutBack = Overlay.NONE
+    }
+
+    /** Returns why the card can't be changed, or null when it was. */
+    fun toggleGear(card: com.marian1x.agesofsiege.core.Card): String? {
+        val err = profile.toggleGear(card)
+        if (err != null) audio.play("error", 0.5f) else saveProfile()
+        return err
+    }
+
+    fun autoGear() {
+        profile.autoGear()
+        saveProfile()
     }
 
     fun finishMapCelebration(id: Long) {

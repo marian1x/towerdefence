@@ -128,7 +128,7 @@ internal fun cardGlow(card: Card): Color = when {
 
 internal fun cardLabel(card: Card): String = if (card.legendary) "LEGENDARY ${card.kind.label.uppercase()}" else card.kind.label.uppercase()
 
-private fun skyOf(card: Card): Color = when {
+internal fun skyOf(card: Card): Color = when {
     card.legendary -> Color(0xFFB4553A)
     card.kind == CardKind.WEAPON -> Color(0xFF58B7F2)
     card.kind == CardKind.SKILL -> Color(0xFF6A4CC2)
@@ -318,7 +318,7 @@ private fun CardTurner(c: GameController, cards: List<Card>) {
                 )
                 GameText(
                     when (card.kind) {
-                        CardKind.WEAPON -> "Yours in every campaign battle from now on, old levels too."
+                        CardKind.WEAPON -> "Take it to any campaign battle, old levels too."
                         CardKind.SKILL -> "Look for it at the bottom right in your next battle."
                         CardKind.TROOP -> "Hire them from the build bar and post them on the road."
                     },
