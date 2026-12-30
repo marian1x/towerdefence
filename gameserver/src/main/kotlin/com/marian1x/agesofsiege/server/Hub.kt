@@ -7,6 +7,9 @@ import com.marian1x.agesofsiege.core.BattleHash
 import com.marian1x.agesofsiege.core.BattleLog
 import com.marian1x.agesofsiege.core.BattleReject
 import com.marian1x.agesofsiege.core.BattleStart
+import com.marian1x.agesofsiege.core.CityDo
+import com.marian1x.agesofsiege.core.CityRead
+import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CommandResult
 import com.marian1x.agesofsiege.core.GameHello
 import com.marian1x.agesofsiege.core.GameInfo
@@ -27,8 +30,6 @@ import com.marian1x.agesofsiege.core.PartyStart
 import com.marian1x.agesofsiege.core.PartyState
 import com.marian1x.agesofsiege.core.PlayerResult
 import com.marian1x.agesofsiege.core.RealmFormat
-import com.marian1x.agesofsiege.core.SeasonRead
-import com.marian1x.agesofsiege.core.SeasonUpgrade
 import com.marian1x.agesofsiege.core.SlotCommand
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -45,7 +46,7 @@ interface Client {
  */
 class Hub(
     private val players: PlayerStore,
-    private val season: SeasonService? = null,
+    private val world: WorldService? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val random = SecureRandom()
@@ -55,7 +56,8 @@ class Hub(
         var name = ""
         var lastHeard = 0L
         var realmSupported = false
-        var seasonOwner: String? = null
+        /** Hash of the phone's private token: the key of this player's online city. */
+        var owner: String? = null
     }
 
     class Member(val playerId: String, var name: String, var slot: Int) {
@@ -136,9 +138,9 @@ class Hub(
         val me = party?.members?.firstOrNull { it.playerId == id }
         when (msg) {
             is NetMsg.Ping -> Unit
-            is SeasonRead, is SeasonUpgrade -> {
-                val owner = s.seasonOwner ?: return
-                season?.request(owner, msg as? SeasonUpgrade, client::send)
+            is CityRead, is CityDo -> {
+                val owner = s.owner ?: return
+                world?.request(owner, s.name, msg as? CityDo, client::send)
             }
             is PartyCreate -> {
                 if (msg.realmFormat != null && !s.realmSupported) return client.send(GameInfo("Update the app to play Realm", true))
@@ -220,8 +222,8 @@ class Hub(
         }
         s.playerId = id
         s.name = name
-        s.seasonOwner = owner
-        s.client.send(GameWelcome(id, realmSupported = true, seasonAlpha = season != null))
+        s.owner = owner
+        s.client.send(GameWelcome(id, realmSupported = true, cityRules = if (world != null) CityRules.VERSION else 0))
         val m = party?.members?.firstOrNull { it.playerId == id && !it.left }
         if (party != null && m != null) {
             m.name = name

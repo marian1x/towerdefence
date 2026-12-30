@@ -23,18 +23,21 @@ private const val MAX_CLIENTS = 64
 
 /**
  * Entry point. Listens on 127.0.0.1 only: the Node relay authenticates friends (lobby key, TLS) and forwards
- * "AOS1 GAME" connections here. Environment: AOS_GAME_PORT (default 47823), STATE_DIRECTORY or AOS_DATA.
+ * "AOS1 GAME" connections here. Environment: AOS_GAME_PORT (default 47823), STATE_DIRECTORY or AOS_DATA,
+ * AOS_WORLD_ID (the online Evolution world; none without it).
  */
 fun main() {
     val port = System.getenv("AOS_GAME_PORT")?.toIntOrNull() ?: 47823
     val dir = File(System.getenv("STATE_DIRECTORY") ?: System.getenv("AOS_DATA") ?: ".")
     val players = PlayerStore(File(dir, "players.json"))
     val loop = Executors.newSingleThreadScheduledExecutor { Thread(it, "game-loop") }
-    val season = System.getenv("AOS_SEASON_ALPHA_ID")?.takeIf { it.isNotBlank() }?.let { id ->
-        require(id.matches(Regex("[A-Za-z0-9_-]{1,48}"))) { "Invalid AOS_SEASON_ALPHA_ID" }
-        SeasonService(SeasonStore(dir.toPath().resolve("season-$id"), id))
+    val world = System.getenv("AOS_WORLD_ID")?.takeIf { it.isNotBlank() }?.let { id ->
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,48}"))) { "Invalid AOS_WORLD_ID" }
+        val store = WorldStore(dir.toPath().resolve("world-$id"), id)
+        println("Online world $id: ${store.size} cities")
+        WorldService(store)
     }
-    val hub = Hub(players, season = season)
+    val hub = Hub(players, world = world)
     loop.scheduleAtFixedRate({ safe { hub.tick() } }, Lockstep.TURN_MS, Lockstep.TURN_MS, TimeUnit.MILLISECONDS)
     loop.scheduleAtFixedRate({ safe { hub.housekeeping() } }, 2, 2, TimeUnit.SECONDS)
     loop.scheduleAtFixedRate({ safe { players.saveIfDirty() } }, 30, 30, TimeUnit.SECONDS)

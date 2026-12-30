@@ -2122,28 +2122,70 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         res.stone = save.stone
         wave = save.wave
         bestWave = save.bestWave
-        for (ss in save.structures) {
-            if (!inBounds(ss.x, ss.y)) continue
-            val i = idx(ss.x, ss.y)
-            if (occupant[i] >= 0 || !tiles[i].buildable || (!Content.isBuilding(ss.defId) && !Content.isTower(ss.defId))) continue
-            val kind = when {
-                Content.isBuilding(ss.defId) -> StructureKind.BUILDING
-                Content.tower(ss.defId).isWall -> StructureKind.WALL
-                else -> StructureKind.TOWER
-            }
-            val s = Structure(nextId++, kind, ss.defId, ss.x, ss.y)
-            s.level = ss.level
-            s.xp = ss.xp
-            s.kills = ss.kills
-            s.invested = ss.invested
-            s.specialization = ss.specialization
-            s.priority = ss.priority
-            addStructure(s)
-        }
+        for (ss in save.structures) restore(ss)
         returnTroops(save.troops)
         recomputeFlow()
         phase = Phase.PREP
         countdown = WAVE_DELAY
+    }
+
+    private fun restore(ss: SavedStructure): Structure? {
+        if (!inBounds(ss.x, ss.y)) return null
+        val i = idx(ss.x, ss.y)
+        if (occupant[i] >= 0 || !tiles[i].buildable || (!Content.isBuilding(ss.defId) && !Content.isTower(ss.defId))) return null
+        val kind = when {
+            Content.isBuilding(ss.defId) -> StructureKind.BUILDING
+            Content.tower(ss.defId).isWall -> StructureKind.WALL
+            else -> StructureKind.TOWER
+        }
+        val s = Structure(nextId++, kind, ss.defId, ss.x, ss.y)
+        s.level = ss.level
+        s.xp = ss.xp
+        s.kills = ss.kills
+        s.invested = ss.invested
+        s.specialization = ss.specialization
+        s.priority = ss.priority
+        addStructure(s)
+        return s
+    }
+
+    /**
+     * Brings an idle base in line with [save] and keeps every structure that is still there, so only real changes
+     * show on screen. With [announce] new and improved structures are reported as events.
+     */
+    fun sync(save: SaveData, announce: Boolean) {
+        require(save.seed == seed) { "Seed mismatch" }
+        res.gold = save.gold
+        res.wood = save.wood
+        res.stone = save.stone
+        wave = save.wave
+        bestWave = save.bestWave
+        val wanted = save.structures.associateBy { it.x to it.y }
+        for (s in structures.values.toList()) {
+            if (s.kind != StructureKind.KEEP && wanted[s.x to s.y]?.defId != s.defId) removeStructure(s)
+        }
+        for (ss in save.structures) {
+            val s = structureAt(ss.x, ss.y)
+            if (s == null) {
+                restore(ss)?.let { if (announce) events += GameEvent.Built(it.id) }
+            } else if (s.kind != StructureKind.KEEP) {
+                if (announce && ss.level > s.level) events += GameEvent.Upgraded(s.id, ss.level)
+                s.level = ss.level
+                s.xp = ss.xp
+                s.kills = ss.kills
+                s.invested = ss.invested
+                s.specialization = ss.specialization
+                s.priority = ss.priority
+            }
+        }
+        val home = troops.filter { !it.summoned }.map { it.toData() }
+        if (home != save.troops) {
+            troops.clear()
+            returnTroops(save.troops)
+            if (announce && troops.size > home.size) events += GameEvent.TroopRecruited(troops.last().id)
+        }
+        recomputeAuras()
+        recomputeFlow()
     }
 }
 

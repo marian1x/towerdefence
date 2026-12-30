@@ -49,7 +49,7 @@ fun ArmyPanel(c: GameController) {
                     color = TextDim, fontSize = 12.sp, lineHeight = 15.sp,
                 )
             }
-            MenuButton("REALM", icon = GameIcon.COMPASS, onClick = c::openRealm)
+            if (c.city == null) MenuButton("REALM", icon = GameIcon.COMPASS, onClick = c::openRealm)
         }
     }) {
         if (!hud.hasBarracks) {

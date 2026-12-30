@@ -1,0 +1,472 @@
+package com.marian1x.agesofsiege.core
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/*
+ * Online Evolution: a city that lives on the game server.
+ *
+ * The rules below are pure functions of the city and the server's clock. The server runs them and keeps the
+ * result; the phone runs the same code only to answer taps at once and to count timers down. Whatever the
+ * server says always wins. Raids are fought live on the phone, which then sends its commands: the server
+ * replays the whole battle and only believes its own replay.
+ */
+
+/** Something being built: the structure at ([x], [y]) reaches [level] at [endsMs]. The Keep uses [KEEP], [KEEP]. */
+@Serializable
+data class CityJob(val x: Int, val y: Int, val level: Int, val startMs: Long, val endsMs: Long) {
+    /** A new building: it stands on the map but does nothing until it is finished. */
+    val isSite get() = level == 1 && !isKeep
+    val isKeep get() = x == KEEP
+
+    companion object {
+        const val KEEP = -1
+    }
+}
+
+/** A raid the player is fighting right now. The city can't change until it is over. */
+@Serializable
+data class CityRaid(val id: String, val startMs: Long)
+
+/** How the last raid ended. */
+@Serializable
+data class CityReport(
+    val raidId: String,
+    val wave: Int,
+    val won: Boolean,
+    val gold: Int = 0,
+    val coins: Int = 0,
+    val soldiersLost: Int = 0,
+    val wallsLost: Int = 0,
+    val plundered: Cost = Cost(),
+)
+
+@Serializable
+data class CityState(
+    /** Decides the ground, the obstacles and the raiders' small random moves. */
+    val seed: Long,
+    /** Everything here is exact at this moment (server clock). */
+    val updatedMs: Long,
+    /** Resources in units of 1 / [CityRules.HOUR_MS], so income per hour adds up exactly every millisecond. */
+    val gold: Long,
+    val wood: Long,
+    val stone: Long,
+    /** The currency of the online world. It never expires and has no storage limit. */
+    val coins: Long = 0,
+    val keepLevel: Int = 1,
+    val era: Era = Era.MEDIEVAL,
+    /** The next raid. */
+    val wave: Int = 1,
+    val structures: List<SavedStructure> = emptyList(),
+    val troops: List<TroopData> = emptyList(),
+    val jobs: List<CityJob> = emptyList(),
+    val raid: CityRaid? = null,
+    val report: CityReport? = null,
+) {
+    val resources: Cost
+        get() = Cost((gold / CityRules.HOUR_MS).toInt(), (wood / CityRules.HOUR_MS).toInt(), (stone / CityRules.HOUR_MS).toInt())
+
+    fun jobAt(x: Int, y: Int): CityJob? = jobs.firstOrNull { !it.isKeep && it.x == x && it.y == y }
+    val keepJob: CityJob? get() = jobs.firstOrNull { it.isKeep }
+
+    internal fun toSave(structures: List<SavedStructure> = this.structures) = SaveData(
+        seed = seed, gold = resources.gold.toFloat(), wood = resources.wood.toFloat(), stone = resources.stone.toFloat(),
+        wave = wave, bestWave = wave - 1, structures = structures, troops = troops,
+    )
+}
+
+/** A command of a raid and the tick it was given at. */
+@Serializable
+data class RaidCommand(val tick: Int, val cmd: Command)
+
+/** Everything a player can ask of their own city. */
+@Serializable
+sealed class CityOrder {
+    @Serializable @SerialName("build")
+    data class Build(val defId: String, val x: Int, val y: Int) : CityOrder()
+    @Serializable @SerialName("upgrade")
+    data class Upgrade(val x: Int, val y: Int) : CityOrder()
+    @Serializable @SerialName("specialize")
+    data class Specialize(val x: Int, val y: Int, val specialization: TowerSpecialization) : CityOrder()
+    /** Tears a structure down for part of its price, or cancels a building site for all of it. */
+    @Serializable @SerialName("sell")
+    data class Sell(val x: Int, val y: Int) : CityOrder()
+    @Serializable @SerialName("priority")
+    data class Priority(val x: Int, val y: Int, val priority: TargetPriority) : CityOrder()
+    @Serializable @SerialName("recruit")
+    data class Recruit(val unitId: String) : CityOrder()
+    @Serializable @SerialName("keep")
+    data object UpgradeKeep : CityOrder()
+    @Serializable @SerialName("raid")
+    data class StartRaid(val raidId: String) : CityOrder()
+    @Serializable @SerialName("raidEnd")
+    data class EndRaid(val raidId: String, val commands: List<RaidCommand>, val retreat: Boolean = false) : CityOrder()
+}
+
+/** The city after an order, or the unchanged city and the reason why not. */
+data class CityOutcome(val city: CityState, val error: String? = null)
+
+/**
+ * A raid on an online city: the same code runs on the phone (live) and on the server (as a replay).
+ * Only skills and tower targets can be used; building waits until the raid is over.
+ */
+class CityBattle(city: CityState) {
+    val game: BaseGame = CityRules.battlefield(city)
+    val wave: Int = city.wave
+    val commands = ArrayList<RaidCommand>()
+
+    init {
+        game.execute(Command.StartWave)
+        game.res.gold = 0f // from here on the purse is the loot
+    }
+
+    val over: Boolean get() = game.phase != Phase.ACTIVE || game.tick >= CityRules.RAID_MAX_TICKS
+    val won: Boolean get() = game.wave > wave
+
+    fun act(cmd: Command): CommandResult {
+        if (over) return CommandResult.Rejected("The raid is over")
+        if (cmd !is Command.CastAbility && cmd !is Command.CastVolley && cmd !is Command.SetPriority) {
+            return CommandResult.Rejected("Not during a raid")
+        }
+        if (commands.size >= CityRules.RAID_MAX_COMMANDS) return CommandResult.Rejected("Too many orders in one raid")
+        val tick = game.tick
+        val result = game.execute(cmd)
+        if (result is CommandResult.Ok) commands += RaidCommand(tick, cmd)
+        return result
+    }
+
+    fun step() = game.step()
+}
+
+object CityRules {
+    /** Raised whenever a change here (or in the battle engine) would make phone and server disagree. */
+    const val VERSION = 1
+    const val HOUR_MS = 3_600_000L
+    private const val MINUTE_MS = 60_000L
+    const val BUILDERS = 2
+    /** A raid that never reports back counts as lost after this long. */
+    const val RAID_LIMIT_MS = 45 * MINUTE_MS
+    const val RAID_MAX_TICKS = 10 * 60 * 30
+    const val RAID_MAX_COMMANDS = 400
+    /** Offline production per minute times this is the online production per hour. */
+    const val INCOME_PER_HOUR = 12
+    /** A lost raid costs one in ten of the stored resources. */
+    private const val PLUNDER = 10
+
+    private val buildMinutes = longArrayOf(1, 15, 60, 240, 600)
+    private val keepMinutes = longArrayOf(120, 600, 1800, 4320)
+
+    fun newCity(seed: Long, now: Long) =
+        CityState(seed, now, gold = 400 * HOUR_MS, wood = 300 * HOUR_MS, stone = 200 * HOUR_MS)
+
+    // ------------------------------------------------------------------ numbers shown on the phone
+
+    fun storage(keepLevel: Int): Int = 1000 * keepLevel
+    fun maxBuildings(keepLevel: Int): Int = 6 + 4 * keepLevel
+    fun maxWalls(keepLevel: Int): Int = 30 * keepLevel
+    fun maxLevel(keepLevel: Int): Int = keepLevel + 1
+
+    fun buildMs(defId: String, level: Int): Long =
+        if (defId == "wall") 0L else buildMinutes[(level - 1).coerceIn(0, buildMinutes.size - 1)] * MINUTE_MS
+
+    fun keepCost(keepLevel: Int): Cost? = EvolutionContent.keepUpgradeCost(keepLevel)?.let { Cost(it.gold * 5, it.wood * 5, it.stone * 5) }
+    fun keepMs(keepLevel: Int): Long = keepMinutes[(keepLevel - 1).coerceIn(0, keepMinutes.size - 1)] * MINUTE_MS
+
+    fun raidCoins(wave: Int): Int = (10 + 2 * wave) * (if (wave % 5 == 0) 2 else 1)
+
+    /** Income per hour. Building sites earn nothing yet; a building being upgraded keeps its old income. */
+    fun perHour(city: CityState): Cost {
+        val keep = Content.keepProduction
+        val k = INCOME_PER_HOUR * (10 + 2 * (city.keepLevel - 1))
+        var gold = keep.gold * k / 10
+        var wood = keep.wood * k / 10
+        var stone = keep.stone * k / 10
+        for (s in city.structures) {
+            if (!Content.isBuilding(s.defId) || city.jobAt(s.x, s.y)?.isSite == true) continue
+            val p = Content.building(s.defId).produces
+            val f = INCOME_PER_HOUR * (10 + 6 * (s.level - 1))
+            gold += p.gold * f / 10
+            wood += p.wood * f / 10
+            stone += p.stone * f / 10
+        }
+        return Cost(gold, wood, stone)
+    }
+
+    // ------------------------------------------------------------------ time
+
+    /**
+     * The city at [clock]: income collected and finished work done. Going there in one step or in many gives
+     * exactly the same city, so nothing has to be stored while the player is away.
+     */
+    fun at(city: CityState, clock: Long): CityState {
+        val now = maxOf(clock, city.updatedMs)
+        var c = city
+        c.raid?.let { raid ->
+            val limit = raid.startMs + RAID_LIMIT_MS
+            if (now < limit) return accrue(c, now)
+            c = lost(accrue(c, maxOf(limit, c.updatedMs)), raid.id)
+        }
+        while (true) {
+            val job = c.jobs.minByOrNull { it.endsMs } ?: break
+            if (job.endsMs > now) break
+            c = finish(accrue(c, maxOf(job.endsMs, c.updatedMs)), job)
+        }
+        return accrue(c, now)
+    }
+
+    private fun accrue(city: CityState, until: Long): CityState {
+        val elapsed = until - city.updatedMs
+        if (elapsed <= 0L) return city
+        val income = perHour(city)
+        val cap = storage(city.keepLevel) * HOUR_MS
+        // Loot may overfill the store; only income stops when it is full.
+        fun grow(have: Long, perHour: Int): Long = when {
+            have >= cap || perHour <= 0 -> have
+            elapsed >= (cap - have) / perHour + 1 -> cap
+            else -> minOf(cap, have + perHour * elapsed)
+        }
+        return city.copy(
+            updatedMs = until,
+            gold = grow(city.gold, income.gold), wood = grow(city.wood, income.wood), stone = grow(city.stone, income.stone),
+        )
+    }
+
+    private fun finish(city: CityState, job: CityJob): CityState {
+        val jobs = city.jobs - job
+        if (job.isKeep) return city.copy(keepLevel = job.level, jobs = jobs)
+        return city.copy(
+            jobs = jobs,
+            structures = city.structures.map { if (it.x == job.x && it.y == job.y) it.copy(level = job.level) else it },
+        )
+    }
+
+    // ------------------------------------------------------------------ orders
+
+    /** Carries out [order] on a city that is already up to date (see [at]). */
+    fun order(city: CityState, order: CityOrder): CityOutcome {
+        if (city.raid != null && order !is CityOrder.EndRaid) return CityOutcome(city, "Finish the raid first")
+        return when (order) {
+            is CityOrder.Build -> build(city, order)
+            is CityOrder.Upgrade -> upgrade(city, order.x, order.y)
+            is CityOrder.Specialize -> change(city, order.x, order.y) { game, s ->
+                Command.Specialize(s.id, order.specialization) to negative(game.specializationCost())
+            }
+            is CityOrder.Priority -> change(city, order.x, order.y) { _, s -> Command.SetPriority(s.id, order.priority) to Balance() }
+            is CityOrder.Sell -> sell(city, order.x, order.y)
+            is CityOrder.Recruit -> recruit(city, order.unitId)
+            CityOrder.UpgradeKeep -> upgradeKeep(city)
+            is CityOrder.StartRaid -> when {
+                order.raidId.length !in 8..64 -> CityOutcome(city, "Invalid raid")
+                city.structures.none { Content.isTower(it.defId) && it.defId != "wall" && city.jobAt(it.x, it.y)?.isSite != true } ->
+                    CityOutcome(city, "Finish a tower first")
+                else -> CityOutcome(city.copy(raid = CityRaid(order.raidId, city.updatedMs)))
+            }
+            is CityOrder.EndRaid -> endRaid(city, order)
+        }
+    }
+
+    /** A change of the stored resources in whole units. */
+    private class Balance(val gold: Int = 0, val wood: Int = 0, val stone: Int = 0)
+
+    private fun negative(c: Cost) = Balance(-c.gold, -c.wood, -c.stone)
+    private fun positive(c: Cost) = Balance(c.gold, c.wood, c.stone)
+
+    private fun CityState.plus(b: Balance) = copy(
+        gold = (gold + b.gold * HOUR_MS).coerceAtLeast(0L),
+        wood = (wood + b.wood * HOUR_MS).coerceAtLeast(0L),
+        stone = (stone + b.stone * HOUR_MS).coerceAtLeast(0L),
+    )
+
+    private fun affordable(city: CityState, c: Cost): Boolean =
+        city.resources.let { it.gold >= c.gold && it.wood >= c.wood && it.stone >= c.stone }
+
+    private fun build(city: CityState, o: CityOrder.Build): CityOutcome {
+        if (!Content.isTower(o.defId) && !Content.isBuilding(o.defId)) return CityOutcome(city, "Unknown building")
+        val wall = o.defId == "wall"
+        val same = city.structures.count { (it.defId == "wall") == wall }
+        val error = when {
+            wall && same >= maxWalls(city.keepLevel) -> "Only ${maxWalls(city.keepLevel)} walls. Upgrade the Keep for more."
+            !wall && same >= maxBuildings(city.keepLevel) -> "Only ${maxBuildings(city.keepLevel)} buildings. Upgrade the Keep for more."
+            !wall && city.jobs.size >= BUILDERS -> "Both builders are busy"
+            else -> null
+        }
+        if (error != null) return CityOutcome(city, error)
+        val game = plan(city)
+        val result = game.execute(Command.Place(o.defId, o.x, o.y))
+        if (result is CommandResult.Rejected) return CityOutcome(city, result.reason)
+        val paid = city.plus(negative(game.costOf(o.defId))).copy(structures = game.toSave().structures)
+        val time = buildMs(o.defId, 1)
+        return CityOutcome(if (time == 0L) paid else paid.copy(jobs = paid.jobs + CityJob(o.x, o.y, 1, city.updatedMs, city.updatedMs + time)))
+    }
+
+    private fun upgrade(city: CityState, x: Int, y: Int): CityOutcome {
+        val game = plan(city)
+        val s = game.structureAt(x, y)?.takeIf { it.kind != StructureKind.KEEP } ?: return CityOutcome(city, "Nothing to upgrade here")
+        val cost = game.upgradeCost(s)
+        val error = when {
+            city.jobAt(x, y) != null -> "The builders are already working here"
+            cost == null -> "Max level"
+            s.level >= maxLevel(city.keepLevel) -> "Upgrade the Keep to level ${s.level} first"
+            city.jobs.size >= BUILDERS -> "Both builders are busy"
+            !affordable(city, cost) -> "Not enough resources"
+            else -> null
+        }
+        if (error != null || cost == null) return CityOutcome(city, error)
+        return CityOutcome(
+            city.plus(negative(cost)).copy(
+                structures = city.structures.map { if (it.x == x && it.y == y) it.copy(invested = it.invested + cost) else it },
+                jobs = city.jobs + CityJob(x, y, s.level + 1, city.updatedMs, city.updatedMs + buildMs(s.defId, s.level + 1)),
+            ),
+        )
+    }
+
+    private fun upgradeKeep(city: CityState): CityOutcome {
+        val cost = keepCost(city.keepLevel)
+        val error = when {
+            cost == null -> "The Keep is at its highest level"
+            city.keepJob != null -> "The Keep is already being upgraded"
+            city.jobs.size >= BUILDERS -> "Both builders are busy"
+            !affordable(city, cost) -> "Not enough resources"
+            else -> null
+        }
+        if (error != null || cost == null) return CityOutcome(city, error)
+        val job = CityJob(CityJob.KEEP, CityJob.KEEP, city.keepLevel + 1, city.updatedMs, city.updatedMs + keepMs(city.keepLevel))
+        return CityOutcome(city.plus(negative(cost)).copy(jobs = city.jobs + job))
+    }
+
+    private fun sell(city: CityState, x: Int, y: Int): CityOutcome {
+        val job = city.jobAt(x, y)
+        val site = city.structures.firstOrNull { it.x == x && it.y == y }
+        if (job != null && job.isSite && site != null) {
+            return CityOutcome(city.plus(positive(site.invested)).copy(structures = city.structures - site, jobs = city.jobs - job))
+        }
+        return change(city, x, y) { game, s -> Command.Sell(s.id) to positive(game.sellValue(s)) }
+    }
+
+    /** Runs one of the base's own commands on the structure at ([x], [y]) and books the resources exactly. */
+    private fun change(city: CityState, x: Int, y: Int, command: (BaseGame, Structure) -> Pair<Command, Balance>): CityOutcome {
+        if (city.jobAt(x, y) != null) return CityOutcome(city, "The builders are still working here")
+        val game = plan(city)
+        val s = game.structureAt(x, y) ?: return CityOutcome(city, "Nothing stands here")
+        val (cmd, price) = command(game, s)
+        val result = game.execute(cmd)
+        if (result is CommandResult.Rejected) return CityOutcome(city, result.reason)
+        return CityOutcome(city.plus(price).copy(structures = game.toSave().structures))
+    }
+
+    private fun recruit(city: CityState, unitId: String): CityOutcome {
+        if (!Content.isUnit(unitId)) return CityOutcome(city, "Unknown soldier")
+        // An unfinished Barracks can't train anyone.
+        val game = base(city, finishedOnly = true)
+        val result = game.execute(Command.Recruit(unitId))
+        if (result is CommandResult.Rejected) return CityOutcome(city, result.reason)
+        return CityOutcome(city.plus(negative(Content.unit(unitId).cost)).copy(troops = game.toSave().troops))
+    }
+
+    // ------------------------------------------------------------------ raids
+
+    private fun endRaid(city: CityState, order: CityOrder.EndRaid): CityOutcome {
+        val raid = city.raid
+        if (raid == null || raid.id != order.raidId) return CityOutcome(city, "That raid is already over")
+        if (order.retreat) return CityOutcome(lost(city, raid.id))
+        return CityOutcome(settle(city, replay(city, order.commands)))
+    }
+
+    /** Fights the raid again from the player's commands. The result is the only one that counts. */
+    fun replay(city: CityState, commands: List<RaidCommand>): CityBattle {
+        val battle = CityBattle(city)
+        var next = 0
+        while (!battle.over) {
+            while (next < commands.size && next < RAID_MAX_COMMANDS && commands[next].tick <= battle.game.tick) battle.act(commands[next++].cmd)
+            battle.step()
+            battle.game.events.clear()
+        }
+        return battle
+    }
+
+    private fun settle(city: CityState, battle: CityBattle): CityState {
+        val raid = city.raid ?: return city
+        val after = battle.game.toSave()
+        val fought = after.structures.associateBy { it.x to it.y }
+        // Sites were not part of the battle; walls that fell are gone.
+        val standing = city.structures.mapNotNull { s -> if (city.jobAt(s.x, s.y)?.isSite == true) s else fought[s.x to s.y] }
+        // Survivors rest and heal at home.
+        val survivors = after.troops.map { it.copy(hp = Content.unit(it.defId).hp) }
+        val scarred = city.copy(
+            structures = standing,
+            jobs = city.jobs.filter { job -> job.isKeep || standing.any { it.x == job.x && it.y == job.y } },
+            troops = survivors,
+        )
+        val soldiersLost = city.troops.size - survivors.size
+        val wallsLost = city.structures.size - standing.size
+        if (!battle.won) return lost(scarred, raid.id, soldiersLost, wallsLost)
+        val gold = battle.game.res.gold.toInt()
+        val coins = raidCoins(city.wave)
+        return scarred.plus(Balance(gold = gold)).copy(
+            wave = city.wave + 1,
+            coins = city.coins + coins,
+            raid = null,
+            report = CityReport(raid.id, city.wave, true, gold, coins, soldiersLost, wallsLost),
+        )
+    }
+
+    private fun lost(city: CityState, raidId: String, soldiersLost: Int = 0, wallsLost: Int = 0): CityState {
+        val have = city.resources
+        val taken = Cost(have.gold / PLUNDER, have.wood / PLUNDER, have.stone / PLUNDER)
+        return city.plus(negative(taken)).copy(
+            raid = null,
+            report = CityReport(raidId, city.wave, false, soldiersLost = soldiersLost, wallsLost = wallsLost, plundered = taken),
+        )
+    }
+
+    // ------------------------------------------------------------------ the 3D base
+
+    /** The base as the player plans it, building sites included. */
+    fun plan(city: CityState): BaseGame = base(city, finishedOnly = false)
+
+    /** The base as raiders find it: building sites don't fight. */
+    internal fun battlefield(city: CityState): BaseGame = base(city, finishedOnly = true)
+
+    private fun base(city: CityState, finishedOnly: Boolean): BaseGame {
+        val structures = if (finishedOnly) city.structures.filter { city.jobAt(it.x, it.y)?.isSite != true } else city.structures
+        return BaseGame(city.seed).also {
+            it.loadFrom(city.toSave(structures))
+            it.applyEvolution(city.era)
+            it.upgradeKeep(city.keepLevel, 0)
+            it.productionMult = 0f
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------- items
+
+/** Where an item came from. It never changes, however often the item is traded. */
+@Serializable
+enum class ItemSource { FOUND, WON, EVENT, PURCHASED }
+
+/** A single thing a player owns. Its [id] is unique in its world, so it can be moved but never copied. */
+@Serializable
+data class Item(val id: Long, val kind: String, val source: ItemSource, val bornMs: Long)
+
+// ---------------------------------------------------------------------------------- messages
+
+/** Player → server: show me my city (founded on the first visit). */
+@Serializable @SerialName("cRead")
+data object CityRead : NetMsg()
+
+/** Player → server: do this. A repeated [requestId] is answered but never carried out twice. */
+@Serializable @SerialName("cDo")
+data class CityDo(val requestId: String, val order: CityOrder) : NetMsg()
+
+/** Server → player: the city as it is now, after [requestId] (or the reason why the order was refused). */
+@Serializable @SerialName("cView")
+data class CityView(
+    val worldId: String,
+    /** Server clock when this was sent, for the countdowns. */
+    val nowMs: Long,
+    val worldStartMs: Long,
+    val city: CityState? = null,
+    val items: List<Item> = emptyList(),
+    val requestId: String? = null,
+    val error: String? = null,
+) : NetMsg()

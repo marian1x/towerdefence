@@ -156,7 +156,7 @@ data class MapCelebration(
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -300,7 +300,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** The level battle being fought, or null for the realm base. */
     var battle: LevelBattle? = null
         private set
-    val game: BaseGame get() = battle?.game ?: campaign.base
+    /** The visit to this player's city in the online world, or null. */
+    var city by mutableStateOf<CityPlay?>(null)
+        private set
+    /** [campaign] shows the online city right now, so it must not be saved over the player's own realm. */
+    private var showingCity = false
+    val game: BaseGame get() = battle?.game ?: city?.raid?.game ?: campaign.base
     val hasSave: Boolean get() = saveFile.exists()
     /** Coins flying to the gold counter (drawn by the HUD overlay). */
     val coinFlies = ArrayList<CoinFly>()
@@ -487,6 +492,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             if (b != null && (b.intro > 0f || b.finished || hud.screen != Screen.GAME)) return false
             if (b?.coop != null) return true // co-op battles are paced by the server's turns
             if (inMatch) return mp?.running == true
+            city?.let { if (it.raid?.over != false || it.waiting) return false }
             return (hud.screen == Screen.GAME || hud.screen == Screen.WORLD) && !hud.paused &&
                 (hud.overlay == Overlay.NONE || hud.overlay == Overlay.ARMY)
         }
@@ -1017,10 +1023,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         saveProfile()
     }
 
-    val canOpenKeep: Boolean get() = battle == null && campaign.mp == null &&
+    val canOpenKeep: Boolean get() = battle == null && campaign.mp == null && city == null &&
         (hud.screen == Screen.GAME || hud.screen == Screen.WORLD)
 
     fun openKeep() {
+        if (city != null) {
+            if (city?.calm == true) hud.overlay = Overlay.CITY_KEEP
+            return
+        }
         if (battle == null && (hud.screen == Screen.GAME || hud.screen == Screen.WORLD)) hud.overlay = Overlay.EVOLUTION
     }
 
@@ -1175,6 +1185,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** Every player action goes through here: local battles apply it, co-op battles send it to the server. */
     private fun act(cmd: Command): CommandResult {
+        if (battle == null) city?.let { return it.act(cmd) }
         val co = battle?.coop ?: return game.execute(cmd)
         val g = game
         val err = when (cmd) {
@@ -1195,6 +1206,106 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (err != null) return CommandResult.Rejected(err)
         if (party?.command(cmd) != true) return CommandResult.Rejected("Not connected")
         return CommandResult.Ok
+    }
+
+    // ------------------------------------------------------------ online city (game server on the Pi)
+
+    fun openCity() {
+        if (battle != null || inMatch || city != null) return
+        hud.overlay = Overlay.CITY_GATE
+        if (!com.marian1x.agesofsiege.net.GameServerAccess.available(context)) return
+        val session = openParty()
+        session.leaveParty()
+        city = CityPlay(this, session)
+    }
+
+    /** The server showed the city for the first time on this visit. */
+    internal fun enterCity(state: com.marian1x.agesofsiege.core.CityState) {
+        save()
+        showingCity = true
+        clearVisuals()
+        campaign = Campaign(state.seed, CampaignSettings(playerName()))
+        campaign.showCity(state, announce = false)
+        buildWorld()
+        resetHudForNewGame()
+        hud.speed = 1
+        r3d.camTargetX = 14f
+        r3d.camTargetZ = 8.6f
+        audio.play("bong", 0.5f)
+    }
+
+    fun leaveCity() {
+        city = null
+        closeParty()
+        hud.overlay = Overlay.NONE
+        if (!showingCity) return
+        showingCity = false
+        clearVisuals()
+        campaign = loadOrNew()
+        buildWorld()
+        resetHudForNewGame()
+        hud.screen = Screen.MENU
+    }
+
+    /** The city changed: only what is different moves on screen. */
+    internal fun showCity(state: com.marian1x.agesofsiege.core.CityState, announce: Boolean) {
+        if (!showingCity || city?.raid != null) return
+        campaign.showCity(state, announce)
+        cachedPathsKey = ""
+        handleEvents(campaign.base.drainEvents())
+        refreshHud()
+    }
+
+    internal fun cityRefused(reason: String) {
+        toast(reason, 0xFFFFB0A0)
+        audio.play("error", 0.6f)
+    }
+
+    internal fun cityRaidOpened(raid: com.marian1x.agesofsiege.core.CityBattle, resumed: Boolean) {
+        clearVisuals()
+        hud.selected = null
+        hud.mode = InputMode.Normal
+        hud.buildPreview = null
+        hud.paused = false
+        hud.overlay = Overlay.NONE
+        killTimes.clear()
+        streakShown = 0
+        acc = 0f
+        cachedPathsKey = ""
+        if (resumed) toast("The raid starts again from the beginning", 0xFF9FD8FF)
+        handleEvents(raid.game.drainEvents())
+        refreshHud()
+    }
+
+    internal fun cityRaidClosed(state: com.marian1x.agesofsiege.core.CityState) {
+        clearVisuals()
+        hud.selected = null
+        hud.mode = InputMode.Normal
+        hud.speed = 1
+        hud.overlay = Overlay.NONE
+        campaign.showCity(state, announce = false)
+        campaign.base.drainEvents()
+        cachedPathsKey = ""
+        audio.play(if (state.report?.won == true) "victory" else "defeat", 0.8f, minGapMs = 0)
+        refreshHud()
+    }
+
+    fun startCityRaid() {
+        val r = city?.startRaid() ?: return
+        if (r is CommandResult.Rejected) cityRefused(r.reason) else hud.selected = null
+    }
+
+    fun retreatFromRaid() {
+        hud.overlay = Overlay.NONE
+        city?.endRaid(retreat = true)
+    }
+
+    fun upgradeCityKeep() {
+        val r = city?.order(com.marian1x.agesofsiege.core.CityOrder.UpgradeKeep) ?: return
+        if (r is CommandResult.Rejected) cityRefused(r.reason) else {
+            audio.play("upgrade")
+            hud.overlay = Overlay.NONE
+        }
     }
 
     // ------------------------------------------------------------ race (same level, two phones)
@@ -1429,7 +1540,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         audio.pause()
         save()
         // A battle in progress pauses itself so the player comes back to the pause menu.
-        if (battle?.finished == false && !inMatch && hud.overlay == Overlay.NONE) hud.overlay = Overlay.PAUSE
+        if ((battle?.finished == false && !inMatch || city?.raid?.over == false) && hud.overlay == Overlay.NONE) hud.overlay = Overlay.PAUSE
     }
 
     fun destroy() {
@@ -1463,7 +1574,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun save() {
-        if (campaign.mp != null) return // matches are not saved over the single-player game
+        if (campaign.mp != null || showingCity) return // matches and the online city are not saved over the single-player game
         val file = AtomicFile(saveFile)
         try {
             val contents = campaign.toSave().toJson().encodeToByteArray()
@@ -2004,11 +2115,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             acc += dt * timeScale
             var steps = 0
             while (acc >= BaseGame.DT && steps < 12) {
-                if (b != null) b.game.step() else campaign.step()
+                val raid = city?.raid
+                if (b != null) b.game.step() else if (raid != null) raid.step() else campaign.step()
                 handleEvents(game.drainEvents())
                 acc -= BaseGame.DT
                 steps++
                 if (battle !== b) break
+                if (raid?.over == true) {
+                    city?.endRaid()
+                    break
+                }
             }
             if (steps == 12) acc = 0f
         }
@@ -2017,7 +2133,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             if (waiting != hud.coopWaiting) hud.coopWaiting = waiting
         }
         val alpha = ((co?.acc ?: acc) / BaseGame.DT).coerceIn(0f, 1f)
-        val simDt = if (!simulating) 0f else dt * timeScale
+        // A calm online city has no battle running, but its people and flags still move.
+        val living = simulating || (city?.calm == true && hud.screen == Screen.GAME)
+        val simDt = if (!living) 0f else dt * timeScale
         conductMusic(dt)
         cam.syncView(hud.screen, campaign, hud.realmSel)
         if (hud.screen == Screen.GAME) {
@@ -2061,7 +2179,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
         }
         val fxDt = when {
-            simulating -> simDt
+            living -> simDt
             b != null && b.intro > 0f -> dt
             else -> 0f
         }
@@ -2077,6 +2195,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hudTimer += dt
         if (hudTimer > 0.1f) {
             hudTimer = 0f
+            city?.update()
             refreshHud()
         }
         r3d.render(frameTimeNanos)
@@ -2999,7 +3118,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 floatingTexts += FloatingText(ev.x, 1.3f, ev.y, "-${ev.damage}", 0xFFFF5A4A.toInt())
             }
             is GameEvent.RaidLost -> {
-                toast("The Keep fell! Raiders looted 20% of your resources.", 0xFFFF5A4A)
+                toast(if (city != null) "The Keep fell!" else "The Keep fell! Raiders looted 20% of your resources.", 0xFFFF5A4A)
                 shake = 0.8f
             }
             is GameEvent.VolleyCast -> {
@@ -3182,9 +3301,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun refreshHud() {
         val g = game
+        val calmCity = city?.takeIf { it.calm }?.city
+        if (calmCity != null) {
+            // The income of the last moments, so every price check on this phone sees it.
+            val have = calmCity.resources
+            g.res.gold = have.gold.toFloat()
+            g.res.wood = have.wood.toFloat()
+            g.res.stone = have.stone.toFloat()
+        }
         if (hud.screen == Screen.WORLD) hud.realmSecond = campaign.worldTime.toInt()
         val purse = g.purse(mySlot)
-        hud.gold = purse.gold.toInt()
+        // In a raid on the online city the battle counts only what it earned; the store is added for show.
+        val stored = city?.takeIf { it.raid != null }?.city?.resources?.gold ?: 0
+        hud.gold = purse.gold.toInt() + stored
         hud.wood = purse.wood.toInt()
         hud.stone = purse.stone.toInt()
         hud.wave = g.wave
@@ -3223,7 +3352,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         if (troops != hud.troops) hud.troops = troops
         if (hud.squadSel != null && troops.none { it.unitId == hud.squadSel && it.hired }) hud.squadSel = null
-        val abilities = Ability.entries.filter { g.abilityAllowed(it) && (b != null || it == Ability.VOLLEY || g.structures.values.any { s -> s.defId == "barracks" }) }
+        val abilities = if (calmCity != null) emptyList() else Ability.entries.filter { g.abilityAllowed(it) && (b != null || it == Ability.VOLLEY || g.structures.values.any { s -> s.defId == "barracks" }) }
         if (abilities != hud.abilities) hud.abilities = abilities
         hud.abilityReady = abilities.associateWith { 1f - g.cooldown(it, mySlot) / g.cooldownMax(it) }
         hud.abilitySeconds = abilities.associateWith { kotlin.math.ceil(g.cooldown(it, mySlot).toDouble()).toInt().coerceAtLeast(0) }
@@ -3269,6 +3398,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
     }
 
+    /** What a building earns: per minute in your own realm, per hour in the online world. */
+    private fun income(d: com.marian1x.agesofsiege.core.BuildingDef, level: Int): String {
+        val online = city != null
+        val p = d.produces * (Content.levelProductionMult(level) * (if (online) com.marian1x.agesofsiege.core.CityRules.INCOME_PER_HOUR else 1))
+        val unit = if (online) "hour" else "min"
+        return listOfNotNull(
+            p.gold.takeIf { it > 0 }?.let { "+$it gold/$unit" },
+            p.wood.takeIf { it > 0 }?.let { "+$it wood/$unit" },
+            p.stone.takeIf { it > 0 }?.let { "+$it stone/$unit" },
+        ).joinToString(" · ")
+    }
+
     private fun info(s: Structure): SelectedInfo {
         val name: String
         val maxLevel: Int
@@ -3300,12 +3441,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 val d = Content.building(s.defId)
                 name = if (hud.inBattle) d.name else EvolutionContent.structureName(game.era, d.id)
                 maxLevel = d.upgradeCosts.size + 1
-                val p = d.produces * Content.levelProductionMult(s.level)
-                stats = if (s.defId == "barracks") "Army capacity +${s.level * Content.ARMY_CAP_PER_BARRACKS_LEVEL}" else listOfNotNull(
-                    p.gold.takeIf { it > 0 }?.let { "+$it gold/min" },
-                    p.wood.takeIf { it > 0 }?.let { "+$it wood/min" },
-                    p.stone.takeIf { it > 0 }?.let { "+$it stone/min" },
-                ).joinToString(" · ")
+                stats = if (s.defId == "barracks") "Army capacity +${s.level * Content.ARMY_CAP_PER_BARRACKS_LEVEL}" else income(d, s.level)
             }
         }
         val nextStats: String?
@@ -3340,12 +3476,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     nextStats = if (s.defId == "barracks") {
                         "Next: Army cap +${nl * Content.ARMY_CAP_PER_BARRACKS_LEVEL}"
                     } else {
-                        val p = d.produces * Content.levelProductionMult(nl)
-                        "Next: " + listOfNotNull(
-                            p.gold.takeIf { it > 0 }?.let { "+$it gold/min" },
-                            p.wood.takeIf { it > 0 }?.let { "+$it wood/min" },
-                            p.stone.takeIf { it > 0 }?.let { "+$it stone/min" },
-                        ).joinToString(" · ")
+                        "Next: " + income(d, nl)
                     }
                 }
                 else -> { nextStats = null; nextRange = null }
@@ -3630,6 +3761,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** Rise from the base to the 3D realm. */
     fun openRealm() {
+        if (city != null) return
         hud.overlay = Overlay.NONE
         hud.screen = Screen.WORLD
     }
@@ -3788,7 +3920,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun recruit(unitId: String) {
-        val r = game.execute(Command.Recruit(unitId))
+        val r = act(Command.Recruit(unitId))
         if (r is CommandResult.Rejected) toast(r.reason, 0xFFFFB0A0) else handleEvents(game.drainEvents())
         refreshHud()
     }

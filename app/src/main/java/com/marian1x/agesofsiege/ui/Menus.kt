@@ -263,8 +263,8 @@ fun MainMenu(c: GameController) {
                 ) {
                     if (c.hasSave) c.continueGame() else c.hud.overlay = Overlay.NEW_GAME
                 }
-                HomeAction("Arcade", R.drawable.ic_build_catapult, Face.Purple, Modifier.weight(1f), subtitle = "Three short games") {
-                    c.hud.overlay = Overlay.ARCADE
+                HomeAction("Online City", R.drawable.ic_build_barracks, Face.Purple, Modifier.weight(1f), subtitle = "Grows while you're away") {
+                    c.openCity()
                 }
             }
             Spacer(Modifier.height(7.dp))
@@ -272,10 +272,8 @@ fun MainMenu(c: GameController) {
                 HomeAction("Play with Friends", R.drawable.ic_unit_knight, Face.Blue, Modifier.weight(1.25f), subtitle = "Co-op, Race & Realm") {
                     c.hud.overlay = Overlay.MULTIPLAYER
                 }
-                if (c.hasSave) {
-                    HomeAction("New World", R.drawable.ic_build_banner, Face.Blue, Modifier.weight(1f), subtitle = "Start a realm") {
-                        c.hud.overlay = Overlay.NEW_GAME
-                    }
+                HomeAction("Arcade", R.drawable.ic_build_catapult, Face.Blue, Modifier.weight(1f), subtitle = "Three short games") {
+                    c.hud.overlay = Overlay.ARCADE
                 }
             }
             Spacer(Modifier.height(7.dp))
@@ -405,7 +403,7 @@ fun NewGamePanel(c: GameController) {
 }
 
 @Composable
-private fun QuickAudioStrip(c: GameController) {
+internal fun QuickAudioStrip(c: GameController) {
     val prefs = c.prefs
     val sfxOn = prefs.sfxVolume > 0.01f
     val musicOn = prefs.musicVolume > 0.01f
@@ -492,7 +490,7 @@ fun PauseMenu(c: GameController) {
             Spacer(Modifier.height(8.dp))
             MenuButton("LEAVE MATCH", Modifier.fillMaxWidth(), danger = true) { c.leaveMatch() }
         } else {
-            MenuButton("RESTART", Modifier.fillMaxWidth(), danger = true) { c.hud.overlay = Overlay.CONFIRM_RESTART }
+            MenuButton("START A NEW WORLD", Modifier.fillMaxWidth(), danger = true) { c.hud.overlay = Overlay.CONFIRM_RESTART }
             Spacer(Modifier.height(8.dp))
             MenuButton("MAIN MENU", Modifier.fillMaxWidth(), icon = GameIcon.BACK) { c.toMainMenu() }
         }
@@ -532,7 +530,7 @@ fun SettingsPanel(c: GameController) {
         SettingsCard("Gameplay", GameIcon.SWORDS) {
             ToggleRow("Show damage numbers and coins", prefs.damageNumbers) { prefs.damageNumbers = it; c.applyPrefs() }
             ToggleRow("Camera shake", prefs.cameraShake) { prefs.cameraShake = it; c.applyPrefs() }
-            if (c.profile.tutorialDone && !c.inMatch) {
+            if (c.profile.tutorialDone && !c.inMatch && c.city == null) {
                 Spacer(Modifier.height(6.dp))
                 MenuButton("REPLAY TUTORIAL (1-1)", Modifier.fillMaxWidth(), icon = GameIcon.PLAY) {
                     c.replayTutorial()
@@ -551,7 +549,7 @@ fun SettingsPanel(c: GameController) {
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (c.hud.screen != Screen.MENU && !c.inMatch && !c.hud.inBattle) {
+            if (c.hud.screen != Screen.MENU && !c.inMatch && !c.hud.inBattle && c.city == null) {
                 Spacer(Modifier.height(10.dp))
                 GameText("Game pace", color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))

@@ -110,6 +110,13 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         applyModifiers()
     }
 
+    /** Shows a city of an online world. The server owns it, so this campaign is never stepped or saved. */
+    fun showCity(city: CityState, announce: Boolean) {
+        evolution = EvolutionState(era = city.era, keepLevel = city.keepLevel)
+        base.sync(city.toSave(), announce)
+        applyModifiers()
+    }
+
     fun updateSettings(s: CampaignSettings) {
         settings = s
         applyModifiers()

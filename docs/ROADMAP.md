@@ -103,7 +103,24 @@ Long-term competitive multiplayer mode combining **Travian-style persistent worl
 | **Evo Phase 3 — Time-Killer Offline Mini-Games** | Three Filament games with chain blasts, swipe streaks, boost cores, pause/resume, Fever, ruleset-scoped local bests and one Glory on the first scored finish each UTC day | 🟡 Implemented, playtest balancing pending |
 | **Campaign stories and Royal Armory** | A victory chapter after each mission with a lead into the next. Campaign stars fund skins and capped Offline Evolution upgrades for towers, troops and the Keep. | 🟡 Implemented, playtest pending |
 | **Offline Evolution rival strategy** | The rival earns research independently, sends scouting parties, claims camps, builds forward bases and marches from them to raid. The Keep manages local upgrades, eras and the Ark. | 🟡 Implemented, balance playtest pending |
-| **Evo Phase 4 — Online Evolution Persistent Server** | Opt-in server workshop alpha with persistent capped income and an idempotent scheduled upgrade. Next milestone is authoritative offline raid resolution, then replay, alliances and seasonal Orbital Ark | 🟡 Economy alpha implemented, staging pending |
+| **Evo Phase 4 — Online Evolution Persistent Server** | See "Online City" below. The first workshop alpha (one capped income and one timer) is replaced by it. | 🟡 In progress |
+
+### Online City — plan agreed 2026-12-30
+| Step | Content | Status |
+|---|---|---|
+| 1 Online base | One city per player, kept on the server (`gameserver/WorldStore.kt`: sealed journal and snapshots, orders are never carried out twice). Shared rules in `core/OnlineCity.kt`: income per hour while away, two builders, build times from a minute to three days, storage by Keep level. Raids are played on the phone and fought again on the server from the command log before anything is paid. | ✅ Checked on an emulator against a local server |
+| 2 Several worlds | Own start dates, fast start for late joiners, 7-day shield, raids between players with strength limits | Next |
+| 3 Jewels | Six types, very rare drops to collect from the map; improve armour, towers, buildings and the Keep. A failed upgrade costs the jewel, never the item | Planned |
+| 4 Keep prestige | Skins from coins and events, archers and cannons on the Keep towers, crafted from artifacts | Planned |
+| 5 Player market | Own price, counter-offers, item + coins swaps, small fee, waiting time for new accounts | Planned |
+| 6 Season pace | About 4 months to the last age and 5–6 to finish the Ark; weekly events | Planned |
+
+Items are only found, won or traded for now. No paid random chests, energy timers or penalties for missed days.
+Offline Evolution stays separate and faster; its difficulty decides how cleverly the rival plays.
+
+The server hosts a world only when `AOS_WORLD_ID` is set (`server/ages-of-siege-game.service`). World `1` lives in
+`world-1` in the service's state folder. A new id starts an empty world and leaves the old folder alone. Raise
+`CityRules.VERSION` whenever a rule changes: phones with other rules are asked to update instead of being corrected.
 
 ## Commercial polish & visual overhaul (approved 2026-12-01)
 Goal: elevate UI, 3D graphics/VFX, and gameplay depth to Google Play commercial quality before starting Evolution Mode.

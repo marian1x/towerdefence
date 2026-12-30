@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,52 +41,6 @@ import com.marian1x.agesofsiege.game.CoopInfo
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.PartySession
 import com.marian1x.agesofsiege.net.GameServerAccess
-import kotlinx.coroutines.delay
-
-@Composable
-private fun SeasonWorkshop(session: PartySession, onBack: () -> Unit) {
-    LaunchedEffect(session, session.online) {
-        if (session.online) {
-            while (true) {
-                session.refreshSeason()
-                delay(5_000)
-            }
-        }
-    }
-    SectionLabel("Season workshop")
-    val city = session.seasonCity
-    if (city != null) {
-        GameText("${city.seasonId} · Workshop level ${city.level}", color = GoldLight, fontSize = 17.sp, fontFamily = GameFont)
-        GameText("Warehouse · up to ${city.storageCap} of each resource", color = TextDim, fontSize = 12.sp)
-        CostRow(city.resources, true, fontSize = 14)
-        GameText("Per minute", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-        CostRow(city.perMinute, true, fontSize = 12)
-        val cost = city.upgradeCost
-        if (city.upgradeRemainingMs > 0) {
-            val remaining = (city.upgradeRemainingMs + 999) / 1000
-            GameText("Upgrade completes in ${remaining / 60}m ${remaining % 60}s", color = GoldLight, fontSize = 14.sp,
-                modifier = Modifier.padding(vertical = 6.dp))
-        } else if (cost != null) {
-            val affordable = city.resources.gold >= cost.gold && city.resources.wood >= cost.wood && city.resources.stone >= cost.stone
-            SectionLabel("Upgrade · ${city.upgradeDurationMs / 60_000} min")
-            CostRow(cost, affordable, fontSize = 12)
-            Spacer(Modifier.height(6.dp))
-            MenuButton(
-                if (session.seasonUpgradePending) "SCHEDULING…" else "UPGRADE WORKSHOP",
-                Modifier.fillMaxWidth(),
-                primary = true,
-                enabled = session.online && affordable && !session.seasonUpgradePending,
-            ) { session.upgradeSeasonWorkshop() }
-        } else {
-            GameText("Maximum workshop level", color = GoldLight, fontSize = 14.sp)
-        }
-    } else if (session.seasonIssue == null) {
-        GameText("Loading your city…", color = TextDim, fontSize = 13.sp)
-    }
-    session.seasonIssue?.let { GameText(it, color = Danger, fontSize = 13.sp) }
-    Spacer(Modifier.height(6.dp))
-    MenuButton("BACK TO PARTIES", Modifier.fillMaxWidth(), icon = GameIcon.BACK, onClick = onBack)
-}
 
 private fun playerColor(slot: Int) = Color(0xFF000000 or CoopInfo.COLORS[slot.coerceIn(0, 3)].toLong())
 
@@ -108,15 +61,7 @@ internal fun PartyPanel(c: GameController) {
         GameText(session.status, color = if (session.state == PartySession.State.OFFLINE) Color(0xFFFFB070) else TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(6.dp))
     }
-    var showSeason by remember { mutableStateOf(false) }
     if (party == null) {
-        if (showSeason && session.seasonAlpha) {
-            SeasonWorkshop(session) { showSeason = false }
-            return
-        }
-        if (session.online && session.seasonAlpha) {
-            MenuButton("ONLINE EVOLUTION · ALPHA", Modifier.fillMaxWidth(), icon = GameIcon.CROWN) { showSeason = true }
-        }
         var levelId by remember { mutableStateOf(c.profile.currentLevel().id) }
         var code by remember { mutableStateOf("") }
         var mode by remember { mutableStateOf(0) }

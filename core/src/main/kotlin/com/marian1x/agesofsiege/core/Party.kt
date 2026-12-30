@@ -89,7 +89,8 @@ data class GameHello(
 data class GameWelcome(
     val playerId: String,
     val realmSupported: Boolean = false,
-    val seasonAlpha: Boolean = false,
+    /** Version of the online city rules ([CityRules.VERSION]) this server plays by, 0 without an online world. */
+    val cityRules: Int = 0,
 ) : NetMsg()
 
 @Serializable @SerialName("pCreate")

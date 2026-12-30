@@ -121,6 +121,7 @@ fun GameScreen(c: GameController) {
                 c.cancelMatch()
                 hud.overlay = Overlay.NONE
             }
+            hud.overlay == Overlay.CITY_GATE -> c.leaveCity()
             hud.overlay != Overlay.NONE -> hud.overlay = Overlay.NONE
             hud.screen == Screen.WORLD -> c.openBase()
             hud.screen == Screen.CAMPAIGN -> c.toMainMenu()
@@ -161,7 +162,7 @@ fun GameScreen(c: GameController) {
             }
         }
         when (hud.overlay) {
-            Overlay.PAUSE -> PauseMenu(c)
+            Overlay.PAUSE -> c.city?.let { CityMenu(c, it) } ?: PauseMenu(c)
             Overlay.SETTINGS -> SettingsPanel(c)
             Overlay.NEW_GAME -> NewGamePanel(c)
             Overlay.CONFIRM_RESTART -> ConfirmRestart(c)
@@ -180,10 +181,18 @@ fun GameScreen(c: GameController) {
             Overlay.ARMORY -> ArmoryDialog(c)
             Overlay.CARDS -> CardReveal(c)
             Overlay.LOADOUT -> LoadoutDialog(c)
+            Overlay.CITY_GATE -> CityGateDialog(c)
+            Overlay.CITY_KEEP -> CityKeepDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro) {
             SpoilsDialog(c)
+        }
+        c.city?.let { play ->
+            if (hud.screen == Screen.GAME) {
+                CitySettling(play)
+                play.report?.let { if (hud.overlay == Overlay.NONE) CityReportDialog(play, it) }
+            }
         }
         if (hud.screen != Screen.MENU) {
             WaitingForFriend(c)
@@ -393,7 +402,7 @@ private fun WorldOverlay(c: GameController) {
                 }
             }
             val mine = c.hud.coop == null || s.owner == mySlot
-            if (!mine || c.hud.intro) continue
+            if (!mine || c.hud.intro || c.city?.raid != null) continue
             val canSpec = !s.towerDef.isSupport && s.level >= Content.SPECIALIZATION_LEVEL && s.specialization == null
             if (canSpec) {
                 // Pulsing golden crown badge when a Level 3 tower can pick a specialization.
@@ -415,7 +424,7 @@ private fun WorldOverlay(c: GameController) {
                     close()
                 }
                 drawPath(crown, GoldLight)
-            } else if (c.hud.selected?.id != s.id && c.hud.mode !is InputMode.Build) {
+            } else if (c.hud.selected?.id != s.id && c.hud.mode !is InputMode.Build && c.city == null) {
                 val up = g.upgradeCost(s)
                 if (up != null && purse.canAfford(up)) {
                     // Subtle green upward pip when an upgrade is affordable.
@@ -434,6 +443,7 @@ private fun WorldOverlay(c: GameController) {
                 }
             }
         }
+        drawCityJobs(c, pos, textPaint)
         for (t in c.floatingTexts) {
             if (!r.worldToScreen(t.x, t.y, t.z, pos)) continue
             val a = (t.life / t.maxLife).coerceIn(0f, 1f)
@@ -514,10 +524,11 @@ private fun Hud(c: GameController) {
             MatchBadge(c, Modifier.padding(top = 4.dp))
             RacePanel(c, Modifier.padding(top = 4.dp))
             TeamPanel(c, Modifier.padding(top = 4.dp))
+            CityStatus(c, Modifier.padding(top = 4.dp))
         }
         // Top-center compact wave banner + boss bar + FTUE tutorial prompt + wave start notice.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-            WaveBanner(c, Modifier)
+            if (c.city?.calm == true) CityBanner(c) else WaveBanner(c, Modifier)
             if (hud.spoils.isNotEmpty()) SpoilsStrip(hud.spoils, Modifier.padding(top = 3.dp).widthIn(max = 330.dp))
             BossBar(c, Modifier.padding(top = 4.dp))
             hud.tutorialStep?.let { step ->
@@ -537,7 +548,7 @@ private fun Hud(c: GameController) {
         // Top-right compact controls.
         Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!c.inMatch) {
+                if (!c.inMatch && c.city?.calm != true) {
                     RoundButton(
                         icon = if (hud.paused) GameIcon.PLAY else GameIcon.PAUSE,
                         highlight = hud.paused,
@@ -552,7 +563,13 @@ private fun Hud(c: GameController) {
             Spacer(Modifier.height(4.dp))
             CameraControls(c)
             Spacer(Modifier.height(5.dp))
-            if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val city = c.city
+            if (city != null) {
+                if (city.calm) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NavButton("KEEP · LV.${city.city?.keepLevel ?: 1}", icon = GameIcon.CASTLE) { c.openKeep() }
+                    NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SWORDS) { hud.overlay = Overlay.ARMY }
+                }
+            } else if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val evoReady = c.campaign.canAdvanceEra().first || c.campaign.canBuildArkStage().first
                 NavButton(
                     if (hud.era == Era.CYBERPUNK) "KEEP · ARK ${hud.arkStage}/5" else "KEEP · LV.${c.campaign.evolution.keepLevel}",
@@ -641,7 +658,7 @@ private fun Hud(c: GameController) {
                         }
                     }
                 }
-                BuildBar(c, Modifier)
+                if (c.city?.raid == null) BuildBar(c, Modifier)
             }
         }
         AbilityBar(c, Modifier.align(Alignment.BottomEnd))
@@ -1154,7 +1171,7 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                     val spec = Content.specProfile(s.defId, specialization)
                     Spacer(Modifier.height(3.dp))
                     GameText("${spec.name} · ${spec.benefit}", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
-                } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine) {
+                } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine && c.city?.raid == null) {
                     Spacer(Modifier.height(5.dp))
                     NavButton("SPECIALIZE", icon = GameIcon.CROWN, highlight = true) { c.hud.overlay = Overlay.SPECIALIZATION }
                 }
@@ -1179,7 +1196,7 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                 Spacer(Modifier.height(7.dp))
                 NavButton("MANAGE KEEP", icon = GameIcon.CASTLE, highlight = true) { c.openKeep() }
             }
-            if (s.kind != StructureKind.KEEP && s.mine) {
+            if (c.city != null) CityActions(c, s) else if (s.kind != StructureKind.KEEP && s.mine) {
                 Spacer(Modifier.height(7.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     val up = s.upgradeCost
@@ -1237,7 +1254,7 @@ private fun SpecializationDialog(c: GameController, s: SelectedInfo) {
 }
 
 @Composable
-private fun ActionButton(
+internal fun ActionButton(
     label: String,
     cost: Cost,
     enabled: Boolean,
