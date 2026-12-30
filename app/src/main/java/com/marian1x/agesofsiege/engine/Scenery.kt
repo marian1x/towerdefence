@@ -89,6 +89,15 @@ internal object SceneryArt {
         )
     }
 
+    /** Parks of the Cyberpunk age: blossom and turquoise crowns, mint lawns, pale stones. */
+    private val cyber = Look(
+        listOf(Ramp(0xB24C9C, 0xF08CCE, 0xFFD2F0), Ramp(0x1F8FA0, 0x4CCFD2, 0xB6F8EE), Ramp(0x7A62C8, 0xB09CF0, 0xE4DAFF)),
+        listOf(Ramp(0x1D7E94, 0x46BCC8, 0xAEF2EC)),
+        Ramp(0x3FA79A, 0x6CD8BC, 0xC4FBE2), Ramp(0x3A9CA8, 0x64CFD0, 0xC0F8F0),
+        0xA9B2D8, 0xEDF0FF, intArrayOf(0xFFFFFF, 0xFF7AD9, 0x7AE9FF, 0xFFE08A), 0.12f,
+        0xA9B2D8, 0xEDF0FF,
+    )
+
     // ------------------------------------------------------------------ prototypes
 
     private val UP = V3(0f, 1f, 0f)
@@ -537,8 +546,7 @@ internal object SceneryArt {
         }
     }
 
-    private class Set(theme: LevelTheme) {
-        val look = look(theme)
+    private class Set(theme: LevelTheme, val look: Look) {
         val trees = if (look.dead) List(4) { deadTree(it * 31 + 5) } else look.leaves.flatMapIndexed { i, r -> List(2) { broadleaf(r, i * 17 + it * 7 + 3, true) } }
         val farTrees = if (look.dead) trees.take(2) else look.leaves.mapIndexed { i, r -> broadleaf(r, i * 13 + 91, false) }
         val pines = look.pines.flatMapIndexed { i, r -> List(2) { conifer(r, i * 19 + it * 5 + 1, true, look.snow) } }
@@ -561,6 +569,7 @@ internal object SceneryArt {
     }
 
     private val sets = HashMap<LevelTheme, Set>()
+    private val cyberSet by lazy { Set(LevelTheme.NIGHT, cyber) }
 
     private fun <T> List<T>.pick(rnd: Random) = this[rnd.nextInt(size)]
 
@@ -574,9 +583,11 @@ internal object SceneryArt {
     fun build(
         theme: LevelTheme, tiles: Array<Tile>, w: Int, h: Int, obstacles: List<Obstacle>, seed: Int, density: Float,
         roadDistance: (Float, Float) -> Float, waterDistance: (Float, Float) -> Float, reach: Int = 7,
+        /** A city stands around the field: trees gather in parks and nothing wild grows. */
+        city: Boolean = false,
     ): Scenery {
         val out = Scenery()
-        val set = sets.getOrPut(theme) { Set(theme) }
+        val set = if (city) cyberSet else sets.getOrPut(theme) { Set(theme, look(theme)) }
         val rnd = Random(seed * 13 + 1)
         fun free(x: Float, z: Float, gap: Float) = roadDistance(x, z) > gap && waterDistance(x, z) > gap
         fun turn() = rnd.nextFloat() * 6.283f
@@ -622,7 +633,7 @@ internal object SceneryArt {
         }
         val groups = ArrayList<Block>()
         val rocky = set.look.dead || set.look.snow
-        repeat(120) {
+        if (!city) repeat(120) {
             if (groups.size >= if (rocky) 16 else 10) return@repeat
             val px = -6.5f + rnd.nextFloat() * (w + 13f)
             val pz = -6.5f + rnd.nextFloat() * (h + 11f)
@@ -644,7 +655,7 @@ internal object SceneryArt {
                 if (!inField && free(x, z, min(s * 0.9f, 1.3f))) crag(x, z, s)
             }
         }
-        repeat(if (rocky) 26 else 14) {
+        repeat(if (city) 0 else if (rocky) 26 else 14) {
             val a = turn()
             val px = w / 2f + cos(a) * (w / 2f + 10f + rnd.nextFloat() * 5f)
             val pz = h / 2f - abs(sin(a)) * (h / 2f + 9f + rnd.nextFloat() * 5f)
@@ -690,7 +701,7 @@ internal object SceneryArt {
         for (y in -reach until h + reach) for (x in -reach until w + reach) {
             if (x in 0 until w && y in 0 until h) continue
             val d = max(max(-x, x - (w - 1)), max(-y, y - (h - 1)))
-            val chance = (if (set.look.dead) 0.3f else if (d <= 1) 0.34f else if (d <= 2) 0.75f else 0.95f) * (0.4f + 0.6f * density)
+            val chance = (if (set.look.dead) 0.3f else if (city) (if (d <= 2) 0.3f else 0.42f) else if (d <= 1) 0.34f else if (d <= 2) 0.75f else 0.95f) * (0.4f + 0.6f * density)
             if (rnd.nextFloat() < chance) {
                 val px = x + 0.15f + rnd.nextFloat() * 0.7f
                 val pz = y + 0.15f + rnd.nextFloat() * 0.7f
@@ -704,7 +715,7 @@ internal object SceneryArt {
                 if (!free(px, pz, 0.1f) || blocked(px, pz, 0.05f)) return@repeat
                 if (rnd.nextFloat() < 0.4f && free(px, pz, 0.32f)) bush(px, pz, 0.8f + rnd.nextFloat() * 0.6f) else undergrowth(px, pz, 0.9f + rnd.nextFloat() * 0.4f)
             }
-            if (d <= 2 && rnd.nextFloat() < 0.12f && free(x + 0.5f, y + 0.5f, 0.45f) && !blocked(x + 0.5f, y + 0.5f, 0.4f)) {
+            if (!city && d <= 2 && rnd.nextFloat() < 0.12f && free(x + 0.5f, y + 0.5f, 0.45f) && !blocked(x + 0.5f, y + 0.5f, 0.4f)) {
                 val farms = theme == LevelTheme.MEADOW || theme == LevelTheme.AUTUMN
                 when {
                     farms && rnd.nextFloat() < 0.35f -> out.solids.stamp(set.hay, x + 0.5f, 0f, y + 0.5f, turn(), 1.15f)
@@ -719,7 +730,7 @@ internal object SceneryArt {
         // The woods roll on to the horizon in bigger, simpler trees, so the edge of the world never shows.
         val step = 1.55f
         var fz = -reach - WOODS
-        while (fz < h + reach + WOODS) {
+        while (!city && fz < h + reach + WOODS) {
             var fx = -reach - WOODS
             while (fx < w + reach + WOODS) {
                 val px = fx + rnd.nextFloat() * step

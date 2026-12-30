@@ -41,6 +41,8 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
         val waterFlow: Float = 1f,
         /** Contrast of the painted grass strokes (snow and ash are calmer). */
         val strokes: Float = 1f,
+        /** 1 = laid with ceramic plates and streets of light instead of grass and earth. */
+        val tech: Float = 0f,
     )
 
     /** Soft shade painted on the floor under a tree or rock. */
@@ -107,9 +109,9 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                 0x9AA2A8, 0xBCC4C8, 0x5E6A70, 0x30383E,
             )
             Era.CYBERPUNK -> Palette(
-                0x34466A, 0x52658E, 0x5A4A80, 0.4f, 0x283654,
-                0x5E5480, 0x7A709E, 0x3A2A5C, 0x1C1430, glow = 0xD946EF, glowAmount = 0.5f, clouds = 0f,
-                waterDeep = 0x1E4870, waterShallow = 0x3C7898, foam = 0xA8C4E0,
+                0x7F93D2, 0xCBD6F8, 0xA9BCEC, 0.2f, 0x8496CE,
+                0x3C4486, 0x545EA8, 0xDCE4FA, 0x6A78B4, glow = 0x4FDCFF, glowAmount = 1f, clouds = 0.25f,
+                waterDeep = 0x2C7ED0, waterShallow = 0x6CD0F4, foam = 0xF0FCFF, strokes = 0.12f, tech = 1f,
             )
         }
 
@@ -201,6 +203,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
         lin("waterShallow", p.waterShallow)
         lin("foam", p.foam, p.waterGlow)
         instance.setParameter("clouds", p.clouds)
+        instance.setParameter("tech", p.tech)
     }
 
     /**
@@ -491,6 +494,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "origin")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "field")
                 .uniformParameter(MaterialBuilder.UniformType.FLOAT, "clouds")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "tech")
             for (name in listOf("grassDark", "grassLight", "dry", "forest", "road", "roadLight", "bank", "bankDark", "glow", "waterDeep", "waterShallow", "foam")) {
                 b.uniformParameter(MaterialBuilder.UniformType.FLOAT4, name)
             }
@@ -510,8 +514,10 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             highp float t = getUserTime().x;
 
                             // Blades hang over the edges of roads and ponds; a slow wobble keeps the edges hand-drawn.
-                            float wobble = (mid.g - 0.5) * 0.3;
-                            float hang = fine.b * 0.12;
+                            // (Streets of the last age have ruler-straight edges.)
+                            float tech = materialParams.tech;
+                            float wobble = (mid.g - 0.5) * 0.3 * (1.0 - tech);
+                            float hang = fine.b * 0.12 * (1.0 - tech);
                             float roadIn = -(m.r + wobble * 0.5 + hang);
                             float pondIn = -(m.g + wobble * 1.15 + hang * 0.45);
                             float inside = max(roadIn, pondIn);
@@ -531,6 +537,23 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             float outside = smoothstep(-0.2, 2.6, max(beyond.x, beyond.y));
                             grass = mix(grass, materialParams.forest.rgb, outside * 0.8);
                             grass *= 1.0 + ((fine.r - 0.5) * 1.35 + (mid.r - 0.5) * 0.35) * strokes;
+                            // Ceramic plates, two tiles wide, with a few seams of running light.
+                            highp vec2 grid = p * 0.5;
+                            highp vec2 cell = floor(grid);
+                            vec2 inCell = fract(grid);
+                            float tone = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 437.585);
+                            vec2 toSeam = min(inCell, 1.0 - inCell) * 2.0;
+                            float seamAa = max(fwidth(p.x) + fwidth(p.y), 0.004) * 0.6;
+                            float seam = 1.0 - smoothstep(0.022, 0.022 + seamAa, min(toSeam.x, toSeam.y));
+                            float inlay = 1.0 - smoothstep(0.02, 0.02 + seamAa, abs(min(toSeam.x, toSeam.y) - 0.34));
+                            vec3 plate = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, 0.25 + 0.6 * tone + (broad.r - 0.5) * 0.6);
+                            plate = mix(plate, materialParams.forest.rgb, outside * 0.55);
+                            plate *= 1.0 - seam * 0.3;
+                            float run = fract((p.x + p.y) * 0.09 - t * 0.12 + tone);
+                            float circuit = max(seam * step(0.62, fract(tone * 7.3)), inlay * step(0.86, tone));
+                            circuit *= 0.3 + 1.1 * smoothstep(0.75, 1.0, run);
+                            plate = mix(plate, materialParams.glow.rgb, min(circuit, 1.0) * 0.75);
+                            grass = mix(grass, plate, tech);
                             // Sunlit rim right above the bank.
                             float rim = smoothstep(-0.14, -0.01, inside) * (1.0 - sunk);
                             grass = mix(grass, materialParams.grassLight.rgb * 1.12, rim * mix(0.15, 0.55, farSide));
@@ -540,6 +563,11 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             vec3 dirt = mix(materialParams.road.rgb, materialParams.roadLight.rgb, worn);
                             dirt *= 1.0 + (fine.g - 0.5) * 0.7;
                             dirt *= 1.0 - smoothstep(0.52, 0.72, 1.0 - broad.g) * 0.12;
+                            // Streets: smooth, with a dashed guide light down the middle.
+                            vec3 street = mix(materialParams.road.rgb, materialParams.roadLight.rgb, smoothstep(0.0, 0.5, roadIn));
+                            dirt = mix(dirt, street, tech);
+                            float guide = smoothstep(0.5, 0.53, roadIn) * step(0.45, fract((p.x + p.y) * 0.7 - t * 0.5)) * tech;
+                            dirt = mix(dirt, vec3(0.85, 0.97, 1.0), guide * 0.8);
                             // Shade cast by the bank, and a softer one hugging the near edge.
                             dirt *= 1.0 - (1.0 - smoothstep(bankW, bankW + mix(0.08, 0.26, farSide), roadIn)) * mix(0.16, 0.3, farSide);
 
@@ -558,7 +586,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             // Earth bank between the meadow and whatever lies below it.
                             float onBank = 1.0 - smoothstep(bankW - aa, bankW + aa, inside);
                             vec3 earth = mix(materialParams.bank.rgb, materialParams.bankDark.rgb, smoothstep(0.15, 1.0, inside / bankW));
-                            earth *= 1.0 + (fine.g - 0.5) * 1.1;
+                            earth *= 1.0 + (fine.g - 0.5) * 1.1 * (1.0 - tech);
                             vec3 low = mix(mix(dirt, pond, isPond), earth, onBank);
                             vec3 col = mix(grass, low, sunk);
                             float wetness = sunk * isPond * (1.0 - onBank);
@@ -571,12 +599,16 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             material.normal = normalize(vec3((wa - 0.5) * 0.5 * wetness * flow, (wb - 0.5) * 0.5 * wetness * flow, 1.0));
                             prepareMaterial(material);
                             material.baseColor = vec4(col, 1.0);
-                            material.roughness = mix(0.95, mix(0.22, 0.7, foam), wetness);
+                            material.roughness = mix(mix(0.95, 0.42, tech), mix(0.22, 0.7, foam), wetness);
                             material.metallic = 0.0;
-                            material.reflectance = mix(0.15, 0.45, wetness);
+                            material.reflectance = mix(mix(0.15, 0.45, tech), 0.45, wetness);
                             // Glowing cracks in the banks and lava pools (Ashen Marches).
                             float pulse = 0.7 + 0.3 * sin(t * 1.8 + p.x * 2.7 + p.y * 1.3);
-                            vec3 glowCol = materialParams.glow.rgb * sunk * onBank * smoothstep(0.5, 0.62, fine.g) * materialParams.glow.a * pulse;
+                            float cracks = sunk * onBank * smoothstep(0.5, 0.62, fine.g);
+                            // The last age: light along every kerb and shore, in the seams and down the streets.
+                            float kerb = smoothstep(bankW - aa, bankW + aa, inside) * (1.0 - smoothstep(bankW + 0.045, bankW + 0.045 + aa * 2.0, inside));
+                            float neon = kerb * 0.95 + (1.0 - sunk) * circuit * 0.6 + sunk * (1.0 - isPond) * guide * 0.7;
+                            vec3 glowCol = materialParams.glow.rgb * mix(cracks, neon, tech) * materialParams.glow.a * pulse;
                             glowCol += pond * wetness * materialParams.foam.a * (0.8 + 0.2 * pulse);
                             material.emissive = vec4(glowCol, 0.0);
                         }

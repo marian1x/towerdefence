@@ -40,7 +40,10 @@ import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.GameEvent
 import com.marian1x.agesofsiege.core.Phase
+import com.marian1x.agesofsiege.core.HeroRecord
 import com.marian1x.agesofsiege.core.SaveData
+import com.marian1x.agesofsiege.core.SeasonFinale
+import com.marian1x.agesofsiege.core.SeasonStory
 import com.marian1x.agesofsiege.core.Structure
 import com.marian1x.agesofsiege.core.StructureKind
 import com.marian1x.agesofsiege.core.TowerSpecialization
@@ -50,6 +53,7 @@ import com.marian1x.agesofsiege.engine.TerrainArt
 import com.marian1x.agesofsiege.engine.PaintedGround
 import com.marian1x.agesofsiege.engine.SceneryArt
 import com.marian1x.agesofsiege.engine.Mesh
+import com.marian1x.agesofsiege.engine.CyberArt
 import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
 import com.marian1x.agesofsiege.engine.ModelLibrary
@@ -303,6 +307,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** The visit to this player's city in the online world, or null. */
     var city by mutableStateOf<CityPlay?>(null)
         private set
+    /** The last show of a season, or null. */
+    var launch by mutableStateOf<ArkLaunch?>(null)
+        private set
+    private var viewBeforeLaunch: FloatArray? = null
     /** [campaign] shows the online city right now, so it must not be saved over the player's own realm. */
     private var showingCity = false
     val game: BaseGame get() = battle?.game ?: city?.raid?.game ?: campaign.base
@@ -460,7 +468,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val tarShown = ArrayList<Boolean>()
     private val tarMi = r3d.litInstance(0x2A1C12, r3d.ghostMaterial, 0.72f)
     private val tarMesh by lazy { mesh("disc") { Models.discMesh(this) } }
+    /** Bright shots and flames. */
     private val arkGlowMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
+    /** Everything the Cyberpunk age builds. */
+    private val neonMi = r3d.litInstance(0xFFFFFF, r3d.neonMaterial)
+    private val traffic = SkyTraffic(r3d)
     private val foliageMi = r3d.litInstance(0xFFFFFF, r3d.foliageMaterial).also { it.setParameter("wind", 1f) }
     private val emberMi = r3d.litInstance(0xFFFFFF, r3d.glowMaterial)
     /** Trees of the painted battlefields: the same swaying material as grass, but much stiffer. */
@@ -1643,20 +1655,89 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is CommandResult.Ok -> {
                 audio.play("victory", 0.9f, minGapMs = 0)
                 val stage = campaign.evolution.arkStage
-                if (battle == null && !r3d.showingRealm) buildWorld()
-                fx.burst(ARK_X, 2.2f, ARK_Z, 34, if (campaign.evolution.arkLaunched) 0xFFD859 else 0xD946EF, glow = true, speed = 3.6f, up = 4.5f, size = 0.11f, life = 1.4f, glowIntensity = 3.8f)
-                fx.shockwave(ARK_X, ARK_Z, 5.5f, 0xD946EF, life = 0.75f, y = 0.07f)
-                toast(
-                    if (campaign.evolution.arkLaunched) "ORBITAL ARK LAUNCHED! Galaxy ${roman(campaign.evolution.galaxy)} Conquered!"
-                    else "Orbital Ark Stage $stage/5 Complete!",
-                    if (campaign.evolution.arkLaunched) 0xFFFFD859 else 0xFFF0ABFC,
-                )
                 hud.evolutionVersion++
                 save()
+                if (campaign.evolution.arkLaunched) {
+                    startLaunch(soloFinale())
+                    refreshHud()
+                    return
+                }
+                if (battle == null && !r3d.showingRealm) buildWorld()
+                fx.burst(ARK_X, 2.2f, ARK_Z, 34, 0xD946EF, glow = true, speed = 3.6f, up = 4.5f, size = 0.11f, life = 1.4f, glowIntensity = 3.8f)
+                fx.shockwave(ARK_X, ARK_Z, 5.5f, 0xD946EF, life = 0.75f, y = 0.07f)
+                toast("Orbital Ark Stage $stage/5 Complete!", 0xFFF0ABFC)
                 refreshHud()
             }
             is CommandResult.Rejected -> toast(r.reason, 0xFFFF8866)
         }
+    }
+
+    // ------------------------------------------------------------ the end of a season
+
+    /** The chronicle of a single-player realm. A wave counts as a day. */
+    private fun soloFinale(): SeasonFinale {
+        val base = campaign.base
+        val built = base.structures.values.filter { it.kind != StructureKind.KEEP && it.kind != StructureKind.WALL }
+        val best = built.filter { it.kind == StructureKind.TOWER }.maxByOrNull { it.kills }
+        val days = base.wave.coerceAtLeast(1)
+        val you = HeroRecord(
+            name = playerName(), raidsWon = days - 1, kills = built.sumOf { it.kills } + base.troops.sumOf { it.kills },
+            keepLevel = campaign.evolution.keepLevel, built = built.size, upgraded = built.sumOf { it.level - 1 },
+            soldiersTrained = hud.armyTotal, champion = best?.let { EvolutionContent.structureName(Era.CYBERPUNK, it.defId) },
+            championKills = best?.kills ?: 0,
+        )
+        val world = "Galaxy ${roman(campaign.evolution.galaxy)}"
+        return SeasonFinale(world, days, 2, SeasonStory.solo(world, days, you, campaign.rival))
+    }
+
+    fun replayLaunch() {
+        if (campaign.evolution.arkLaunched && launch == null && battle == null && !showingCity) startLaunch(soloFinale())
+    }
+
+    /** Shows the Ark leaving the base that stands here now, followed by the pages of [finale]. */
+    private fun startLaunch(finale: SeasonFinale) {
+        if (launch != null) return
+        hud.overlay = Overlay.NONE
+        hud.selected = null
+        hud.mode = InputMode.Normal
+        hud.buildPreview = null
+        hud.screen = Screen.GAME
+        cam.syncView(Screen.GAME, campaign, null)
+        syncOverlays(0f, 0f)
+        hud.toasts.clear()
+        buildWorld()
+        viewBeforeLaunch = floatArrayOf(r3d.camTargetX, r3d.camTargetZ, cam.zoomTo ?: r3d.camDistance, r3d.camYawDeg)
+        cam.zoomTo = null
+        launch = ArkLaunch(finale, r3d, fx, audio, ARK_X, ARK_Z, shake = { r3d.shake = if (prefs.cameraShake) it else 0f })
+    }
+
+    fun endLaunch() {
+        val show = launch ?: return
+        launch = null
+        show.release()
+        r3d.applyLook(Looks.of(campaign.evolution.era))
+        fx.clear()
+        viewBeforeLaunch?.let {
+            r3d.camTargetX = it[0]
+            r3d.camTargetZ = it[1]
+            r3d.camDistance = it[2]
+            r3d.camYawDeg = it[3]
+            cam.applyZoomPitch()
+        }
+        viewBeforeLaunch = null
+        refreshHud()
+    }
+
+    /** One frame of the show: the battle stands still, the city goes on living. */
+    private fun launchFrame(show: ArkLaunch, dt: Float) {
+        audio.music.intensity = if (show.page < 0) 1f else 0f
+        audio.music.danger = if (show.page < 0) 0.4f else 0f
+        show.update(dt)
+        syncStructures(0f, dt)
+        fx.update(dt)
+        traffic.update(dt, game.width.toFloat(), game.height.toFloat())
+        lighting.update(dt, game, prefs.highQuality) { id -> structureVisuals[id]?.headY }
+        frame.intValue++
     }
 
     fun foundColony(x: Int, y: Int, focus: ColonyFocus): Boolean {
@@ -1791,6 +1872,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     private fun createStructureVisual(s: Structure): StructureVisual {
+        if (battle == null && campaign.evolution.era == Era.CYBERPUNK) return createCyberVisual(s)
         val baseName = baseModelName(s)
         val base = modelPiece(baseName, if (s.kind == StructureKind.WALL) 24 else 6)
         val head = headModelName(s)?.let { modelPiece(it, 6) }
@@ -1851,6 +1933,33 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         r3d.setTransform(base.root, s.cx, 0f, s.cy)
         detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
         return StructureVisual(base, head, detail, aura, s.level, s.specialization, visualEra, headY)
+    }
+
+    /** The last age replaces every building by its own. */
+    private fun createCyberVisual(s: Structure): StructureVisual {
+        val isTower = s.kind == StructureKind.TOWER
+        val trim = when (s.kind) {
+            StructureKind.KEEP -> profile.skin(ArmorySlot.KEEP)
+            StructureKind.TOWER, StructureKind.WALL -> profile.skin(ArmorySlot.TOWERS)
+            else -> null
+        }?.color
+        val base = meshPiece("cyber-${s.defId}-${s.level}-${s.specialization}-$trim", neonMi) {
+            when (s.kind) {
+                StructureKind.KEEP -> CyberArt.keep(this, s.level, trim)
+                StructureKind.WALL -> CyberArt.wall(this, trim)
+                StructureKind.TOWER -> CyberArt.tower(this, s.defId, s.level, s.specialization, trim)
+                else -> CyberArt.building(this, s.defId, s.level, trim)
+            }
+        }
+        val head = if (isTower && CyberArt.hasHead(s.defId)) meshPiece("cyber-head-${s.defId}", neonMi) { CyberArt.head(this, s.defId) } else null
+        val aura = if (s.defId == "banner") {
+            r3d.createRenderable(ringMeshCached, bannerAuraMi, shadows = false).also {
+                r3d.setTransform(it, s.cx, 0.03f, s.cy, scale = s.towerRange)
+                r3d.scene.addEntity(it)
+            }
+        } else 0
+        r3d.setTransform(base.root, s.cx, 0f, s.cy)
+        return StructureVisual(base, head, null, aura, s.level, s.specialization, Era.CYBERPUNK, CyberArt.headY(s.defId, s.level))
     }
 
     private fun releaseStructureVisual(visual: StructureVisual) {
@@ -1919,13 +2028,24 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val groundEntity = r3d.createRenderable(paintedGround.mesh, paintedGround.instance, shadows = false)
         r3d.scene.addEntity(groundEntity)
         levelPieces += groundEntity to null
+        val megacity = g.level == null && era == Era.CYBERPUNK
+        // Skyscrapers line the horizon of the last age, clear of streets and of the launch pad.
+        val skyline = if (!megacity) null else CyberArt.city(g.width, g.height, terrainSeed, density) { x, z, gap ->
+            hypot(x - ARK_X, z - ARK_Z) > 4.6f && paintedGround.roadDistance(x, z) > gap
+        }
         val scenery = SceneryArt.build(
             growth, g.tiles, g.width, g.height, g.obstacles.map { SceneryArt.Obstacle(it.x, it.y, it.kind, it.variant) }, terrainSeed, density,
             // Nothing grows on the launch pad of the Orbital Ark.
-            roadDistance = { x, z -> if (hasArk && hypot(x - ARK_X, z - ARK_Z) < 3f) -1f else paintedGround.roadDistance(x, z) },
+            roadDistance = { x, z ->
+                val taken = (hasArk && hypot(x - ARK_X, z - ARK_Z) < 3f) || skyline?.lots?.any { hypot(x - it.x, z - it.z) < it.r + 0.35f } == true
+                if (taken) -1f else paintedGround.roadDistance(x, z)
+            },
             waterDistance = paintedGround::waterDistance,
+            city = megacity,
         )
-        TerrainArt.roadside(scenery.solids, g.width, g.height, g.gates, growth, terrainSeed)
+        if (!megacity) TerrainArt.roadside(scenery.solids, g.width, g.height, g.gates, growth, terrainSeed)
+        skyline?.blocks?.forEach { addPiece(it, neonMi, true) }
+        traffic.enabled = megacity
         paintedGround.bake(scenery.shades)
         treeMi.setParameter("wind", wind * 0.3f)
         for (m in scenery.near.values) addPiece(m, treeMi, true)
@@ -1960,8 +2080,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 r3d.scene.addEntity(e)
                 levelPieces += e to m
             }
-            addArkPiece(MeshBuilder().apply { TowerArt.orbitalArkBody(this, stage) }, metalTowerMaterial, true)
-            addArkPiece(MeshBuilder().apply { TowerArt.orbitalArkGlow(this, stage) }, arkGlowMi, false)
+            addArkPiece(MeshBuilder().apply { CyberArt.arkPad(this, stage) }, neonMi, true)
+            // After the launch only the pad is left.
+            if (stage in 2 until EvolutionContent.ARK_STAGES.size) {
+                addArkPiece(MeshBuilder().apply { CyberArt.arkClamps(this) }, neonMi, true)
+                addArkPiece(MeshBuilder().apply { CyberArt.arkShip(this, stage) }, neonMi, true)
+            }
         }
         r3d.applyLook(if (g.level != null) Looks.of(theme) else Looks.of(campaign.evolution.era))
         audio.music.setTheme(theme, isMenu = g.level == null)
@@ -2026,6 +2150,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         smokeTimer -= dt
         if (smokeTimer > 0f) return
         smokeTimer = 0.45f
+        if (battle == null && campaign.evolution.era == Era.CYBERPUNK) {
+            // Sparks of data rise over the city instead.
+            if (fx.freeCount(true) > 70) repeat(2) {
+                fx.drift(
+                    r3d.camTargetX + Random.nextFloat() * 20f - 10f, 0.2f + Random.nextFloat() * 1.5f, r3d.camTargetZ + Random.nextFloat() * 14f - 7f,
+                    if (Random.nextInt(3) == 0) CyberArt.MAGENTA else CyberArt.CYAN, true, 0.05f, 0.45f, 0f, 0.026f, 3f, 2.4f,
+                )
+            }
+            return
+        }
         for (s in game.structures.values) {
             if (s.defId != "house" || Random.nextFloat() > 0.5f) continue
             val top = models.bounds(baseModelName(s))?.get(4) ?: 1f
@@ -2086,6 +2220,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             audio.music.intensity = 0f
             audio.music.danger = 0f
             arcade.finishFrame(dt, prefs.cameraShake)
+            r3d.render(frameTimeNanos)
+            return
+        }
+        launch?.let {
+            launchFrame(it, dt)
             r3d.render(frameTimeNanos)
             return
         }
@@ -2161,11 +2300,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         syncProjectiles(alpha)
         arsenalFx.update(game, simDt, dt)
         syncOverlays(dt, simDt)
-        if (battle == null && hud.screen == Screen.GAME && !r3d.showingRealm && campaign.evolution.arkStage >= 2) {
+        if (battle == null && hud.screen == Screen.GAME && !r3d.showingRealm && campaign.evolution.arkStage in 2..4) {
             arkPulseTimer -= dt
             if (arkPulseTimer <= 0f && fx.freeCount(true) > 50) {
-                arkPulseTimer = if (campaign.evolution.arkLaunched) 0.14f else 0.3f
-                val col = if (campaign.evolution.arkLaunched) 0xFFD859 else if (Random.nextBoolean()) 0xD946EF else 0x38BDF8
+                arkPulseTimer = 0.3f
+                val col = if (Random.nextBoolean()) CyberArt.MAGENTA else CyberArt.CYAN
                 fx.mote(
                     ARK_X + (Random.nextFloat() - 0.5f) * 2.1f,
                     0.5f + Random.nextFloat() * 3.4f,
@@ -2186,6 +2325,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         fx.update(fxDt)
         marks.update(simDt)
         if (hud.screen == Screen.GAME && !r3d.showingRealm) birds.update(dt, game.width.toFloat(), game.height.toFloat())
+        if (!r3d.showingRealm) traffic.update(dt, game.width.toFloat(), game.height.toFloat())
         lighting.update(dt, game, prefs.highQuality) { id -> structureVisuals[id]?.headY }
         updateTexts(simDt)
         updateCoins(dt)
@@ -2454,7 +2594,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     Era.GUNPOWDER -> Triple(1.12f, 0.90f, 0.76f)
                     Era.INDUSTRIAL -> Triple(0.76f, 0.84f, 0.92f)
                     Era.MODERN -> Triple(0.68f, 0.86f, 0.80f)
-                    Era.CYBERPUNK -> if (e.def.flying) Triple(0.55f, 1.15f, 1.35f) else Triple(1.08f, 0.62f, 1.28f)
+                    Era.CYBERPUNK -> if (e.def.flying) Triple(0.75f, 1.2f, 1.4f) else Triple(1.2f, 0.78f, 1.2f)
                 }
                 v.tr = tr
                 v.tg = tg

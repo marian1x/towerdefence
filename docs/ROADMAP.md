@@ -103,6 +103,7 @@ Long-term competitive multiplayer mode combining **Travian-style persistent worl
 | **Evo Phase 3 — Time-Killer Offline Mini-Games** | Three Filament games with chain blasts, swipe streaks, boost cores, pause/resume, Fever, ruleset-scoped local bests and one Glory on the first scored finish each UTC day | 🟡 Implemented, playtest balancing pending |
 | **Campaign stories and Royal Armory** | A victory chapter after each mission with a lead into the next. Campaign stars fund skins and capped Offline Evolution upgrades for towers, troops and the Keep. | 🟡 Implemented, playtest pending |
 | **Offline Evolution rival strategy** | The rival earns research independently, sends scouting parties, claims camps, builds forward bases and marches from them to raid. The Keep manages local upgrades, eras and the Ark. | 🟡 Implemented, balance playtest pending |
+| **The last age and the end of a season** | Cyberpunk is a bright megacity now: own buildings, card icons, skyline, flying cars and ground (`engine/CyberArt.kt`). The Ark launch is a 27-second show with countdown, lift-off, space and jump, followed by a chronicle about the player, the rival and the best tower (`game/ArkLaunch.kt`, `core/SeasonStory.kt`). It can be watched again from the Keep. | ✅ Checked on an emulator |
 | **Evo Phase 4 — Online Evolution Persistent Server** | See "Online City" below. The first workshop alpha (one capped income and one timer) is replaced by it. | 🟡 In progress |
 
 ### Online City — plan agreed 2026-12-30

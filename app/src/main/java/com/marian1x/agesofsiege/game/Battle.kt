@@ -158,8 +158,11 @@ object Looks {
         f(0.66f, 0.71f, 0.78f), fogDensity = 0.022f, exposure = 15.5f)
     val MODERN_ERA = Renderer3D.Look(f(0.92f, 0.98f, 1.0f), 88_000f, f(0.42f, -0.92f, -0.5f), 25_000f, 0.96f, 1.03f, -0.08f, 0.02f,
         f(0.62f, 0.76f, 0.84f), fogDensity = 0.015f, exposure = 15.4f)
-    val CYBERPUNK_ERA = Renderer3D.Look(f(0.64f, 0.72f, 1.0f), 40_000f, f(0.35f, -0.95f, 0.45f), 13_000f, 1.14f, 1.06f, -0.25f, 0.14f,
-        f(0.09f, 0.06f, 0.18f), fogDensity = 0.026f, bloom = 0.14f, exposure = 14.8f)
+    /** The evening the Ark leaves: a low sun, long shadows, and every light of the city on. */
+    val LAUNCH = Renderer3D.Look(f(1f, 0.6f, 0.46f), 46_000f, f(0.86f, -0.42f, -0.38f), 11_000f, 1.1f, 1.08f, 0f, 0.03f,
+        f(0.78f, 0.44f, 0.66f), fogDensity = 0.02f, bloom = 0.2f, exposure = 15.2f, vibrance = 1.1f)
+    val CYBERPUNK_ERA = Renderer3D.Look(f(1f, 0.94f, 0.92f), 80_000f, f(0.5f, -0.9f, -0.5f), 25_000f, 1.06f, 1.05f, -0.05f, 0.02f,
+        f(0.72f, 0.77f, 0.98f), fogDensity = 0.014f, bloom = 0.12f, exposure = 15.9f, vibrance = 1.1f)
 
     fun of(era: com.marian1x.agesofsiege.core.Era): Renderer3D.Look = when (era) {
         com.marian1x.agesofsiege.core.Era.MEDIEVAL -> MEADOW

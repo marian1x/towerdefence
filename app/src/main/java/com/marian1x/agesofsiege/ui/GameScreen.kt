@@ -130,6 +130,10 @@ fun GameScreen(c: GameController) {
     }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { c.r3d.surfaceView }, modifier = Modifier.fillMaxSize())
+        c.launch?.let {
+            ArkLaunchScreen(c, it)
+            return@Box
+        }
         AnimatedContent(
             targetState = hud.screen,
             transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
@@ -1045,7 +1049,7 @@ private fun BuildCard(
             Modifier.fillMaxWidth().height(47.dp).tray(if (affordable) Color(0xFF58B7F2) else Color(0xFF555E86), 9.dp, rim = if (affordable) Color(0xFFA5E2FF) else PanelBorderSoft),
             contentAlignment = Alignment.Center,
         ) {
-            BuildIcon(id, Modifier.size(45.dp).alpha(if (affordable) 1f else 0.6f))
+            BuildIcon(id, era, Modifier.size(45.dp).alpha(if (affordable) 1f else 0.6f))
         }
         Spacer(Modifier.height(2.dp))
         GameText(
@@ -1092,8 +1096,9 @@ private fun CostAmount(kind: ResourceKind, amount: Int, color: Color, fontSize: 
 }
 
 @Composable
-private fun BuildIcon(id: String, modifier: Modifier) {
-    Image(painterResource(buildIconRes(id)), contentDescription = nameOf(id), modifier = modifier)
+private fun BuildIcon(id: String, era: Era, modifier: Modifier) {
+    if (era == Era.CYBERPUNK) Image(remember(id) { cyberIcon(id) }, contentDescription = nameOf(id, era), modifier = modifier)
+    else Image(painterResource(buildIconRes(id)), contentDescription = nameOf(id), modifier = modifier)
 }
 
 @Composable

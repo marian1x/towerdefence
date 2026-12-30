@@ -11,7 +11,8 @@ import kotlin.random.Random
 /**
  * CPU-side builder for flat-shaded, vertex-colored low-poly meshes.
  * Every face gets its own vertices so lighting looks crisp and faceted.
- * Colors are given in sRGB (0xRRGGBB) and converted to linear when uploaded.
+ * Colors are given in sRGB (0xRRGGBB) and converted to linear when uploaded. A [neon] color also shines by itself when
+ * the mesh is drawn with [Renderer3D.neonMaterial].
  */
 class MeshBuilder {
     internal var positions = FloatArray(3 * 1024)
@@ -262,8 +263,13 @@ class MeshBuilder {
             val r = ((color shr 16 and 0xff) * f).toInt().coerceIn(0, 255)
             val g = ((color shr 8 and 0xff) * f).toInt().coerceIn(0, 255)
             val b = ((color and 0xff) * f).toInt().coerceIn(0, 255)
-            return (r shl 16) or (g shl 8) or b
+            return (color and NEON) or (r shl 16) or (g shl 8) or b
         }
+
+        internal const val NEON = 0x1000000
+
+        /** Marks a color as a light source. */
+        fun neon(color: Int): Int = color or NEON
 
         fun mix(a: Int, b: Int, t: Float): Int {
             fun ch(s: Int) = (((a shr s and 0xff) * (1 - t)) + ((b shr s and 0xff) * t)).toInt().coerceIn(0, 255)

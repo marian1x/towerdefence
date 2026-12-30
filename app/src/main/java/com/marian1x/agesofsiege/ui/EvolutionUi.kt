@@ -282,6 +282,8 @@ fun EvolutionDialog(c: GameController) {
                     primary = true,
                     icon = GameIcon.PLAY,
                 ) { c.embarkNextGalaxy() }
+                Spacer(Modifier.height(6.dp))
+                MenuButton("WATCH THE LAUNCH AGAIN", Modifier.fillMaxWidth(), icon = GameIcon.STAR) { c.replayLaunch() }
             } else if (nextStage != null) {
                 val (canBuild, arkReason) = camp.canBuildArkStage()
                 GameText(

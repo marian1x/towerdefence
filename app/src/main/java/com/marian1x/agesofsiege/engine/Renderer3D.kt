@@ -67,6 +67,8 @@ class Renderer3D(context: Context) {
     lateinit var glowMaterial: Material
     lateinit var ghostMaterial: Material
     lateinit var waterMaterial: Material
+    /** White ceramic whose [MeshBuilder.neon] colors shine by themselves (the Cyberpunk age). */
+    lateinit var neonMaterial: Material
     /** Vertex-colored grass, reeds and flowers that sway in the wind. */
     lateinit var foliageMaterial: Material
     /** Banners: the cloth ripples more the farther it is from the pole (local +X). */
@@ -96,6 +98,8 @@ class Renderer3D(context: Context) {
     // Camera rig (orbit around a target on the ground).
     var camTargetX = 13f
     var camTargetZ = 8f
+    /** Height the camera looks at (0 = the ground; only the Ark launch looks up). */
+    var camTargetY = 0f
     var camDistance = 26f
     var camPitchDeg = 56f
     var camYawDeg = 0f
@@ -120,6 +124,7 @@ class Renderer3D(context: Context) {
 
         buildMaterials()
         buildWaterMaterial()
+        buildNeonMaterial()
         buildFoliageMaterial()
         buildClothMaterial()
         buildDecalMaterial()
@@ -396,6 +401,34 @@ class Renderer3D(context: Context) {
         )
     }
 
+    private fun buildNeonMaterial() {
+        neonMaterial = compile(
+            MaterialBuilder()
+                .name("neon")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .shading(MaterialBuilder.Shading.LIT)
+                .doubleSided(true)
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        vec3 c = getColor().rgb * materialParams.tint.rgb;
+                        float light = 1.0 - getColor().a;
+                        highp vec3 p = getUserWorldPosition();
+                        float pulse = 0.9 + 0.1 * sin(getUserTime().x * 2.2 + p.x * 0.8 + p.z * 0.5);
+                        material.baseColor = vec4(mix(c * (1.0 - 0.45 * light), vec3(1.0), materialParams.flash), 1.0);
+                        material.roughness = mix(0.34, 0.6, light);
+                        material.metallic = 0.0;
+                        material.reflectance = 0.5;
+                        material.emissive = vec4(c * light * 0.95 * pulse, 0.0);
+                    }
+                    """.trimIndent()
+                )
+        )
+    }
+
     private fun buildFoliageMaterial() {
         foliageMaterial = compile(
             MaterialBuilder()
@@ -502,7 +535,7 @@ class Renderer3D(context: Context) {
             tri(0f, 0f, 0f, 0.05f, 0f, 0f, 0f, 0f, 0.05f, Palette.WHITE)
         }
         val m = upload(tri)
-        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, foliageMaterial, clothMaterial, decalMaterial)) {
+        for (mat in arrayOf(litMaterial, metalMaterial, crystalMaterial, glowMaterial, ghostMaterial, neonMaterial, foliageMaterial, clothMaterial, decalMaterial)) {
             val mi = litInstance(Palette.WHITE, mat, alpha = if (mat === ghostMaterial) 0.01f else 1f)
             if (mat === foliageMaterial) mi.setParameter("wind", 1f)
             val e = createRenderable(m, mi, shadows = false)
@@ -646,6 +679,31 @@ class Renderer3D(context: Context) {
         }
     }
 
+    // ------------------------------------------------------------------ the way into space (Ark launch)
+
+    private var earthSky: Skybox? = null
+    private val spaceSky by lazy { Skybox.Builder().color(0.46f, 0.2f, 0.44f, 1f).build(engine) }
+
+    /** Swaps the sky for a plain one that [space] can darken. Meant to be hidden by a cut. */
+    fun beginSpace() {
+        if (earthSky != null) return
+        earthSky = scene.skybox
+        scene.skybox = spaceSky
+        space(0f)
+    }
+
+    /** 0 = dusk, 1 = open space. */
+    fun space(k: Float) {
+        spaceSky.setColor(0.46f + (0.012f - 0.46f) * k, 0.2f + (0.014f - 0.2f) * k, 0.44f + (0.05f - 0.44f) * k, 1f)
+        view.fogOptions = view.fogOptions.apply { maximumOpacity = 0.55f * (1f - k).coerceIn(0f, 1f) }
+    }
+
+    fun endSpace() {
+        scene.skybox = earthSky ?: return
+        earthSky = null
+        applyFog(currentLook)
+    }
+
     /** High = ambient occlusion, bloom and MSAA 4x (no redundant FXAA); Low = FXAA + lower dynamic resolution. */
     fun setQuality(high: Boolean) {
         view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { enabled = high }
@@ -702,7 +760,7 @@ class Renderer3D(context: Context) {
             data.put((MeshBuilder.srgbToLinear(c shr 16 and 0xff) * 255f + 0.5f).toInt().toByte())
             data.put((MeshBuilder.srgbToLinear(c shr 8 and 0xff) * 255f + 0.5f).toInt().toByte())
             data.put((MeshBuilder.srgbToLinear(c and 0xff) * 255f + 0.5f).toInt().toByte())
-            data.put(255.toByte())
+            data.put(if (c and MeshBuilder.NEON != 0) 0 else 255.toByte())
         }
         data.flip()
         val vb = VertexBuffer.Builder()
@@ -809,7 +867,7 @@ class Renderer3D(context: Context) {
         val yaw = Math.toRadians(camYawDeg.toDouble()).toFloat()
         val horiz = camDistance * cos(pitch)
         eyeBuf[0] = camTargetX + horiz * sin(yaw)
-        eyeBuf[1] = camDistance * sin(pitch)
+        eyeBuf[1] = camTargetY + camDistance * sin(pitch)
         eyeBuf[2] = camTargetZ + horiz * cos(yaw)
         return eyeBuf
     }
@@ -820,7 +878,7 @@ class Renderer3D(context: Context) {
         val s = shake.toDouble()
         camera.lookAt(
             e[0] + s, e[1].toDouble(), e[2].toDouble(),
-            camTargetX + s, 0.0, camTargetZ.toDouble(),
+            camTargetX + s, camTargetY.toDouble(), camTargetZ.toDouble(),
             0.0, 1.0, 0.0,
         )
         val aspect = width.toDouble() / height.coerceAtLeast(1)
@@ -833,7 +891,7 @@ class Renderer3D(context: Context) {
 
     private fun basis(): Array<FloatArray> {
         val e = eye()
-        var fx = camTargetX - e[0]; var fy = -e[1]; var fz = camTargetZ - e[2]
+        var fx = camTargetX - e[0]; var fy = camTargetY - e[1]; var fz = camTargetZ - e[2]
         val fl = sqrt(fx * fx + fy * fy + fz * fz); fx /= fl; fy /= fl; fz /= fl
         fwdBuf[0] = fx; fwdBuf[1] = fy; fwdBuf[2] = fz
         // right = forward x up(0,1,0)
