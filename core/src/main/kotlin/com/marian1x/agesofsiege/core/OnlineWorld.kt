@@ -30,6 +30,14 @@ data class WorldRules(
     val lateAfterDays: Int = 7,
     val lateSpeed: Int = 400,
     val lateKeep: Int = 3,
+    /** Rulers may attack each other's cities. */
+    val sieges: Boolean = true,
+    /** Nobody can attack a newcomer for this many days, unless the newcomer attacks somebody. */
+    val shieldDays: Int = 7,
+    /** After a lost siege a city is safe for this many hours (a quarter of it after one that was repelled). */
+    val shieldHours: Int = 12,
+    /** Percent of the stored resources that a siege takes if the Keep falls completely. */
+    val siegeLoot: Int = 20,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -37,6 +45,7 @@ data class WorldRules(
         storage.coerceIn(1000, 100_000), plunder.coerceIn(0, 50),
         startGold.coerceIn(0, 100_000), startWood.coerceIn(0, 100_000), startStone.coerceIn(0, 100_000), startCoins.coerceIn(0, 1_000_000),
         lateAfterDays.coerceIn(0, 365), lateSpeed.coerceIn(100, 10_000), lateKeep.coerceIn(1, EvolutionContent.MAX_KEEP_LEVEL),
+        sieges, shieldDays.coerceIn(0, 365), shieldHours.coerceIn(0, 720), siegeLoot.coerceIn(0, 50),
     )
 }
 
@@ -62,6 +71,12 @@ data class CityDeeds(
     val goldLooted: Int = 0,
     /** Percent of the Keep left after the closest raid that was still won. */
     val closestCall: Int? = null,
+    /** Attacks on other rulers. */
+    val siegesWon: Int = 0,
+    val siegesLost: Int = 0,
+    /** Attacks of other rulers that were repelled, and those that were not. */
+    val defended: Int = 0,
+    val sacked: Int = 0,
 ) {
     fun won(kills: Int, gold: Int, keepLeft: Int) = copy(
         raidsWon = raidsWon + 1, streak = streak + 1, bestStreak = maxOf(bestStreak, streak + 1),
@@ -120,6 +135,8 @@ data class WorldInfo(
     val open: Boolean = true,
     /** Keep level of the player's own city there, 0 = none yet. */
     val myKeep: Int = 0,
+    /** How many of [players] are played by the server. */
+    val ai: Int = 0,
     /** Newcomers get a head start, see [WorldRules.lateSpeed]. */
     val fastStart: Boolean = false,
     val buildSpeed: Int = 100,

@@ -24,7 +24,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +43,6 @@ import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.Overlay
 import com.marian1x.agesofsiege.game.SelectedInfo
 import com.marian1x.agesofsiege.game.UiSound
-import com.marian1x.agesofsiege.net.GameServerAccess
 
 /** "2d 4h", "3h 05m", "4m 20s" or "12s". */
 internal fun duration(ms: Long): String {
@@ -65,25 +63,14 @@ private fun jobName(city: CityState, job: CityJob): String =
 /** Before the city is on screen: connecting, choosing a world, or the reason why there is nothing to show. */
 @Composable
 internal fun CityGateDialog(c: GameController) {
-    val context = LocalContext.current
-    GameDialog("Online City", width = 440, onClose = c::leaveCity) {
+    GameDialog("Online City", width = 480, onClose = c::leaveCity) {
         GameText(
-            "Your city earns and builds on the server while you are away. Every world has its own cities and its own end.",
+            "Choose a server. Your city there earns and builds while you are away, and every server has its own rulers and its own season.",
             color = Color.White, fontSize = 14.sp, lineHeight = 19.sp,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         val play = c.city
-        if (play == null && !GameServerAccess.available(context)) {
-            GameText(
-                "Your city lives on a game server. Add its lobby code once under Play with Friends, then come back.",
-                color = Color(0xFFFFB070), fontSize = 13.sp, lineHeight = 17.sp,
-            )
-            Spacer(Modifier.height(12.dp))
-            MenuButton("PLAY WITH FRIENDS", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.USERS) {
-                c.leaveCity()
-                c.hud.overlay = Overlay.MULTIPLAYER
-            }
-        } else {
+        run {
             val problem = play?.issue
             val worlds = play?.worlds?.takeIf { play.worldId == null && play.online }
             if (problem != null || worlds == null) GameText(
@@ -92,11 +79,14 @@ internal fun CityGateDialog(c: GameController) {
             )
             if (worlds != null) {
                 if (problem != null) Spacer(Modifier.height(8.dp))
-                if (worlds.isEmpty()) GameText("No world is open at the moment. Please come back later.", color = GoldLight, fontSize = 14.sp)
+                if (worlds.isEmpty()) GameText("No server is open at the moment. Please come back later.", color = GoldLight, fontSize = 14.sp)
                 for (w in worlds) WorldRow(play, w)
             }
             Spacer(Modifier.height(12.dp))
-            MenuButton("BACK", Modifier.fillMaxWidth(), icon = GameIcon.BACK, onClick = c::leaveCity)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MenuButton("BACK", Modifier.weight(1f), icon = GameIcon.BACK, onClick = c::leaveCity)
+                if (worlds != null) MenuButton("REFRESH", Modifier.weight(1f)) { play.refreshWorlds() }
+            }
         }
     }
 }
@@ -113,7 +103,7 @@ private fun WorldRow(play: CityPlay, w: WorldInfo) {
     ) {
         Column(Modifier.weight(1f)) {
             GameText(w.name, fontFamily = GameFont, fontSize = 17.sp, color = if (mine) GoldLight else Color.White, maxLines = 1)
-            val rulers = if (w.players == 1) "1 ruler" else "${w.players} rulers"
+            val rulers = (if (w.players == 1) "1 ruler" else "${w.players} rulers") + (if (w.ai > 0) " (${w.ai} AI)" else "")
             GameText(
                 when {
                     ended -> "The season is over · $rulers"
@@ -198,6 +188,13 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(5.dp))
             GameText("${city.coins} coins", fontFamily = GameFont, color = GoldLight, fontSize = 13.sp)
         }
+        if (play.shieldLeft > 0) Row(
+            Modifier.tray(PanelCardBg, 9.dp, rim = Color(0xFF7ED8FF)).padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VectorIcon(GameIcon.SHIELD, color = Color(0xFF7ED8FF), size = 13.dp)
+            Spacer(Modifier.width(5.dp))
+            GameText("Shield for ${duration(play.shieldLeft)}", color = Color(0xFF7ED8FF), fontSize = 11.sp)
+        }
         if (city.hasFastStart) Box(Modifier.tray(PanelCardBg, 9.dp, rim = Success).padding(horizontal = 9.dp, vertical = 4.dp)) {
             GameText("Head start: ${times(city.rules.lateSpeed)} faster until Keep level ${city.fastKeep}", color = Success, fontSize = 11.sp)
         }
@@ -264,11 +261,12 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
 /** The raid is over on this phone; the server fights it again before anything counts. */
 @Composable
 internal fun CitySettling(play: CityPlay) {
-    if (play.raid == null || !play.waiting) return
+    val siege = play.siege != null
+    if ((play.raid == null && !siege) || !play.waiting) return
     Box(Modifier.fillMaxSize().background(Color(0x660C0D2A)), contentAlignment = Alignment.Center) {
         Panel(accent = Gold, cornerRadius = 14.dp) {
             Column(Modifier.padding(horizontal = 22.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                GameText("The raid is over", fontFamily = GameFont, fontSize = 20.sp, color = GoldLight)
+                GameText(if (siege) "The siege is over" else "The raid is over", fontFamily = GameFont, fontSize = 20.sp, color = GoldLight)
                 GameText(
                     if (play.online) "The server is checking the battle…" else "Waiting for the connection. Your battle is safe while the app stays open.",
                     color = TextDim, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 260.dp),
@@ -297,7 +295,7 @@ internal fun CityReportDialog(play: CityPlay, report: CityReport) {
 }
 
 @Composable
-private fun ReportLine(icon: GameIcon, text: String, color: Color) {
+internal fun ReportLine(icon: GameIcon, text: String, color: Color) {
     Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         VectorIcon(icon, color = color, size = 18.dp)
         Spacer(Modifier.width(8.dp))
@@ -407,7 +405,8 @@ internal fun CityActions(c: GameController, s: SelectedInfo) {
 @Composable
 internal fun CityMenu(c: GameController, play: CityPlay) {
     val raid = play.raid
-    GameDialog(if (raid != null) "Raid ${raid.wave}" else play.worldName.ifBlank { "Online City" }, width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
+    val siege = play.siege
+    GameDialog(if (raid != null) "Raid ${raid.wave}" else if (siege != null) "Siege of ${play.siegeName}" else play.worldName.ifBlank { "Online City" }, width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
         QuickAudioStrip(c)
         Spacer(Modifier.height(10.dp))
         MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }
@@ -421,13 +420,19 @@ internal fun CityMenu(c: GameController, play: CityPlay) {
             GameText("Giving up counts as a lost raid: the raiders take ${play.city?.rules?.plunder ?: 10}% of your store.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(6.dp))
             MenuButton("GIVE UP THE RAID", Modifier.fillMaxWidth(), danger = true, onClick = c::retreatFromRaid)
+        } else if (siege != null) {
+            GameText(
+                if (siege.started) "Your soldiers come home with what they have won so far. If you close the app instead, the siege is lost."
+                else "Nobody has marched yet: you can still go home as if nothing had happened.",
+                color = TextDim, fontSize = 12.sp, lineHeight = 16.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            MenuButton(if (siege.started) "END THE SIEGE" else "GO HOME", Modifier.fillMaxWidth(), danger = siege.started, onClick = c::leaveSiege)
         } else {
             GameText("Your city keeps earning and building while you are away.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(6.dp))
-            if ((play.worlds?.size ?: 0) > 1) {
-                MenuButton("OTHER WORLDS", Modifier.fillMaxWidth(), icon = GameIcon.COMPASS) { play.chooseAgain() }
-                Spacer(Modifier.height(8.dp))
-            }
+            MenuButton("OTHER SERVERS", Modifier.fillMaxWidth(), icon = GameIcon.COMPASS) { play.chooseAgain() }
+            Spacer(Modifier.height(8.dp))
             MenuButton("LEAVE THE CITY", Modifier.fillMaxWidth(), icon = GameIcon.BACK, onClick = c::leaveCity)
         }
     }

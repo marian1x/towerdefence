@@ -81,6 +81,8 @@ sealed class InputMode {
     data class Cast(val ability: Ability) : InputMode()
     /** Waiting for a tap on the road: hires the squad of [unitId] there, or moves it if it is already in the field. */
     data class Post(val unitId: String) : InputMode()
+    /** Siege: the next tap throws smoke. */
+    object Smoke : InputMode()
 }
 
 /** Live tile preview before placing a tower or building (shows 3D ghost + range ring). */
@@ -160,7 +162,7 @@ data class MapCelebration(
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP, CITY_SIEGES,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -187,8 +189,15 @@ class Prefs(context: Context) {
     }
 }
 
+/** What the attacker sees of a siege. */
+data class SiegeInfo(
+    val damage: Int, val seconds: Int, val left: List<Pair<String, Int>>, val fighting: Int, val smokeSeconds: Int, val started: Boolean,
+)
+
 /** Observable state for the Compose HUD. */
 class HudState {
+    /** The siege this ruler is fighting, or null. */
+    var siege by mutableStateOf<SiegeInfo?>(null)
     var gold by mutableIntStateOf(0)
     var wood by mutableIntStateOf(0)
     var stone by mutableIntStateOf(0)
@@ -313,7 +322,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var viewBeforeLaunch: FloatArray? = null
     /** [campaign] shows the online city right now, so it must not be saved over the player's own realm. */
     private var showingCity = false
-    val game: BaseGame get() = battle?.game ?: city?.raid?.game ?: campaign.base
+    val game: BaseGame get() = battle?.game ?: city?.raid?.game ?: city?.siege?.game ?: campaign.base
     val hasSave: Boolean get() = saveFile.exists()
     /** Coins flying to the gold counter (drawn by the HUD overlay). */
     val coinFlies = ArrayList<CoinFly>()
@@ -479,6 +488,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val treeMi = r3d.litInstance(0xFFFFFF, r3d.foliageMaterial).also { it.setParameter("wind", 0.3f) }
     private val clothMi = r3d.litInstance(0xFFFFFF, r3d.clothMaterial)
     private val bannerMesh by lazy { r3d.upload(MeshBuilder().apply { BattleArt.bannerCloth(this, 0x2F5FB8, Palette.GOLD) }) }
+    private val foeBannerMesh by lazy { r3d.upload(MeshBuilder().apply { BattleArt.bannerCloth(this, FOE_COLOR, Palette.GOLD) }) }
     private val marks = GroundMarks(r3d)
     private val paintedGround by lazy { PaintedGround(r3d, context) }
     private val birds = Birds(r3d)
@@ -504,7 +514,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             if (b != null && (b.intro > 0f || b.finished || hud.screen != Screen.GAME)) return false
             if (b?.coop != null) return true // co-op battles are paced by the server's turns
             if (inMatch) return mp?.running == true
-            city?.let { if (it.raid?.over != false || it.waiting) return false }
+            city?.let { if ((it.raid?.over ?: it.siege?.over) != false || it.waiting) return false }
             return (hud.screen == Screen.GAME || hud.screen == Screen.WORLD) && !hud.paused &&
                 (hud.overlay == Overlay.NONE || hud.overlay == Overlay.ARMY)
         }
@@ -1110,7 +1120,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     /** Letters wait until nothing else is going on. */
-    val canReadLetters: Boolean get() = launch == null && !inMatch && (battle == null || battle?.finished == true) && city?.raid == null && arcade.run == null
+    val canReadLetters: Boolean get() = launch == null && !inMatch && (battle == null || battle?.finished == true) && city?.raid == null && city?.siege == null && arcade.run == null
 
     fun letterRead(letter: com.marian1x.agesofsiege.core.Notice) {
         letters.remove(letter)
@@ -1244,7 +1254,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     fun openCity() {
         if (battle != null || inMatch || city != null) return
         hud.overlay = Overlay.CITY_GATE
-        if (!com.marian1x.agesofsiege.net.GameServerAccess.available(context)) return
         val session = openParty()
         session.leaveParty()
         city = CityPlay(this, session)
@@ -1304,7 +1313,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** The city changed: only what is different moves on screen. */
     internal fun showCity(state: com.marian1x.agesofsiege.core.CityState, announce: Boolean) {
-        if (!showingCity || city?.raid != null) return
+        if (!showingCity || city?.raid != null || city?.siege != null) return
         campaign.showCity(state, announce)
         cachedPathsKey = ""
         handleEvents(campaign.base.drainEvents())
@@ -1345,6 +1354,68 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (fought) audio.play(if (state.report?.won == true) "victory" else "defeat", 0.8f, minGapMs = 0)
         else toast("The raid was called off", 0xFF9FD8FF)
         refreshHud()
+    }
+
+    /** The attacker stands before another city: the whole scene changes to it. */
+    internal fun citySiegeOpened(siege: com.marian1x.agesofsiege.core.CitySiege) {
+        travelTo(siege.fort, foe = true)
+        audio.play("warhorn", 0.8f, minGapMs = 0)
+    }
+
+    internal fun citySiegeClosed(own: com.marian1x.agesofsiege.core.CityState, result: com.marian1x.agesofsiege.core.SiegeEntry?) {
+        travelTo(own)
+        if (result != null) audio.play(if (result.won) "victory" else "defeat", 0.8f, minGapMs = 0)
+    }
+
+    private fun travelTo(state: com.marian1x.agesofsiege.core.CityState, foe: Boolean = false) {
+        clearVisuals()
+        foeCity = foe
+        campaign = Campaign(state.seed, CampaignSettings(playerName()))
+        campaign.showCity(state, announce = false)
+        campaign.base.drainEvents()
+        acc = 0f
+        cachedPathsKey = ""
+        killTimes.clear()
+        streakShown = 0
+        buildWorld()
+        resetHudForNewGame()
+        hud.speed = 1
+        r3d.camTargetX = 14f
+        r3d.camTargetZ = 8.6f
+    }
+
+    private val cityPrefs by lazy { context.getSharedPreferences("city", Context.MODE_PRIVATE) }
+    internal fun assaultsSeen(worldId: String): Long = cityPrefs.getLong("assaults-$worldId", 0L)
+    internal fun markAssaultsSeen(worldId: String, ms: Long) = cityPrefs.edit().putLong("assaults-$worldId", ms).apply()
+
+    fun openSieges(chronicle: Boolean = false) {
+        val play = city?.takeIf { it.calm } ?: return
+        play.chronicle = chronicle
+        play.refreshTargets()
+        hud.selected = null
+        hud.overlay = Overlay.CITY_SIEGES
+    }
+
+    fun attackCity(ref: String, revenge: Boolean) {
+        val r = city?.openSiege(ref, revenge) ?: return
+        if (r is CommandResult.Rejected) cityRefused(r.reason)
+    }
+
+    fun marchToSiege(unitId: String, count: Int) {
+        val r = city?.march(unitId, count) ?: return
+        if (r is CommandResult.Rejected) cityRefused(r.reason) else audio.play("march", 0.6f)
+        refreshHud()
+    }
+
+    fun aimSmoke() {
+        hud.selected = null
+        hud.mode = if (hud.mode == InputMode.Smoke) InputMode.Normal else InputMode.Smoke
+        audio.play("toggle", 0.5f)
+    }
+
+    fun leaveSiege() {
+        hud.overlay = Overlay.NONE
+        city?.endSiege()
     }
 
     fun startCityRaid() {
@@ -1597,7 +1668,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         audio.pause()
         save()
         // A battle in progress pauses itself so the player comes back to the pause menu.
-        if ((battle?.finished == false && !inMatch || city?.raid?.over == false) && hud.overlay == Overlay.NONE) hud.overlay = Overlay.PAUSE
+        if ((battle?.finished == false && !inMatch || (city?.raid?.over ?: city?.siege?.over) == false) && hud.overlay == Overlay.NONE) hud.overlay = Overlay.PAUSE
     }
 
     fun destroy() {
@@ -1890,7 +1961,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     private fun modelPiece(name: String, batch: Int): Piece {
-        val model = models.acquire(name, batch)
+        val model = models.acquire(name, batch, foe = foeCity)
         return Piece(model.root, checkNotNull(models.bounds(name)), model)
     }
 
@@ -1927,7 +1998,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
         val hasEraDetail = visualEra != Era.MEDIEVAL
         val isKeep = s.kind == StructureKind.KEEP
-        val skin = when (s.kind) {
+        // Another ruler's city doesn't wear one's own colours.
+        val skin = if (foeCity) null else when (s.kind) {
             StructureKind.KEEP -> profile.skin(ArmorySlot.KEEP)
             StructureKind.TOWER -> profile.skin(ArmorySlot.TOWERS)
             else -> null
@@ -1940,8 +2012,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val towerTrim = s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0)
         val keepTrim = isKeep && s.level > 1
         val detail = if (ring != null || hasEraDetail || skin != null || towerTrim || keepTrim) {
-            val detailMi = if (trim > 0 || s.level >= 4 || hasEraDetail) metalTowerMaterial else towerMaterial
-            meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra-$skin", detailMi) {
+            val detailMi = if (trim > 0 || (s.level >= 4 && !isKeep) || hasEraDetail) metalTowerMaterial else towerMaterial
+            meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra-$skin-$foeCity", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
                     if (s.towerDef.trap) TowerArt.trapDetail(this, s.level, s.specialization, trim)
                     else {
@@ -1964,7 +2036,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (keepTrim) {
                     for (x in listOf(-0.88f, 0.88f)) for (z in listOf(-0.88f, 0.88f)) push {
                         translate(x, 0f, z)
-                        prism(6, 0.17f, 0.13f, 0.04f, 0.48f + 0.22f * s.level, Palette.STONE_DARK, skin?.color ?: visualEra.accentRgb)
+                        prism(6, 0.17f, 0.13f, 0.04f, 0.48f + 0.22f * s.level, Palette.STONE, skin?.color ?: if (foeCity) FOE_COLOR else visualEra.accentRgb)
                     }
                 }
                 if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)
@@ -1984,7 +2056,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** The last age replaces every building by its own. */
     private fun createCyberVisual(s: Structure): StructureVisual {
         val isTower = s.kind == StructureKind.TOWER
-        val trim = when (s.kind) {
+        val trim = if (foeCity) FOE_COLOR else when (s.kind) {
             StructureKind.KEEP -> profile.skin(ArmorySlot.KEEP)
             StructureKind.TOWER, StructureKind.WALL -> profile.skin(ArmorySlot.TOWERS)
             else -> null
@@ -2022,6 +2094,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         "shaman" -> "shaman"
         "harpy" -> "outrider"
         "ram" -> "brute"
+        // The soldiers of another ruler look like one's own.
+        "siege_levy" -> "pikeman"
+        "siege_swordsman", "siege_bowman", "siege_knight" -> eraVisuals.troopModel(defId.removePrefix("siege_"))
         else -> "raider"
     }
 
@@ -2105,7 +2180,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val bannerSpots = listOf(k.x - 0.14f to k.y + k.h + 0.14f, k.x + k.w + 0.14f to k.y + k.h + 0.14f)
         addPiece(MeshBuilder().apply { BattleArt.keepBannerPoles(this, bannerSpots) }, towerMaterial, true)
         for ((i, spot) in bannerSpots.withIndex()) {
-            val e = r3d.createRenderable(bannerMesh, clothMi, shadows = true)
+            val e = r3d.createRenderable(if (foeCity) foeBannerMesh else bannerMesh, clothMi, shadows = true)
             r3d.setTransform(e, spot.first, 0f, spot.second, yaw = if (i == 0) Math.PI.toFloat() else 0f)
             r3d.scene.addEntity(e)
             levelPieces += e to null
@@ -2213,7 +2288,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
     }
 
+    /** The scene shows the city of the ruler under attack: its soldiers, roofs and flags are crimson. */
+    private var foeCity = false
+
     private fun clearVisuals() {
+        foeCity = false
         villagers.clear()
         structureVisuals.values.forEach(::releaseStructureVisual)
         structureVisuals.clear()
@@ -2301,13 +2380,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             var steps = 0
             while (acc >= BaseGame.DT && steps < 12) {
                 val raid = city?.raid
-                if (b != null) b.game.step() else if (raid != null) raid.step() else campaign.step()
+                val siege = city?.siege
+                if (b != null) b.game.step() else if (raid != null) raid.step() else if (siege != null) siege.step() else campaign.step()
                 handleEvents(game.drainEvents())
                 acc -= BaseGame.DT
                 steps++
                 if (battle !== b) break
                 if (raid?.over == true) {
                     city?.endRaid()
+                    break
+                }
+                if (siege?.over == true) {
+                    city?.endSiege()
                     break
                 }
             }
@@ -2327,6 +2411,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             weather(dt)
             keepDamage(simDt)
             syncTar()
+            siegeSmoke(simDt)
         }
         curtainWatchdog()
         cam.flyHold = hud.curtain != null || hud.overlay == Overlay.CARDS
@@ -2442,6 +2527,26 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         lighting.flash(x, y, z, r, g, b, life, intensity, falloff, prefs.highQuality)
     }
 
+    private var siegeSmokeTimer = 0f
+
+    /** Thick grey clouds over the towers that the besiegers have blinded. */
+    private fun siegeSmoke(dt: Float) {
+        val smokes = game.smokes
+        if (smokes.isEmpty() || dt <= 0f) return
+        siegeSmokeTimer -= dt
+        if (siegeSmokeTimer > 0f) return
+        siegeSmokeTimer = 0.05f
+        for (s in smokes) {
+            if (s.timer < 0.8f || fx.freeCount(false) < 60) continue
+            val a = Random.nextFloat() * 6.283f
+            val d = kotlin.math.sqrt(Random.nextFloat()) * com.marian1x.agesofsiege.core.SiegeRules.SMOKE_RADIUS
+            fx.burst(
+                s.x + cos(a) * d, 0.3f + Random.nextFloat() * 1.1f, s.y + sin(a) * d, 2, if (Random.nextBoolean()) 0xB9BEC8 else 0x8E949F,
+                speed = 0.25f, up = 0.35f, size = 0.34f, life = 1.5f, gravity = -0.12f, grow = true,
+            )
+        }
+    }
+
     /** Dark sticky discs where Tar Pits were cast (guarded so scene add/remove never spams per frame). */
     private fun syncTar() {
         val pits = game.tarPits
@@ -2485,13 +2590,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun syncTroops(alpha: Float, dt: Float) {
         val era = if (battle == null) campaign.evolution.era else Era.MEDIEVAL
-        val skin = profile.skin(ArmorySlot.TROOPS)
+        val skin = if (foeCity) null else profile.skin(ArmorySlot.TROOPS)
         val alive = HashSet<Int>()
         for (t in game.troops) {
             if (!t.alive) continue
             alive += t.id
             val v = troopVisuals.getOrPut(t.id) {
-                TroopVisual(models.acquire(eraVisuals.troopModel(t.def.id), 8), TROOP_SCALE).also { it.yaw = t.heading }
+                TroopVisual(models.acquire(eraVisuals.troopModel(t.def.id), 8, foe = foeCity), TROOP_SCALE).also { it.yaw = t.heading }
             }
             if (v.era != era || v.skin != skin) {
                 if (v.kit != 0) r3d.destroyEntity(v.kit)
@@ -3036,6 +3141,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.EnemyDied -> {
                 hear("die", ev.x, ev.y, 0.42f, minGapMs = 70)
+                if (city?.siege != null) return
                 hear("coins", ev.x, ev.y, 0.3f, minGapMs = 130)
                 if (prefs.damageNumbers && coinFlies.size < 24 && r3d.worldToScreen(ev.x, 0.8f, ev.y, screenPos)) {
                     coinFlies += CoinFly(screenPos[0], screenPos[1])
@@ -3232,6 +3338,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.EnemyDied -> {
                 diedIds += ev.enemyId
+                if (city?.siege != null) {
+                    fx.burst(ev.x, 0.4f, ev.y, 9, 0x9AA0AE, speed = 1.1f, up = 1.6f, size = 0.09f, life = 0.7f, grow = true)
+                    continue
+                }
                 fx.burst(ev.x, 0.4f, ev.y, 5 + ev.bounty.coerceAtMost(12), Palette.GOLD, glow = true, speed = 1.2f, up = 4.5f, size = 0.06f, life = 0.7f, glowIntensity = 2.5f)
                 countKill(ev)
                 if (Content.enemy(ev.defId).treasure) {
@@ -3301,10 +3411,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.KeepHit -> {
                 shake = max(shake, 0.35f)
                 fx.burst(ev.x, 0.6f, ev.y, 8, Palette.STONE_LIGHT, speed = 2f, up = 2.5f, size = 0.07f)
-                floatingTexts += FloatingText(ev.x, 1.3f, ev.y, "-${ev.damage}", 0xFFFF5A4A.toInt())
+                floatingTexts += FloatingText(ev.x, 1.3f, ev.y, "-${ev.damage}", (if (city?.siege != null) 0xFFFFD34D else 0xFFFF5A4A).toInt())
             }
             is GameEvent.RaidLost -> {
-                toast(if (city != null) "The Keep fell!" else "The Keep fell! Raiders looted 20% of your resources.", 0xFFFF5A4A)
+                if (city?.siege != null) {
+                    toast("The Keep has fallen!", 0xFF7CFC9A)
+                    shake = 0.8f
+                } else toast(if (city != null) "The Keep fell!" else "The Keep fell! Raiders looted 20% of your resources.", 0xFFFF5A4A)
                 shake = 0.8f
             }
             is GameEvent.VolleyCast -> {
@@ -3421,7 +3534,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             is GameEvent.TroopDied -> {
                 troopDiedIds += ev.troopId
                 // In battle soldiers are replaced on their own; the realm army is not.
-                if (battle == null) toast("A ${Content.unit(ev.defId).name} has fallen", 0xFFFFB0A0)
+                if (battle == null && city?.siege == null) toast("A ${Content.unit(ev.defId).name} has fallen", 0xFFFFB0A0)
             }
             is GameEvent.Report -> {
                 toast(ev.text, if (ev.good) 0xFF7CFC9A else 0xFFFFB070)
@@ -3514,6 +3627,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.inBattle = b != null
         hud.goldOnly = g.goldOnly
         hud.keepMax = g.keepMaxHp
+        hud.siege = city?.siege?.let { s ->
+            SiegeInfo(
+                s.damage, s.timeLeft / 30, s.kinds.map { it to s.left(it) }, s.marched - g.fallenInvaders.size,
+                (s.smokeReady - g.tick + 29).coerceAtLeast(0) / 30, s.started,
+            )
+        }
         hud.leaks = g.leaks
         hud.intro = b != null && b.intro > 0f
         if (b != null) {
@@ -3538,7 +3657,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         if (troops != hud.troops) hud.troops = troops
         if (hud.squadSel != null && troops.none { it.unitId == hud.squadSel && it.hired }) hud.squadSel = null
-        val abilities = if (calmCity != null) emptyList() else Ability.entries.filter { g.abilityAllowed(it) && (b != null || it == Ability.VOLLEY || g.structures.values.any { s -> s.defId == "barracks" }) }
+        val abilities = if (calmCity != null || city?.siege != null) emptyList() else Ability.entries.filter { g.abilityAllowed(it) && (b != null || it == Ability.VOLLEY || g.structures.values.any { s -> s.defId == "barracks" }) }
         if (abilities != hud.abilities) hud.abilities = abilities
         hud.abilityReady = abilities.associateWith { 1f - g.cooldown(it, mySlot) / g.cooldownMax(it) }
         hud.abilitySeconds = abilities.associateWith { kotlin.math.ceil(g.cooldown(it, mySlot).toDouble()).toInt().coerceAtLeast(0) }
@@ -3696,6 +3815,16 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             return
         }
         if (hud.mode == InputMode.Normal) {
+            val play = city?.takeIf { it.siege != null }
+            if (play != null) r3d.screenToGround(sx, sy)?.let { at ->
+                // A tap near a gate chooses it for the next soldiers.
+                val near = game.gates.indices.minByOrNull { hypot(game.gates[it].first + 0.5f - at[0], game.gates[it].second + 0.5f - at[2]) }
+                if (near != null && hypot(game.gates[near].first + 0.5f - at[0], game.gates[near].second + 0.5f - at[2]) < 1.8f) {
+                    play.gate = near
+                    audio.play("select", 0.5f)
+                    return
+                }
+            }
             val squad = squadAt(sx, sy)
             hud.squadSel = squad
             if (squad != null) {
@@ -3736,6 +3865,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 hud.mode = InputMode.Normal
             }
             is InputMode.Post -> postSquad(mode.unitId, p[0], p[2])
+            InputMode.Smoke -> {
+                val r = city?.smoke(p[0], p[2])
+                if (r is CommandResult.Rejected) cityRefused(r.reason) else {
+                    audio.play("whoosh", 0.7f, rate = 0.7f, minGapMs = 0)
+                    fx.burst(p[0], 0.5f, p[2], 24, 0xB9BEC8, speed = 1.8f, up = 1.2f, size = 0.3f, life = 1.4f, gravity = -0.1f, grow = true)
+                }
+                hud.mode = InputMode.Normal
+            }
             InputMode.Normal -> Unit
         }
         refreshHud()
@@ -4002,8 +4139,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** Cached flow-field paths from each active gate to the Keep for animated UI path preview. */
     fun activeGatePaths(): List<List<Pair<Float, Float>>> {
         val g = game
-        val gateCount = if (g.level != null) g.gates.size else min(g.gates.size, Content.gatesFor(g.wave))
-        val key = "${g.level?.id}-${g.wave}-${g.structures.size}-$gateCount"
+        val gateCount = if (g.level != null || g.besieged) g.gates.size else min(g.gates.size, Content.gatesFor(g.wave))
+        val key = "${g.besieged}-${g.level?.id}-${g.wave}-${g.structures.size}-$gateCount"
         if (key != cachedPathsKey) {
             cachedPathsKey = key
             cachedPaths = (0 until gateCount).map { i ->
@@ -4150,6 +4287,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         const val MULTI_KILL_WINDOW = 1.0f
         const val UNIT_VISUAL_SCALE = 0.8f
         const val TROOP_SCALE = 0.72f
+        const val FOE_COLOR = 0xD8403A
         /** Dedicated coastal launchpad position behind the Keep for The Orbital Ark megastructure. */
         const val ARK_X = 27.4f
         const val ARK_Z = 8.0f

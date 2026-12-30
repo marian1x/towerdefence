@@ -141,6 +141,8 @@ data class EnemyDef(
     val boss: Boolean = false,
     /** Treasure Wagon: never hurts the Keep; it slips away with its gold unless destroyed. */
     val treasure: Boolean = false,
+    /** How far it strikes at the soldiers in its way (tiles). */
+    val reach: Float = 0.7f,
 )
 
 /** Trainable troops (recruited at the Barracks). */
@@ -333,6 +335,19 @@ object Content {
             squadSize = 2, squadCost = 210, respawnSeconds = 16f,
         ),
     )
+
+    /** The soldiers of a ruler who besieges another city, by the kind they are trained as. */
+    val invaders: Map<String, EnemyDef> = listOf(
+        "levy" to EnemyDef("siege_levy", "Levy", hp = 52f, speed = 1.5f, armor = Armor.LIGHT, bounty = 2, keepDamage = 2, scale = 0.95f, damage = 4f,
+            description = "A peasant with a club. Costs nothing, tests the towers."),
+        "swordsman" to EnemyDef("siege_swordsman", "Swordsman", hp = 130f, speed = 1.3f, armor = Armor.HEAVY, bounty = 5, keepDamage = 3, scale = 1.05f, damage = 10f,
+            description = "Heavy armor: arrows do little to it."),
+        "bowman" to EnemyDef("siege_bowman", "Bowman", hp = 85f, speed = 1.6f, armor = Armor.LIGHT, bounty = 5, keepDamage = 3, scale = 1f, damage = 14f,
+            description = "Quick, and shoots the Keep's guards from afar.", reach = 2.8f),
+        "knight" to EnemyDef("siege_knight", "Knight", hp = 240f, speed = 2.0f, armor = Armor.HEAVY, bounty = 9, keepDamage = 6, scale = 1.1f, damage = 20f,
+            description = "Rides through the fire and strikes the Keep hard."),
+    ).toMap()
+    fun invader(unitId: String) = invaders.getValue(unitId)
 
     /** Campaign troop that can't be recruited at the Barracks. */
     val pikeman = UnitDef(
@@ -573,7 +588,7 @@ object Content {
     }
 
     private val towerMap = (towers + arsenal).associateBy { it.id }
-    private val enemyMap = enemies.associateBy { it.id }
+    private val enemyMap = (enemies + invaders.values).associateBy { it.id }
     private val buildingMap = buildings.associateBy { it.id }
     fun tower(id: String) = towerMap.getValue(id)
     fun enemy(id: String) = enemyMap.getValue(id)

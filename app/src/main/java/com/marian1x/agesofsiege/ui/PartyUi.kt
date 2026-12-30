@@ -40,7 +40,6 @@ import com.marian1x.agesofsiege.core.RealmFormat
 import com.marian1x.agesofsiege.game.CoopInfo
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.PartySession
-import com.marian1x.agesofsiege.net.GameServerAccess
 
 private fun playerColor(slot: Int) = Color(0xFF000000 or CoopInfo.COLORS[slot.coerceIn(0, 3)].toLong())
 
@@ -48,13 +47,6 @@ private fun playerColor(slot: Int) = Color(0xFF000000 or CoopInfo.COLORS[slot.co
 @Composable
 internal fun PartyPanel(c: GameController) {
     val context = LocalContext.current
-    if (!GameServerAccess.available(context)) {
-        GameText(
-            "Party battles run on your game server. Open FRIENDS LOBBY once and add the server's lobby code, then come back here.",
-            color = Color.White, fontSize = 14.sp,
-        )
-        return
-    }
     val session = remember { c.openParty() }
     val party = session.party
     if (!session.online) {

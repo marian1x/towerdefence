@@ -243,6 +243,41 @@ class AdminServerTest {
     }
 
     @Test
+    fun aiRulersAreManagedFromThePage() {
+        login()
+        post("world/create", """{"name":"Aurora","ai":{"count":2,"level":"HARD","headStartDays":0}}""")
+        repeat(3) { worlds.live(30_000) }
+        val list = get("worlds").list("worlds").single().jsonObject
+        assertEquals(2, list.int("ais"))
+        assertEquals("HARD", list.getValue("ai").jsonObject.text("level"))
+        val ai = get("world?id=1").list("ranking").first().jsonObject
+        assertEquals("HARD", ai.text("ai"))
+        val id = ai.text("id")
+
+        // The city of an AI has a page and the same controls, but nobody to write to.
+        val page = get("player?id=$id")
+        assertTrue(page.getValue("player").jsonObject.getValue("ai").jsonPrimitive.boolean)
+        assertEquals(ai.text("name"), page.getValue("player").jsonObject.text("name"))
+        post("city/grant", """{"id":"$id","world":"1","coins":70}""")
+        post("city/ai", """{"id":"$id","world":"1","level":"EASY"}""")
+        post("city/shield", """{"id":"$id","world":"1","hours":48}""")
+        val city = get("player?id=$id").list("cities").single().jsonObject
+        assertEquals("EASY", city.text("ai"))
+        assertTrue(city.int("coins") >= 70)
+        assertEquals(clock + 48 * CityRules.HOUR_MS, city.text("shieldMs").toLong())
+        refused("player/ban", """{"id":"$id","reason":"x"}""")
+        val entry = get("log").list("log").first { it.jsonObject.text("action") == "gift" }.jsonObject
+        post("log/undo", """{"entry":${entry.text("id")}}""")
+        assertTrue(get("player?id=$id").list("cities").single().jsonObject.int("coins") < 70)
+
+        assertTrue(refused("world/configure", """{"id":"1","ai":{"count":"many"}}""").contains("AI"))
+        post("world/configure", """{"id":"1","ai":{"count":0}}""")
+        repeat(3) { worlds.live(1000) }
+        assertEquals(0, get("worlds").list("worlds").single().jsonObject.int("ais"))
+        assertTrue(refused("city/shield", """{"id":"$id","world":"1","hours":1}""").contains("no such ruler"))
+    }
+
+    @Test
     fun cheatersCanBeWarnedFinedAndBanned() {
         login()
         post("world/create", """{"name":"Aurora","rules":{"startCoins":50}}""")

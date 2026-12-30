@@ -169,7 +169,7 @@ test('forwards friends to the game server and refuses strangers', async t => {
         sockets.push(socket);
         const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
         await once(socket, 'connect');
-        return { send: l => socket.write(l + '\n'), read: async () => (await lines.next()).value };
+        return { send: l => socket.write(l + '\n'), read: async () => (await lines.next()).value, end: () => socket.destroy() };
     };
     const stranger = await open();
     stranger.send(`AOS1 GAME ${hostKey}`);
@@ -179,6 +179,30 @@ test('forwards friends to the game server and refuses strangers', async t => {
     assert.equal(await friend.read(), 'READY');
     friend.send('{"t":"ping"}');
     assert.equal(await friend.read(), 'echo:{"t":"ping"}');
+    // The online worlds are open to everybody with the app, but strangers can't take every place.
+    const guests = [];
+    for (let i = 0; i < 150; i++) {
+        const guest = await open();
+        guest.send('AOS1 PLAY');
+        assert.equal(await guest.read(), 'READY');
+        guests.push(guest);
+    }
+    guests[0].send('hello');
+    assert.equal(await guests[0].read(), 'echo:hello');
+    const late = await open();
+    late.send('AOS1 PLAY');
+    assert.equal(await late.read(), 'ERROR game-full');
+    const second = await open();
+    second.send(`AOS1 GAME ${lobbyKey}`);
+    assert.equal(await second.read(), 'READY');
+    guests[1].end();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const next = await open();
+    next.send('AOS1 PLAY');
+    assert.equal(await next.read(), 'READY');
+    const odd = await open();
+    odd.send('AOS1 PLAY something');
+    assert.match(await odd.read(), /^ERROR/);
 });
 
 async function readMessage(client, type) {

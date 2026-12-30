@@ -280,12 +280,14 @@ async function showOverview() {
             tile('Players today', num(today.players), 'yesterday ' + num(yesterday.players)),
             tile('New today', num(today.newPlayers), 'yesterday ' + num(yesterday.newPlayers)),
             tile('Raids today', num(today.raids), today.raids ? Math.round(100 * today.raidsWon / today.raids) + '% won' : 'none yet'),
+            tile('Attacks today', num(today.sieges), today.sieges ? Math.round(100 * today.siegesWon / today.sieges) + '% broke the Keep' : 'between rulers'),
             tile('Registered', num(o.players), 'players in total')),
         h('div.cols.two',
             chart('Players per day', ['player', 'players'], days('players'), 'bars'),
             chart('Most online per hour, last 3 days', ['player', 'players'], o.hours.map(p => ({ label: time(p.ms), short: new Date(p.ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), value: p.players })), 'line'),
             chart('New players per day', ['new player', 'new players'], days('newPlayers'), 'bars'),
-            chart('Raids per day', ['raid', 'raids'], days('raids'), 'bars')),
+            chart('Raids per day', ['raid', 'raids'], days('raids'), 'bars'),
+            chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars')),
         h('div.cols',
             h('section.card', h('h2', 'Online now'), table([
                 { title: 'Player', cell: playerLink },
@@ -294,7 +296,7 @@ async function showOverview() {
             h('section.card', h('h2', 'Worlds'), table([
                 { title: 'World', cell: w => h('a', { href: '#/world/' + w.id }, w.name) },
                 { title: 'State', cell: w => phaseTag(w, o.now) },
-                { title: 'Cities', num: true, cell: w => num(w.players) }], o.worlds, { empty: 'No worlds yet.' })),
+                { title: 'Players', num: true, cell: w => num(w.players - w.ais) }, { title: 'AI', num: true, cell: w => num(w.ais) }], o.worlds, { empty: 'No worlds yet.' })),
             h('section.card', h('h2', 'Game server'),
                 meter('Memory', s.memoryUsed, s.memoryMax, mb(s.memoryUsed) + ' of ' + mb(s.memoryMax)),
                 meter('Storage', s.diskTotal - s.diskFree, s.diskTotal, mb(s.diskFree) + ' free'),
@@ -313,8 +315,24 @@ const RULES = [
     ['Head start for latecomers', [
         ['lateAfterDays', 'From day', 'who joins later gets it; 0 turns it off'], ['lateSpeed', 'Speed', 'percent, for building and income'],
         ['lateKeep', 'Until Keep level', 'then the normal speed returns']]],
+    ['Attacks between rulers', [
+        ['shieldDays', 'Shield for newcomers', 'days'], ['shieldHours', 'Shield after a lost defence', 'hours; a quarter of it after a won one'],
+        ['siegeLoot', 'Loot', 'percent of the store if the whole Keep falls'], ['sieges', 'Rulers may attack each other', null, 'checkbox']]],
 ];
-const ruleFields = rules => RULES.map(([title, fields]) => [h('h3', title), h('div.grid', fields.map(([name, label, hint]) => amount(label, name, rules[name], hint)))]);
+const ruleFields = rules => RULES.map(([title, fields]) => [h('h3', title), h('div.grid', fields.map(([name, label, hint, type]) =>
+    type ? field(label, name, rules[name], { type }) : amount(label, name, rules[name], hint)))]);
+const LEVELS = [['EASY', 'Easy'], ['NORMAL', 'Normal'], ['HARD', 'Hard']];
+const levelName = l => LEVELS.find(([v]) => v === l)?.[1] ?? l;
+const aiFields = ai => [h('div.grid',
+    amount('Number of AI rulers', 'aiCount', ai.count, '0 to 50; 0 sends them all away'),
+    field('How well they play', 'aiLevel', ai.level ?? '', { choices: [['', 'A mixture'], ...LEVELS] }),
+    amount('Head start', 'aiHeadStart', ai.headStartDays, 'days a new AI has already played')),
+    field('Make room for players', 'aiMakeRoom', ai.makeRoom, { type: 'checkbox', hint: 'One AI leaves for every real player, so the number above is all rulers together.' }),
+    field('They attack other rulers', 'aiSieges', ai.sieges, { type: 'checkbox', hint: 'Newcomers are safe behind their shield.' })];
+function takeAi(v) {
+    const { aiCount, aiLevel, aiHeadStart, aiMakeRoom, aiSieges, ...rest } = v;
+    return { ...rest, ai: { count: aiCount ?? 0, level: aiLevel || null, headStartDays: aiHeadStart ?? 0, makeRoom: aiMakeRoom, sieges: aiSieges } };
+}
 function takeRules(v) {
     const rules = {};
     for (const [, fields] of RULES) for (const [name] of fields) { if (name in v) rules[name] = v[name]; delete v[name]; }
@@ -324,13 +342,14 @@ function takeRules(v) {
 async function showWorlds() {
     const all = await call('worlds');
     return [
-        head('Worlds', h('button.main', { type: 'button', onclick: () => createWorld(all.defaults) }, 'New world')),
+        head('Worlds', h('button.main', { type: 'button', onclick: () => createWorld(all.defaults, all.aiDefaults) }, 'New world')),
         all.damaged.map(d => h('section.card.notice.bad', h('b', 'World ' + d.id + ' can\u2019t be opened. '), d.why)),
         h('section.card', table([
             { title: 'World', cell: w => [h('a', { href: '#/world/' + w.id }, w.name), h('span.dim.small', ' #' + w.id)] },
             { title: 'State', cell: w => phaseTag(w, all.now) },
             { title: 'New rulers', cell: w => w.phase === 'ENDED' ? '' : w.open ? 'Welcome' : 'Closed' },
-            { title: 'Cities', num: true, cell: w => num(w.players) + ' / ' + num(w.maxPlayers) },
+            { title: 'Players', num: true, cell: w => num(w.players - w.ais) + ' / ' + num(w.maxPlayers) },
+            { title: 'AI rulers', num: true, cell: w => num(w.ais) },
             { title: 'Speed', num: true, cell: w => w.rules.buildSpeed + '%' },
             { title: 'Opened', num: true, cell: w => date(w.startMs) }], all.worlds, { empty: 'There is no world yet. Create the first one.' })),
         all.archived.length > 0 && h('section.card', h('h2', 'Archive'), h('p.dim', 'Archived worlds are closed for players, but nothing in them is lost.'), table([
@@ -339,15 +358,16 @@ async function showWorlds() {
     ];
 }
 
-function createWorld(defaults) {
+function createWorld(defaults, ai) {
     ask('New world', [
         field('Name', 'name', '', { required: true, maxLength: 24, placeholder: 'Aurora' }),
         field('Opens', 'opens', '', { type: 'datetime-local', hint: 'Leave empty to open it now. Players see the date in their list.' }),
         field('Message to the players', 'message', '', { maxLength: 300 }),
-        amount('Most cities', 'maxPlayers', 1000),
+        amount('Most players', 'maxPlayers', 1000),
+        h('details', h('summary', 'AI rulers'), aiFields(ai)),
         h('details', h('summary', 'Rules'), ruleFields(defaults)),
     ], 'Create the world', async v => {
-        const { opens, ...rest } = takeRules(v);
+        const { opens, ...rest } = takeAi(takeRules(v));
         await call('world/create', { ...rest, startMs: opens ? new Date(opens).getTime() : 0 });
     }, { wide: true, done: 'The world is open' });
 }
@@ -363,16 +383,22 @@ async function showWorld(id) {
         h('div.grid',
             field('Name', 'name', w.name, { required: true, maxLength: 24 }),
             field('State', 'phase', w.phase, { choices: [['OPEN', 'Open'], ['LOCKED', 'Maintenance: looking only']] }),
-            amount('Most cities', 'maxPlayers', w.maxPlayers),
+            amount('Most players', 'maxPlayers', w.maxPlayers),
             w.players === 0 && field('Opens', 'opens', localTime(w.startMs), { type: 'datetime-local' })),
         field('Message to everybody in this world', 'message', w.message, { maxLength: 300, hint: 'Shown in the list of worlds and in the city.' }),
         field('New rulers are welcome', 'open', w.open, { type: 'checkbox' }),
         h('details', h('summary', 'Rules'), h('p.dim.small', 'Cities first collect what they earned under the old rules. Work already started keeps its time.'), ruleFields(w.rules)),
         h('button.main', { type: 'submit' }, 'Save'));
+    const aiForm = h('form', { onsubmit: e => {
+        e.preventDefault();
+        change('world/configure', { id: w.id, ...takeAi(values(aiForm)) }, 'Saved. They come and go one by one.');
+    } }, h('p.dim', 'Rulers played by the server. They build, fight raids and attack like players, by the same rules, and players see an \u201cAI\u201d next to their name. ' +
+        'They can\u2019t win the season while a real player takes part.'), aiFields(w.ai), h('button.main', { type: 'submit' }, 'Save'));
     return [
-        head(w.name, phaseTag(w, now), h('span.dim', `${num(w.players)} cities, opened ${date(w.startMs)}`)),
+        head(w.name, phaseTag(w, now), h('span.dim', `${num(w.players - w.ais)} players and ${num(w.ais)} AI rulers, opened ${date(w.startMs)}`)),
         !ended && h('div.cols',
             h('section.card', h('h2', 'Settings'), form),
+            h('section.card', h('h2', `AI rulers (${num(w.ais)} here now)`), aiForm),
             h('section.card', h('h2', 'Actions'),
                 h('div.row',
                     h('button', { type: 'button', onclick: () => giftAll(w) }, 'Gift to everybody'),
@@ -384,11 +410,14 @@ async function showWorld(id) {
             h('div.row', h('button', { type: 'button', onclick: () => ask('Reopen ' + w.name, [], 'Reopen', () => call('world/reopen', { id: w.id }), { text: 'The story is removed and the cities go on where they stopped.' }) }, 'Reopen the season'), archiveButton(w))),
         h('section.card', h('h2', 'Ranking'), table([
             { title: '#', num: true, cell: p => p.hidden ? '\u2013' : ranking.filter(q => !q.hidden).indexOf(p) + 1 },
-            { title: 'Ruler', cell: p => [playerLink(p), ' ', p.online && tag('online', 'good'), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
+            { title: 'Ruler', cell: p => [playerLink(p), ' ', p.ai && tag('AI, ' + levelName(p.ai).toLowerCase()), p.shieldMs > now && tag('shield'), p.online && tag('online', 'good'), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
             { title: 'Keep', num: true, cell: p => p.keep }, { title: 'Age', cell: p => p.era }, { title: 'Next raid', num: true, cell: p => num(p.wave) },
-            { title: 'Won', num: true, cell: p => num(p.raidsWon) }, { title: 'Lost', num: true, cell: p => num(p.raidsLost) },
+            { title: 'Strength', num: true, cell: p => num(p.strength) },
+            { title: 'Raids won / lost', num: true, cell: p => num(p.raidsWon) + ' / ' + num(p.raidsLost) },
+            { title: 'Attacks won / lost', num: true, cell: p => num(p.siegesWon) + ' / ' + num(p.siegesLost) },
+            { title: 'Defences won / lost', num: true, cell: p => num(p.defended) + ' / ' + num(p.sacked) },
             { title: 'Coins', num: true, cell: p => num(p.coins) }, { title: 'Buildings', num: true, cell: p => p.buildings },
-            { title: 'Days', num: true, cell: p => p.daysActive }, { title: 'Last seen', num: true, cell: p => ago(p.lastSeen, now) }],
+            { title: 'Days', num: true, cell: p => p.daysActive }, { title: 'Last seen', num: true, cell: p => p.ai ? '' : ago(p.lastSeen, now) }],
             ranking, { empty: 'Nobody lives here yet.', off: p => p.hidden || p.banned })),
     ];
 }
@@ -469,6 +498,12 @@ async function showPlayers() {
 
 async function showPlayer(id) {
     const { player: p, cities, log, eras, maxKeep, now } = await call('player?id=' + encodeURIComponent(id));
+    if (p.ai) return [
+        head(p.name, tag('AI ruler')),
+        h('section.card', h('p', 'This ruler is played by the server. If you remove the city, another AI takes its place; change the number of AI rulers on the page of the world.')),
+        cities.map(c => city(p, c, eras, maxKeep, now)),
+        h('section.card', h('h2', 'What was done'), logTable(log, now)),
+    ];
     const send = (path, body, done) => change('player/' + path, { id: p.id, ...body }, done);
     const note = h('textarea', { rows: 3, value: p.note, 'aria-label': 'Private note', maxLength: 2000, placeholder: 'Only you can see this.' });
     return [
@@ -517,10 +552,12 @@ function city(p, c, eras, maxKeep, now) {
     const send = (path, body, done) => change('city/' + path, { ...at, ...body }, done);
     const d = c.deeds;
     return h('section.card', h('div.head', h('div.grow', h('h2', 'City in ', h('a', { href: '#/world/' + c.worldId }, c.worldName))),
-        c.raidSince && tag('fighting a raid since ' + span(now - c.raidSince), 'warn'), c.hidden && tag('not ranked'), c.suspicious > 0 && tag(c.suspicious + ' suspicious raids', 'warn')),
+        c.raidSince && tag('fighting a raid since ' + span(now - c.raidSince), 'warn'), c.siegeSince && tag('attacking ' + c.siegeOf + ' since ' + span(now - c.siegeSince), 'warn'), c.hidden && tag('not ranked'), c.suspicious > 0 && tag(c.suspicious + ' suspicious raids', 'warn')),
         facts([['Keep', c.keep + ' of ' + maxKeep], ['Age', eras.find(e => e.id === c.era)?.label], ['Next raid', num(c.wave)], ['Coins', num(c.coins)],
             ['Gold / wood / stone', `${num(c.gold)} / ${num(c.wood)} / ${num(c.stone)}`], ['Income per hour', `${num(c.income.gold)} / ${num(c.income.wood)} / ${num(c.income.stone)}`],
-            ['Raids won / lost', num(Math.max(d.raidsWon, c.wave - 1)) + ' / ' + num(d.raidsLost)], ['Best streak', num(d.bestStreak)], ['Raiders stopped', num(d.kills)], ['Days active', num(d.daysActive)],
+            ['Raids won / lost', num(Math.max(d.raidsWon, c.wave - 1)) + ' / ' + num(d.raidsLost)], ['Best streak', num(d.bestStreak)], ['Strength', num(c.strength)], ['Shield', c.shieldMs > now ? 'for ' + span(c.shieldMs - now) : 'none'],
+            ['Attacks won / lost', num(d.siegesWon) + ' / ' + num(d.siegesLost)], ['Defences won / lost', num(d.defended) + ' / ' + num(d.sacked)],
+            c.ai && ['Plays', levelName(c.ai)], c.ai && ['Next visit', c.nextVisit > now ? 'in ' + span(c.nextVisit - now) : 'now'], ['Raiders stopped', num(d.kills)], ['Days active', num(d.daysActive)],
             ['Soldiers', c.troops.map(t => `${t.count} ${t.name}`).join(', ') || 'none'], ['Walls', num(c.walls)]]),
         c.suspicious > 0 && h('p.dim.small', 'A suspicious raid was reported as over sooner than the game can play it, even at triple speed.'),
         h('br'),
@@ -539,11 +576,18 @@ function city(p, c, eras, maxKeep, now) {
             !ended && h('button.danger', { type: 'button', onclick: () => ask('Penalty for ' + p.name, [amounts(), field('What is it for?', 'text', '', { required: true, maxLength: 300, hint: 'The player sees this text.' })], 'Take it away',
                 v => call('city/grant', { ...at, ...v, fine: true }), { danger: true, done: 'The penalty is paid' }) }, 'Penalty\u2026'),
             !ended && c.jobs.length > 0 && h('button', { type: 'button', onclick: () => send('finish', {}, 'Everything is built') }, 'Finish building work'),
+            !ended && c.ai && h('button', { type: 'button', onclick: () => ask('How well should ' + p.name + ' play?', field('Level', 'level', c.ai, { choices: LEVELS }), 'Save', v => call('city/ai', { ...at, ...v })) }, 'AI level'),
+            !ended && h('button', { type: 'button', onclick: () => ask('Shield for ' + p.name, amount('Hours from now', 'hours', c.shieldMs > now ? Math.ceil((c.shieldMs - now) / 3600000) : 24, '0 takes the shield away'), 'Save', v => call('city/shield', { ...at, ...v }), { text: 'Nobody can attack a city behind a shield. It ends when its ruler attacks somebody.' }) }, 'Shield'),
+            !ended && c.siegeSince && h('button', { type: 'button', onclick: () => send('endsiege', {}, 'The siege is called off') }, 'Call off the siege'),
             !ended && c.raidSince && h('button', { type: 'button', onclick: () => send('endraid', {}, 'The raid is over') }, 'End the raid'),
             h('button', { type: 'button', onclick: () => send('hide', { hidden: !c.hidden }) }, c.hidden ? 'Put into the ranking' : 'Take out of the ranking'),
             !ended && h('button.danger', { type: 'button', onclick: () => ask('Reset the city of ' + p.name, typed(p.name), 'Reset', v => call('city/reset', { ...at, ...v }), { danger: true, text: 'The player starts again with an empty city. Coins and items are gone too.' }) }, 'Reset\u2026'),
             h('button.danger', { type: 'button', onclick: () => ask('Remove the city of ' + p.name, typed(p.name), 'Remove', v => call('city/remove', { ...at, ...v }), { danger: true, text: 'This can\u2019t be undone.' }) }, 'Remove\u2026')),
         c.jobs.length > 0 && [h('h3', 'Under construction'), c.jobs.map(j => h('p.small', `${j.what} level ${j.level}, ready in ${span(j.endsMs - now)}`))],
+        c.sieges.length > 0 && h('details', h('summary', `Attacks and defences (${c.sieges.length})`), table([
+            { title: 'When', cell: e => ago(e.ms, now) }, { title: 'What', cell: e => [e.attack ? 'Attacked ' : 'Attacked by ', e.name, e.ai && [' ', tag('AI')]] },
+            { title: 'Result', cell: e => e.broken ? 'left' : tag(e.won ? 'Keep broken' : 'held out', e.won === e.attack ? 'good' : 'bad') }, { title: 'Keep damage', num: true, cell: e => e.damage + '%' },
+            { title: 'Gold / wood / stone', num: true, cell: e => `${num(e.gold)} / ${num(e.wood)} / ${num(e.stone)}` }, { title: 'Soldiers fallen', num: true, cell: e => num(e.soldiersLost) }], c.sieges)),
         h('details', h('summary', `Buildings and towers (${c.structures.length})`), table([
             { title: 'Building', cell: s => s.name }, { title: 'Place', num: true, cell: s => s.x + ', ' + s.y }, { title: 'Kills', num: true, cell: s => num(s.kills) },
             { title: 'Level', num: true, cell: s => ended ? s.level : h('select', { 'aria-label': 'Level of ' + s.name, onchange: e => send('structure', { x: s.x, y: s.y, level: Number(e.target.value) }, 'Changed') },

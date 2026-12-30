@@ -19,6 +19,9 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
         val raidsWon: Int = 0,
         val coopBattles: Int = 0,
         val peak: Int = 0,
+        /** Sieges between rulers, and how many the attacker won. */
+        val sieges: Int = 0,
+        val siegesWon: Int = 0,
     )
 
     @Serializable
@@ -59,6 +62,9 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
 
     @Synchronized
     fun raid(won: Boolean) = count { it.copy(raids = it.raids + 1, raidsWon = it.raidsWon + if (won) 1 else 0) }
+
+    @Synchronized
+    fun siege(won: Boolean) = count { it.copy(sieges = it.sieges + 1, siegesWon = it.siegesWon + if (won) 1 else 0) }
 
     @Synchronized
     fun coopBattle() = count { it.copy(coopBattles = it.coopBattles + 1) }

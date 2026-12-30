@@ -1,16 +1,13 @@
 package com.marian1x.agesofsiege.net
 
 import android.content.Context
+import com.marian1x.agesofsiege.BuildConfig
 import java.io.File
 import java.net.Socket
 import java.util.UUID
 
-/** How this phone reaches the game server: the first saved friends lobby, plus a private player token. */
+/** How this phone reaches the official game server: its address comes with the app, players are told apart by a private token. */
 object GameServerAccess {
-    fun available(context: Context): Boolean = server(context) != null
-
-    private fun server(context: Context): LobbyServer? = runCatching { SavedLobbyServers(context).load().firstOrNull() }.getOrNull()
-
     /** A random secret that identifies this phone to the server (kept out of backups). */
     fun token(context: Context): String {
         val f = File(context.noBackupFilesDir, "game-token")
@@ -21,13 +18,13 @@ object GameServerAccess {
         return token
     }
 
-    fun connect(context: Context, complete: (Result<Socket>) -> Unit) {
-        val s = server(context)
-        if (s == null) {
-            complete(Result.failure(IllegalStateException("Add a friends lobby first (Play with a friend → Friends lobby).")))
+    fun connect(complete: (Result<Socket>) -> Unit) {
+        val endpoint = RelayEndpoint.parse(BuildConfig.GAME_SERVER)
+        if (endpoint == null) {
+            complete(Result.failure(IllegalStateException("This app was built without a game server.")))
             return
         }
-        connectGameServer(s.endpoint, s.key) { r ->
+        connectGameServer(endpoint) { r ->
             complete(r.recoverCatching { throw IllegalStateException(onlineConnectionError(it)) })
         }
     }

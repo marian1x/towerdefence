@@ -7,6 +7,9 @@ const ROOM_PATTERN = /^[a-f0-9]{32}$/;
 const MAX_HANDSHAKE_BYTES = 256;
 const MAX_ROOMS = 8;
 const HANDSHAKE_TIMEOUT_MS = 5000;
+// Anybody with the app may play online. Strangers can never take the last places, which are kept for friends.
+const MAX_CONNECTIONS = 220;
+const MAX_PUBLIC = 150;
 
 export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 47823, adminKey = null) {
     if (!KEY_PATTERN.test(hostKey ?? '')) {
@@ -25,6 +28,7 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 478
     const lobby = createLobby(lobbyKey);
     const scores = createScores(scoresFile);
     const rooms = new Map();
+    let publicPlayers = 0;
     const server = createServer(socket => {
         let handshake = Buffer.alloc(0);
         let room;
@@ -76,11 +80,17 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 478
                 else clearTimeout(handshakeTimeout);
                 return;
             }
-            if (command === 'GAME' && key === undefined) {
-                // Friends only: forward to the Kotlin game server on this machine (co-op battles, later the shared world).
-                if (!lobbySecret) reject('lobby-unavailable');
-                else if (!matchesKey(code, lobbySecret)) reject('lobby-key');
+            if ((command === 'PLAY' && code === undefined) || (command === 'GAME' && key === undefined)) {
+                // Forward to the Kotlin game server on this machine: the online worlds and co-op battles.
+                // PLAY is open to everybody; GAME is how apps up to build 38 ask, with the key of the friends lobby.
+                if (command === 'GAME' && !lobbySecret) reject('lobby-unavailable');
+                else if (command === 'GAME' && !matchesKey(code, lobbySecret)) reject('lobby-key');
+                else if (command === 'PLAY' && publicPlayers >= MAX_PUBLIC) reject('game-full');
                 else {
+                    if (command === 'PLAY') {
+                        publicPlayers++;
+                        socket.once('close', () => publicPlayers--);
+                    }
                     clearTimeout(handshakeTimeout);
                     const upstream = connectTcp(gamePort, '127.0.0.1');
                     let ready = false;
@@ -165,7 +175,7 @@ export function createRelay(hostKey, lobbyKey, scoresFile = null, gamePort = 478
         }
 
     });
-    server.maxConnections = 64;
+    server.maxConnections = MAX_CONNECTIONS;
     return server;
 }
 

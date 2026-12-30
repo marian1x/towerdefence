@@ -34,6 +34,9 @@ scores in `/var/lib/ages-of-siege/scores.json`. For a live check, run
 `node selftest.mjs <lobby key>` on the Pi. It writes a `selftest-0` board, so delete `scores.json` afterwards if needed.
 The backup of the pre-leaderboard install is in `~/ages-of-siege-backup-20261128` on the Pi.
 Public endpoint: Tailscale Funnel `ages-of-siege-pi5.tail20b2a.ts.net:443` → `127.0.0.1:47822`.
+The game itself needs no key there (`AOS1 PLAY`, at most 150 connections); hosting, the friends' lobby and the leaderboards still do.
+nginx has to take port 443 before Tailscale does: `/etc/systemd/system/tailscaled.service.d/10-after-nginx.conf` sees to it at
+boot. Use `systemctl reload nginx`, not `restart`, while Tailscale runs.
 
 ### Known gaps / next polish
 - The Kenney ground model has the realm's dirt entrances baked in. Campaign maps with other gates show leftover dirt
@@ -111,8 +114,9 @@ Long-term competitive multiplayer mode combining **Travian-style persistent worl
 |---|---|---|
 | 1 Online base | One city per player, kept on the server (`gameserver/WorldStore.kt`: sealed journal and snapshots, orders are never carried out twice). Shared rules in `core/OnlineCity.kt`: income per hour while away, two builders, build times from a minute to three days, storage by Keep level. Raids are played on the phone and fought again on the server from the command log before anything is paid. | ✅ Checked on an emulator against a local server |
 | 2a Several worlds and the keeper's page | Worlds with own rules and start dates, a list in the app, a head start for late joiners (`core/OnlineWorld.kt`, `gameserver/WorldService.kt`). A page for the server's keeper with statistics, players, letters, gifts, penalties, bans, leaderboards and a log whose city changes can be taken back (`gameserver/AdminServer.kt`, `resources/admin/`). A season ends with the Ark launch from the winner's city and stories about the best three | ✅ Checked on an emulator against a local server |
-| 2b Raids between players | 7-day shield, strength limits, small chance to steal an unused jewel | Next |
-| 3 Jewels | Six types, very rare drops to collect from the map; improve armour, towers, buildings and the Keep. A failed upgrade costs the jewel, never the item | Planned |
+| 2b Raids between players | A ruler attacks the city as it stands on the server: gates, soldiers and free levies, smoke against towers; half of the Keep is a victory. The phone sends every move and the server fights the same battle again before anything is paid (`core/Siege.kt`). 7-day shield for newcomers, 12 hours after a defeat, strength limits, one revenge per attack, a chronicle. The small chance to steal an unused jewel comes with step 3 | ✅ Checked on an emulator against a local server |
+| 2c AI rulers and an open door | The keeper adds rulers played by the server until enough people play (`gameserver/AiRuler.kt`): number, level, head start, whether they attack and whether one leaves for every real player. They follow the same rules, are marked "AI" and can't win a season while a real player takes part. The app knows the address of the server (`BuildConfig.GAME_SERVER`), so Online City lists the servers without a lobby code | ✅ Checked on an emulator against a local server |
+| 3 Jewels | Six types, very rare drops to collect from the map; improve armour, towers, buildings and the Keep. A failed upgrade costs the jewel, never the item | Next |
 | 4 Keep prestige | Skins from coins and events, archers and cannons on the Keep towers, crafted from artifacts | Planned |
 | 5 Player market | Own price, counter-offers, item + coins swaps, small fee, waiting time for new accounts | Planned |
 | 6 Season pace | About 4 months to the last age and 5–6 to finish the Ark; weekly events | Planned |
@@ -123,7 +127,7 @@ Offline Evolution stays separate and faster; its difficulty decides how cleverly
 The server hosts worlds only when `AOS_WORLD_ID` is set (`server/ages-of-siege-game.service`); it names the first one.
 More worlds are made on the keeper's page. Each lives in `world-<id>` in the service's state folder, archived ones in
 `archive/`. Raise `CityRules.VERSION` whenever a rule changes: phones with other rules are asked to update instead of
-being corrected. Until the online eras and the Ark exist (step 6), the keeper ends a season by hand.
+being corrected, so the app and the Pi are updated together. Until the online eras and the Ark exist (step 6), the keeper ends a season by hand.
 
 #### The keeper's page
 https://salavat.home.ro/towerdefense/ → nginx → `127.0.0.1:47824` (part of the game server, `AOS_ADMIN_PORT`).

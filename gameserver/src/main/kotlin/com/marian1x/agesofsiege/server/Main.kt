@@ -19,11 +19,13 @@ import kotlin.concurrent.thread
 
 private const val MAX_LINE = 64 * 1024
 private const val MAX_QUEUE = 4000
-private const val MAX_CLIENTS = 64
+private const val MAX_CLIENTS = 180
+/** A phone sends a few messages a second; whoever sends more has to wait. */
+private const val MAX_PER_SECOND = 60
 
 /**
- * Entry point. Listens on 127.0.0.1 only: the Node relay authenticates friends (lobby key, TLS) and forwards
- * "AOS1 GAME" connections here. Environment: AOS_GAME_PORT (default 47823), STATE_DIRECTORY or AOS_DATA,
+ * Entry point. Listens on 127.0.0.1 only: the Node relay ends the TLS connections of the phones and forwards
+ * "AOS1 PLAY" and "AOS1 GAME" here. Everybody may connect, so nothing a phone says is believed. Environment: AOS_GAME_PORT (default 47823), STATE_DIRECTORY or AOS_DATA,
  * AOS_WORLD_ID (turns the online worlds on; names the first one if there is none yet), AOS_ADMIN_PORT (the
  * keeper's page, see [AdminServer]; none without it), AOS_ADMIN_KEY (lets that page manage the relay's leaderboards).
  */
@@ -48,6 +50,7 @@ fun main() {
     }
     loop.scheduleAtFixedRate({ safe { hub.tick() } }, Lockstep.TURN_MS, Lockstep.TURN_MS, TimeUnit.MILLISECONDS)
     loop.scheduleAtFixedRate({ safe { hub.housekeeping() } }, 2, 2, TimeUnit.SECONDS)
+    if (world != null) loop.scheduleWithFixedDelay({ safe { world.liveOn() } }, 5, 1, TimeUnit.SECONDS)
     loop.scheduleAtFixedRate({ safe { players.saveIfDirty(); metrics.saveIfDirty() } }, 30, 30, TimeUnit.SECONDS)
     Runtime.getRuntime().addShutdownHook(Thread {
         // On the loop, in turn with everything else that touches the players.
@@ -95,6 +98,8 @@ private class SocketClient(private val socket: Socket, private val loop: Schedul
             try {
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                 val line = StringBuilder()
+                var second = 0L
+                var count = 0
                 while (!closed) {
                     val c = reader.read()
                     if (c < 0) break
@@ -102,6 +107,9 @@ private class SocketClient(private val socket: Socket, private val loop: Schedul
                         val text = line.toString()
                         line.setLength(0)
                         if (text.isBlank()) continue
+                        val nowSecond = System.nanoTime() / 1_000_000_000
+                        if (nowSecond != second) { second = nowSecond; count = 0 }
+                        if (++count > MAX_PER_SECOND) Thread.sleep(1000)
                         val msg = runCatching { NetCodec.decode(text) }.getOrNull() ?: continue
                         loop.execute { safe { hub.message(this, msg) } }
                     } else {

@@ -70,6 +70,12 @@ data class CityState(
     /** A latecomer's city builds and earns faster until its Keep has this level. */
     val fastKeep: Int = 0,
     val deeds: CityDeeds = CityDeeds(),
+    /** The siege this ruler leads against another city, see [SiegeRules]. */
+    val siege: CitySiege? = null,
+    /** Nobody can attack this city before this moment. */
+    val shieldMs: Long = 0,
+    /** The latest sieges, given and taken, newest first. */
+    val log: List<SiegeEntry> = emptyList(),
 ) {
     val hasFastStart: Boolean get() = keepLevel < fastKeep
     val resources: Cost
@@ -110,6 +116,15 @@ sealed class CityOrder {
     data class StartRaid(val raidId: String) : CityOrder()
     @Serializable @SerialName("raidEnd")
     data class EndRaid(val raidId: String, val commands: List<RaidCommand>, val retreat: Boolean = false) : CityOrder()
+    // Sieges concern two cities, so only the server can carry these out.
+    @Serializable @SerialName("siege")
+    data class OpenSiege(val siegeId: String, val ref: String, val revenge: Boolean = false) : CityOrder()
+    /** The first soldier marches: from here on the siege counts, even if the phone is never heard of again. */
+    @Serializable @SerialName("siegeGo")
+    data class BeginSiege(val siegeId: String) : CityOrder()
+    /** The siege is decided, or the attacker left at tick [ticks]. */
+    @Serializable @SerialName("siegeEnd")
+    data class EndSiege(val siegeId: String, val moves: List<SiegeMove>, val ticks: Int) : CityOrder()
 }
 
 /** The city after an order, or the unchanged city and the reason why not. */
@@ -149,7 +164,7 @@ class CityBattle(city: CityState) {
 
 object CityRules {
     /** Raised whenever a change here (or in the battle engine) would make phone and server disagree. */
-    const val VERSION = 2
+    const val VERSION = 3
     const val HOUR_MS = 3_600_000L
     private const val MINUTE_MS = 60_000L
     /** A raid that never reports back counts as lost after this long. */
@@ -167,7 +182,7 @@ object CityRules {
         seed, now, gold = rules.startGold * HOUR_MS, wood = rules.startWood * HOUR_MS, stone = rules.startStone * HOUR_MS,
         coins = rules.startCoins.toLong(), rules = rules,
         fastKeep = if (isLate(rules, worldStartMs, now)) rules.lateKeep else 0,
-        deeds = CityDeeds(joinedMs = now),
+        deeds = CityDeeds(joinedMs = now), shieldMs = now + rules.shieldDays * WorldTime.DAY_MS,
     )
 
     /** Whether somebody who arrives [now] gets the head start for latecomers. */
@@ -230,6 +245,7 @@ object CityRules {
     fun at(city: CityState, clock: Long): CityState {
         val now = maxOf(clock, city.updatedMs)
         var c = city
+        c.siege?.let { if (now >= it.startMs + SiegeRules.LIMIT_MS) c = SiegeRules.breakOff(c) }
         c.raid?.let { raid ->
             val limit = raid.startMs + RAID_LIMIT_MS
             if (now < limit) return accrue(c, now)
@@ -274,7 +290,11 @@ object CityRules {
     /** Carries out [order] on a city that is already up to date (see [at]). */
     fun order(city: CityState, order: CityOrder): CityOutcome {
         if (city.raid != null && order !is CityOrder.EndRaid) return CityOutcome(city, "Finish the raid first")
+        if (city.siege != null && order !is CityOrder.BeginSiege) return CityOutcome(city, "Finish the siege first")
         return when (order) {
+            is CityOrder.OpenSiege, is CityOrder.EndSiege -> CityOutcome(city, "Only the server can decide this")
+            is CityOrder.BeginSiege ->
+                if (city.siege?.id != order.siegeId) CityOutcome(city, "That siege is already over") else CityOutcome(SiegeRules.begin(city))
             is CityOrder.Build -> build(city, order)
             is CityOrder.Upgrade -> upgrade(city, order.x, order.y)
             is CityOrder.Specialize -> change(city, order.x, order.y) { game, s ->

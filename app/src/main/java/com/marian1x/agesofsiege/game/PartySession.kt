@@ -33,6 +33,7 @@ import com.marian1x.agesofsiege.core.PartyState
 import com.marian1x.agesofsiege.core.PlayerCard
 import com.marian1x.agesofsiege.core.RealmFormat
 import com.marian1x.agesofsiege.core.RealmStart
+import com.marian1x.agesofsiege.core.TargetsList
 import com.marian1x.agesofsiege.core.WorldsList
 import com.marian1x.agesofsiege.net.Connection
 import com.marian1x.agesofsiege.net.GameServerAccess
@@ -80,7 +81,7 @@ class PartySession(private val c: GameController, private val context: Context, 
     private fun connect() {
         if (state == State.CLOSED || banned) return
         state = State.CONNECTING
-        GameServerAccess.connect(context) { result ->
+        GameServerAccess.connect { result ->
             if (state == State.CLOSED) {
                 result.getOrNull()?.let { runCatching { it.close() } }
                 return@connect
@@ -134,6 +135,7 @@ class PartySession(private val c: GameController, private val context: Context, 
             }
             is CityView -> c.city?.onView(msg)
             is WorldsList -> c.city?.onWorlds(msg)
+            is TargetsList -> c.city?.onTargets(msg)
             is Notices -> c.lettersArrived(msg.list)
             is Banned -> onBanned(conn, msg)
             is PartyState -> {

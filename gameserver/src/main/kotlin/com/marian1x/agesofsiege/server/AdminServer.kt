@@ -7,6 +7,7 @@ import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.HeroStory
 import com.marian1x.agesofsiege.core.NoticeKind
 import com.marian1x.agesofsiege.core.SeasonFinale
+import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.WorldPhase
 import com.marian1x.agesofsiege.core.WorldRules
 import com.marian1x.agesofsiege.core.WorldTime
@@ -90,6 +91,8 @@ class AdminServer internal constructor(
     companion object {
         const val BASE = "/towerdefense"
         private const val COOKIE = "aos_admin"
+        /** How the owners of AI cities begin. */
+        private const val AI = "ai-"
         private const val MAX_BODY = 256 * 1024
         private val FILES = mapOf(
             "/" to ("index.html" to "text/html"), "/app.js" to ("app.js" to "text/javascript"), "/style.css" to ("style.css" to "text/css"),
@@ -266,6 +269,17 @@ class AdminServer internal constructor(
         Known(owner, record)
     }
 
+    /** Somebody with a city: a player, or a ruler played by the server, who has no [record]. */
+    private class Ruler(val id: String, val owner: String, val name: String, val record: PlayerRecord?)
+
+    private fun ruler(id: String, worldId: String): Ruler {
+        if (!id.startsWith(AI)) return player(id).let { Ruler(id, it.owner, it.record.shownName, it.record) }
+        val a = world().citiesOf(id).firstOrNull { it.first.id == worldId }?.second ?: throw Refusal("There is no such ruler")
+        return Ruler(id, id, a.name, null)
+    }
+
+    private fun ruler(r: Request) = ruler(r.need("id"), r.need("world"))
+
     private fun letter(owner: String, kind: NoticeKind, text: String) = onLoop {
         players.notify(owner, kind, text)
         players.saveIfDirty()
@@ -303,6 +317,7 @@ class AdminServer internal constructor(
             put("days", each(metrics.days(60)) { (day, d) ->
                 put("day", day); put("players", d.players); put("newPlayers", d.newPlayers); put("sessions", d.sessions); put("playMs", d.playMs)
                 put("raids", d.raids); put("raidsWon", d.raidsWon); put("coopBattles", d.coopBattles); put("peak", d.peak)
+                put("sieges", d.sieges); put("siegesWon", d.siegesWon)
             })
             put("hours", each(metrics.hours(72)) { (ms, n) -> put("ms", ms); put("players", n) })
             put("worlds", each(all?.worlds.orEmpty()) { world(it) })
@@ -325,7 +340,7 @@ class AdminServer internal constructor(
         put("id", w.id); put("name", m.name); put("phase", m.phase.name); put("startMs", m.startMs); put("endedMs", m.endedMs)
         put("day", WorldTime.day(m.startMs, if (m.endedMs > 0) m.endedMs else now()))
         put("players", w.players); put("maxPlayers", m.maxPlayers); put("open", m.open); put("message", m.message)
-        put("rules", json.encodeToJsonElement(m.rules))
+        put("rules", json.encodeToJsonElement(m.rules)); put("ais", w.ai); put("ai", json.encodeToJsonElement(m.ai))
     }
 
     private fun worldList(): JsonObject {
@@ -336,6 +351,7 @@ class AdminServer internal constructor(
             put("damaged", each(all.damaged.entries) { put("id", it.key); put("why", it.value) })
             put("archived", each(all.archived) { put("key", it.key); put("id", it.id); put("sinceMs", it.sinceMs) })
             put("defaults", json.encodeToJsonElement(WorldRules()))
+            put("aiDefaults", json.encodeToJsonElement(AiRules()))
         }
     }
 
@@ -351,11 +367,13 @@ class AdminServer internal constructor(
             put("ranking", each(ranking) { a ->
                 val c = a.city
                 val p = known[a.owner]
-                put("id", p?.id); put("name", p?.shownName ?: a.name); put("hidden", a.hidden); put("suspicious", a.suspicious)
+                put("id", p?.id ?: a.owner.takeIf { a.ai != null }); put("ai", a.ai?.level?.name); put("name", p?.shownName ?: a.name); put("hidden", a.hidden); put("suspicious", a.suspicious)
                 put("keep", c.keepLevel); put("era", c.era.label); put("wave", c.wave); put("coins", c.coins)
                 put("buildings", c.structures.count { it.defId != "wall" }); put("soldiers", c.troops.size)
                 put("raidsWon", c.heroRaidsWon()); put("raidsLost", c.deeds.raidsLost); put("kills", c.deeds.kills)
                 put("daysActive", c.deeds.daysActive); put("joinedMs", c.deeds.joinedMs)
+                put("strength", SiegeRules.strength(c)); put("siegesWon", c.deeds.siegesWon); put("siegesLost", c.deeds.siegesLost)
+                put("defended", c.deeds.defended); put("sacked", c.deeds.sacked); put("shieldMs", c.shieldMs)
                 put("lastSeen", p?.lastSeen); put("banned", p?.ban?.active(now()) == true); put("online", p?.id in online)
             })
         }
@@ -390,17 +408,23 @@ class AdminServer internal constructor(
     }
 
     private fun playerPage(id: String): JsonObject {
-        val p = player(id)
+        val record = if (id.startsWith(AI)) null else player(id).record
+        val owner = if (record == null) id else player(id).owner
         val online = onLoop { hub.online().firstOrNull { it.playerId == id } }
-        val cities = worlds?.citiesOf(p.owner).orEmpty()
+        val cities = worlds?.citiesOf(owner).orEmpty()
+        if (record == null && cities.isEmpty()) throw Refusal("This AI ruler has left the world")
         return buildJsonObject {
             put("now", now())
             put("player", buildJsonObject {
-                record(p.record)
-                put("online", online != null)
-                put("onlineSince", online?.since)
-                put("refused", worlds?.refusedOrders(p.owner) ?: 0)
-                put("letters", json.encodeToJsonElement(p.record.notices))
+                if (record == null) {
+                    put("id", id); put("name", cities.first().second.name); put("ai", true)
+                } else {
+                    record(record)
+                    put("online", online != null)
+                    put("onlineSince", online?.since)
+                    put("refused", worlds?.refusedOrders(owner) ?: 0)
+                    put("letters", json.encodeToJsonElement(record.notices))
+                }
             })
             put("cities", each(cities) { (w, a) ->
                 put("worldId", w.id); put("worldName", w.meta.name); put("phase", w.meta.phase.name)
@@ -410,6 +434,12 @@ class AdminServer internal constructor(
                 put("keep", c.keepLevel); put("era", c.era.name); put("wave", c.wave)
                 put("storage", CityRules.storage(c)); put("income", json.encodeToJsonElement(CityRules.perHour(c)))
                 put("raidSince", c.raid?.startMs); put("deeds", json.encodeToJsonElement(c.deeds))
+                put("siegeSince", c.siege?.startMs); put("siegeOf", c.siege?.name); put("shieldMs", c.shieldMs); put("strength", SiegeRules.strength(c))
+                put("ai", a.ai?.level?.name); put("nextVisit", a.ai?.nextMs)
+                put("sieges", each(c.log.take(20)) { e ->
+                    put("ms", e.ms); put("name", e.name); put("attack", e.attack); put("won", e.won); put("damage", e.damage); put("ai", e.ai); put("broken", e.broken)
+                    put("gold", e.loot.gold); put("wood", e.loot.wood); put("stone", e.loot.stone); put("soldiersLost", e.soldiersLost)
+                })
                 put("items", json.encodeToJsonElement(a.items))
                 put("troops", each(c.troops.groupBy { it.defId }.entries) { put("name", Content.unit(it.key).name); put("count", it.value.size) })
                 put("structures", each(c.structures.filter { it.defId != "wall" }) { s ->
@@ -521,9 +551,22 @@ class AdminServer internal constructor(
                 if (it.city.raid == null) throw Refusal("There is no raid")
                 it.copy(city = it.city.copy(raid = null))
             }
+            "city/endsiege" -> changeCity(r, "endsiege", "called off the siege of", calm = false) {
+                if (it.city.siege == null) throw Refusal("There is no siege")
+                it.copy(city = it.city.copy(siege = null))
+            }
+            "city/shield" -> {
+                val hours = r.int("hours")?.takeIf { it in 0..24 * 90 } ?: throw Refusal("Use 0 to 2160 hours")
+                changeCity(r, "shield", if (hours == 0) "took the shield from" else "gave a shield to", calm = false, detail = if (hours == 0) "" else "$hours hours") {
+                    it.copy(city = it.city.copy(shieldMs = if (hours == 0) 0L else it.city.updatedMs + hours * CityRules.HOUR_MS))
+                }
+            }
+            "city/ai" -> {
+                val level = AiLevel.entries.firstOrNull { it.name == r.text("level") } ?: throw Refusal("Unknown level")
+                changeCity(r, "ai", "changed the AI", calm = false, detail = level.name.lowercase()) { a -> a.copy(ai = (a.ai ?: throw Refusal("This is a real player")).copy(level = level)) }
+            }
             "city/reset" -> {
-                val p = player(r.need("id"))
-                confirmed(r, p.record.shownName)
+                confirmed(r, ruler(r).name)
                 changeCity(r, "reset", "gave a new, empty city to", calm = false) { world().fresh(r.need("world"), it) }
             }
             "city/hide" -> {
@@ -531,11 +574,11 @@ class AdminServer internal constructor(
                 changeCity(r, "hide", if (hide) "took out of the ranking:" else "put back into the ranking:", calm = false) { it.copy(hidden = hide) }
             }
             "city/remove" -> {
-                val p = player(r.need("id"))
-                confirmed(r, p.record.shownName)
+                val p = ruler(r)
+                confirmed(r, p.name)
                 val id = r.need("world")
                 world().remove(id, p.owner)
-                log.add("remove", "Removed the city of ${p.record.shownName} from ${worldName(id)}", p.record.id, id)
+                log.add("remove", "Removed the city of ${p.name} from ${worldName(id)}", p.id, id)
             }
             "log/undo" -> undo(r)
             "scores/remove" -> {
@@ -561,9 +604,13 @@ class AdminServer internal constructor(
         runCatching { json.decodeFromJsonElement<WorldRules>(it) }.getOrElse { throw Refusal("A rule is not a whole number") }
     }
 
+    private fun aiRules(r: Request): AiRules? = (r.body["ai"] as? JsonObject)?.let {
+        runCatching { json.decodeFromJsonElement<AiRules>(it) }.getOrElse { throw Refusal("The settings of the AI rulers can't be read") }
+    }
+
     private fun createWorld(r: Request): JsonObject {
         val name = r.need("name", 24)
-        val id = world().create(name, r.long("startMs") ?: 0L, r.text("message"), r.int("maxPlayers") ?: 1000, rules(r) ?: WorldRules())
+        val id = world().create(name, r.long("startMs") ?: 0L, r.text("message"), r.int("maxPlayers") ?: 1000, rules(r) ?: WorldRules(), aiRules(r) ?: AiRules())
         log.add("create", "Created world $id ($name)", worldId = id)
         return buildJsonObject { put("id", id) }
     }
@@ -572,6 +619,7 @@ class AdminServer internal constructor(
         val id = r.need("id")
         val phase = r.text("phase").takeIf { it.isNotEmpty() }?.let { p -> WorldPhase.entries.firstOrNull { it.name == p && it != WorldPhase.ENDED } ?: throw Refusal("Unknown state") }
         val rules = rules(r)
+        val ai = aiRules(r)
         lateinit var before: WorldMeta
         val after = world().configure(id) { m ->
             before = m
@@ -584,6 +632,7 @@ class AdminServer internal constructor(
                 maxPlayers = r.int("maxPlayers") ?: m.maxPlayers,
                 startMs = r.long("startMs")?.takeIf { it > 0 } ?: m.startMs,
                 rules = rules ?: m.rules,
+                ai = ai ?: m.ai,
             )
         }
         val changes = changes(json.encodeToJsonElement(before).jsonObject, json.encodeToJsonElement(after).jsonObject)
@@ -664,10 +713,10 @@ class AdminServer internal constructor(
     }
 
     private fun changeCity(r: Request, action: String, what: String, calm: Boolean, detail: String = "", change: (Account) -> Account) {
-        val p = player(r.need("id"))
+        val p = ruler(r)
         val id = r.need("world")
         val edit = world().edit(id, p.owner, calm, change)
-        log.add(action, "${what.replaceFirstChar { it.uppercase() }} ${p.record.shownName} in ${worldName(id)}${if (detail.isEmpty()) "" else ": $detail"}", p.record.id, id, undo = edit.before.city)
+        log.add(action, "${what.replaceFirstChar { it.uppercase() }} ${p.name} in ${worldName(id)}${if (detail.isEmpty()) "" else ": $detail"}", p.id, id, undo = edit.before.city)
     }
 
     private fun setCity(r: Request) {
@@ -700,6 +749,7 @@ class AdminServer internal constructor(
         changeCity(r, if (fine) "fine" else "gift", if (fine) "fined" else "gave a gift to", calm = false, detail = "${a.text()}. $text".trim()) {
             it.copy(city = CityRules.grant(it.city, sign * a.gold, sign * a.wood, sign * a.stone, sign * a.coins))
         }
+        ruler(r).record ?: return
         letter(player(r.need("id")).owner, if (fine) NoticeKind.PENALTY else NoticeKind.GIFT, if (fine) "$text\nYou were fined ${a.text()}." else giftText(a, text))
     }
 
@@ -721,12 +771,12 @@ class AdminServer internal constructor(
         val e = r.long("entry")?.let(log::entry) ?: throw Refusal("That entry is gone")
         val before = e.undo ?: throw Refusal("This change can't be taken back")
         if (e.id in log.undone()) throw Refusal("This change was already taken back")
-        val p = player(e.playerId)
+        val p = ruler(e.playerId, e.worldId)
         world().edit(e.worldId, p.owner, calm = true) { a ->
             // The city returns as it was at that moment; its clock goes on from now.
             val shift = a.city.updatedMs - before.updatedMs
             a.copy(city = before.copy(
-                updatedMs = a.city.updatedMs, raid = null, rules = a.city.rules,
+                updatedMs = a.city.updatedMs, raid = null, siege = null, rules = a.city.rules,
                 jobs = before.jobs.map { it.copy(startMs = it.startMs + shift, endsMs = it.endsMs + shift) },
             ))
         }

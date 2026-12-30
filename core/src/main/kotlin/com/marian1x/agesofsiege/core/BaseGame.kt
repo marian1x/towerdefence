@@ -120,6 +120,8 @@ class Enemy(
     var engaged = false
     /** Non-zero for soldiers of another player's assault (multiplayer). */
     var assaultId = 0
+    /** Place in the army of the ruler who besieges this base, or -1. */
+    internal var soldier = -1
     /** Bosses: angry below half health (faster, summons, smashes walls). */
     var enraged = false
     internal var summonTimer = 0f
@@ -423,6 +425,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     val obstacles = ArrayList<Obstacle>()
     val volleys = ArrayList<PendingVolley>()
     val tarPits = ArrayList<TarPit>()
+    /** Smoke thrown by besiegers: towers inside can't shoot. */
+    val smokes = ArrayList<TarPit>()
     val meteors = ArrayList<PendingVolley>()
     val squads = ArrayList<Squad>()
     /** Rally Horn: seconds of faster attacks left. */
@@ -488,6 +492,28 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     /** Number of assaults still in progress (spawning or alive). */
     val activeAssaults: Int get() = assaults.size
+
+    /** Another ruler besieges this base: no waves come, and the battle ends when the Keep falls. */
+    var besieged = false
+        private set
+    private val fallen = LinkedHashSet<Int>()
+    /** Places of the besiegers who died, see [invade]. */
+    val fallenInvaders: Set<Int> get() = fallen
+
+    internal fun besiege() {
+        besieged = true
+        events.clear()
+    }
+
+    /** One besieger marches in through gate [gate] with [might] times the normal health. */
+    internal fun invade(def: EnemyDef, gate: Int, might: Float, place: Int) {
+        val (sx, sy) = spawnPoint(gates[gate % gates.size])
+        enemies += Enemy(nextId++, def, sx, sy, def.hp * might, rng.range(-0.28f, 0.28f)).also { it.soldier = place }
+    }
+
+    internal fun smoke(x: Float, y: Float, seconds: Float) {
+        smokes += TarPit(x, y, seconds)
+    }
 
     /** Entry gates on the map edge (tile coordinates). */
     val gates: List<Pair<Int, Int>> = level?.map?.gates ?: listOf(0 to 3, 0 to 12, 12 to 0)
@@ -1182,7 +1208,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         when (phase) {
             Phase.PREP -> {
                 // The countdown waits while the player picks the Spoils of War.
-                if (boonOffer.isEmpty()) {
+                if (boonOffer.isEmpty() && !besieged) {
                     countdown -= DT
                     if (countdown <= 0f) startWave()
                 }
@@ -1367,6 +1393,12 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         for (e in enemies) if (e.alive && e.assaultId != 0) assaultOutcome(e.assaultId, killed = false)
         for (a in assaultQueue) assaultOutcome(a.assaultId, killed = false)
         assaultQueue.clear()
+        if (besieged) {
+            keepHp = 0
+            outcome = Outcome.LOST
+            events += GameEvent.RaidLost(wave)
+            return
+        }
         if (level != null) {
             // A campaign battle is simply lost.
             outcome = Outcome.LOST
@@ -1539,7 +1571,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 continue
             }
             // Blocked by a soldier: stop and fight.
-            val foe = troops.firstOrNull { it.alive && dist(it.x, it.y, e.x, e.y) < 0.7f }
+            val foe = troops.firstOrNull { it.alive && dist(it.x, it.y, e.x, e.y) < e.def.reach }
             if (foe != null) {
                 e.engaged = true
                 e.heading = Det.atan2(foe.x - e.x, foe.y - e.y)
@@ -1802,6 +1834,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             if (def.isSupport) continue
             s.sinceShot += DT
             if (s.cooldown > 0f) s.cooldown -= DT
+            if (smokes.isNotEmpty() && smokes.any { dist(it.x, it.y, s.cx, s.cy) <= SiegeRules.SMOKE_RADIUS }) continue
             if (def.trap) {
                 trapAct(s)
                 continue
@@ -1981,6 +2014,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             t.timer -= DT
             if (t.timer <= 0f) it.remove()
         }
+        if (smokes.isNotEmpty()) {
+            for (s in smokes) s.timer -= DT
+            smokes.removeAll { it.timer <= 0f }
+        }
     }
 
     private fun damage(
@@ -2015,6 +2052,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (e.hp <= 0f && e.alive) {
             e.alive = false
             if (e.assaultId != 0) assaultOutcome(e.assaultId, killed = true)
+            if (e.soldier >= 0) fallen += e.soldier
             val bounty = (e.def.bounty * bountyMult * (1f + 0.2f * boonStacks(Boon.PLUNDER))).roundToInt()
             val p = payer.coerceIn(0, playerCount - 1)
             purses[p].gold += bounty

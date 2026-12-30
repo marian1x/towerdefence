@@ -50,6 +50,9 @@ android {
         // Public repository whose GitHub releases deliver in-app updates.
         buildConfigField("String", "UPDATE_REPO", "\"marian1x/towerdefence\"")
 
+        // The official game server (online worlds and party battles). To play on your own: -PgameServer=host[:port]
+        buildConfigField("String", "GAME_SERVER", "\"${providers.gradleProperty("gameServer").getOrElse("ages-of-siege-pi5.tail20b2a.ts.net")}\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

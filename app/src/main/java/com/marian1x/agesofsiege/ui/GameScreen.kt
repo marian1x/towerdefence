@@ -187,6 +187,7 @@ fun GameScreen(c: GameController) {
             Overlay.LOADOUT -> LoadoutDialog(c)
             Overlay.CITY_GATE -> CityGateDialog(c)
             Overlay.CITY_KEEP -> CityKeepDialog(c)
+            Overlay.CITY_SIEGES -> CitySiegesDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro) {
@@ -196,6 +197,10 @@ fun GameScreen(c: GameController) {
             if (hud.screen == Screen.GAME) {
                 CitySettling(play)
                 play.report?.let { if (hud.overlay == Overlay.NONE) CityReportDialog(play, it) }
+                if (hud.overlay == Overlay.NONE && play.calm && play.report == null) {
+                    val result = play.siegeReport
+                    if (result != null) SiegeReportDialog(play, result) else if (play.assaults.isNotEmpty()) AssaultsDialog(c, play)
+                }
             }
         }
         c.letters.firstOrNull()?.let { if (c.canReadLetters) LetterDialog(it) { c.letterRead(it) } }
@@ -287,7 +292,8 @@ private fun WorldOverlay(c: GameController) {
 
         // Active gate indicators during PREP phase (pulsing arrows pointing toward incoming wave gates).
         if (g.phase == Phase.PREP && !c.hud.intro) {
-            val activeGates = if (g.level != null) g.gates.indices else 0 until minOf(g.gates.size, Content.gatesFor(g.wave))
+            val siege = c.city?.takeIf { it.siege != null }
+            val activeGates = if (g.level != null || siege != null) g.gates.indices else 0 until minOf(g.gates.size, Content.gatesFor(g.wave))
             val pulse = 0.75f + 0.25f * sin(tick * 0.1f)
             val margin = 38.dp.toPx()
             val badgeR = 13.dp.toPx()
@@ -297,8 +303,8 @@ private fun WorldOverlay(c: GameController) {
                 val onScreen = pos[0] in margin..(size.width - margin) && pos[1] in margin..(size.height - margin)
                 val cx = pos[0].coerceIn(margin, size.width - margin)
                 val cy = pos[1].coerceIn(margin, size.height - margin)
-                val radius = badgeR * (0.92f + 0.12f * pulse)
-                drawCircle(Color(0xDD7A1F1A), radius, Offset(cx, cy))
+                val radius = badgeR * (if (siege == null) 0.92f + 0.12f * pulse else if (siege.gate == gi) 1.05f + 0.2f * pulse else 0.9f)
+                drawCircle(if (siege == null) Color(0xDD7A1F1A) else if (siege.gate == gi) Face.Green.bottom else Color(0xDD2A2F5C), radius, Offset(cx, cy))
                 drawCircle(GoldLight.copy(alpha = 0.9f), radius, Offset(cx, cy), style = Stroke(2.dp.toPx()))
                 if (!onScreen) {
                     val ang = atan2(pos[1] - cy, pos[0] - cx)
@@ -313,6 +319,14 @@ private fun WorldOverlay(c: GameController) {
                         close()
                     }
                     drawPath(tri, GoldLight)
+                }
+                if (siege != null) {
+                    textPaint.textSize = radius * 1.25f
+                    textPaint.style = Paint.Style.FILL
+                    textPaint.color = 0xFFFFF3C4.toInt()
+                    textPaint.alpha = 255
+                    drawContext.canvas.nativeCanvas.drawText(gateName(gi), cx, cy + radius * 0.44f, textPaint)
+                    continue
                 }
                 // Small skull/sword diamond inside badge.
                 val d = radius * 0.44f
@@ -407,7 +421,7 @@ private fun WorldOverlay(c: GameController) {
                 }
             }
             val mine = c.hud.coop == null || s.owner == mySlot
-            if (!mine || c.hud.intro || c.city?.raid != null) continue
+            if (!mine || c.hud.intro || c.city?.calm == false) continue
             val canSpec = !s.towerDef.isSupport && s.level >= Content.SPECIALIZATION_LEVEL && s.specialization == null
             if (canSpec) {
                 // Pulsing golden crown badge when a Level 3 tower can pick a specialization.
@@ -519,7 +533,7 @@ private fun Hud(c: GameController) {
         }
         // Top-left resources.
         Column(Modifier.align(Alignment.TopStart)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (hud.siege == null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 ResourceChip(ResourceKind.GOLD, hud.gold, pulse = hud.goldPulse)
                 if (!hud.goldOnly) {
                     ResourceChip(ResourceKind.WOOD, hud.wood)
@@ -533,7 +547,8 @@ private fun Hud(c: GameController) {
         }
         // Top-center compact wave banner + boss bar + FTUE tutorial prompt + wave start notice.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (c.city?.calm == true) CityBanner(c) else WaveBanner(c, Modifier)
+            val siege = hud.siege
+            if (c.city?.calm == true) CityBanner(c) else if (siege != null) SiegeBanner(c, siege) else WaveBanner(c, Modifier)
             if (hud.spoils.isNotEmpty()) SpoilsStrip(hud.spoils, Modifier.padding(top = 3.dp).widthIn(max = 330.dp))
             BossBar(c, Modifier.padding(top = 4.dp))
             hud.tutorialStep?.let { step ->
@@ -572,7 +587,8 @@ private fun Hud(c: GameController) {
             if (city != null) {
                 if (city.calm) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     NavButton("KEEP · LV.${city.city?.keepLevel ?: 1}", icon = GameIcon.CASTLE) { c.openKeep() }
-                    NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SWORDS) { hud.overlay = Overlay.ARMY }
+                    NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SHIELD) { hud.overlay = Overlay.ARMY }
+                    if (city.city?.rules?.sieges == true) NavButton("ATTACK", icon = GameIcon.SWORDS) { c.openSieges() }
                 }
             } else if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val evoReady = c.campaign.canAdvanceEra().first || c.campaign.canBuildArkStage().first
@@ -647,6 +663,7 @@ private fun Hud(c: GameController) {
                         is InputMode.Build -> if (mode.defId == "wall") "Tap tiles for Wall" else "Tap tile: ${nameOf(mode.defId)}" + (statLine?.let { " · $it" } ?: "")
                         is InputMode.Cast -> "Tap map: ${mode.ability.description}"
                         is InputMode.Post -> "Tap the road where the ${Content.unit(mode.unitId).name} squad should stand guard"
+                        InputMode.Smoke -> "Tap the towers that should be blinded by smoke"
                         InputMode.Normal -> ""
                     }
                     Panel(Modifier.padding(bottom = 4.dp), accent = Gold.copy(alpha = 0.7f), cornerRadius = 8.dp) {
@@ -663,7 +680,8 @@ private fun Hud(c: GameController) {
                         }
                     }
                 }
-                if (c.city?.raid == null) BuildBar(c, Modifier)
+                val siege = hud.siege
+                if (siege != null) SiegeBar(c, siege) else if (c.city?.raid == null) BuildBar(c, Modifier)
             }
         }
         AbilityBar(c, Modifier.align(Alignment.BottomEnd))
@@ -1102,6 +1120,9 @@ private fun BuildIcon(id: String, era: Era, modifier: Modifier) {
     else Image(painterResource(buildIconRes(id)), contentDescription = nameOf(id), modifier = modifier)
 }
 
+/** Orders to towers make no sense in the city of somebody else. */
+private fun ownTowers(c: GameController) = c.city?.siege == null
+
 @Composable
 private fun SelectionPanel(c: GameController, s: SelectedInfo) {
     Panel(Modifier.width(206.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 13.dp) {
@@ -1177,11 +1198,11 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
                     val spec = Content.specProfile(s.defId, specialization)
                     Spacer(Modifier.height(3.dp))
                     GameText("${spec.name} · ${spec.benefit}", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
-                } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine && c.city?.raid == null) {
+                } else if (s.level >= Content.SPECIALIZATION_LEVEL && !s.support && s.mine && c.city?.calm != false) {
                     Spacer(Modifier.height(5.dp))
                     NavButton("SPECIALIZE", icon = GameIcon.CROWN, highlight = true) { c.hud.overlay = Overlay.SPECIALIZATION }
                 }
-                if (!s.support && s.mine) {
+                if (!s.support && s.mine && ownTowers(c)) {
                     Spacer(Modifier.height(5.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         for (p in TargetPriority.entries) {

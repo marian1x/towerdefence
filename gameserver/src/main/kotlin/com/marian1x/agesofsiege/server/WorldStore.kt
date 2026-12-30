@@ -33,6 +33,8 @@ internal data class Account(
     val hidden: Boolean = false,
     /** Raids that were over sooner than the game can play them: the sign of a changed app. */
     val suspicious: Int = 0,
+    /** Set for a ruler who is played by the server, see [AiRuler]. */
+    val ai: AiMind? = null,
 )
 
 /** What makes a world different from the others. Changed by the server's keeper only. */
@@ -49,6 +51,7 @@ internal data class WorldMeta(
     /** New rulers are welcome. */
     val open: Boolean = true,
     val rules: WorldRules = WorldRules(),
+    val ai: AiRules = AiRules(),
     val finale: SeasonFinale? = null,
     /** The winner's city as it stood on the last day. */
     val finaleCity: CityState? = null,

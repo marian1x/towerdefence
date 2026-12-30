@@ -35,6 +35,7 @@ import com.marian1x.agesofsiege.core.PartyState
 import com.marian1x.agesofsiege.core.PlayerResult
 import com.marian1x.agesofsiege.core.RealmFormat
 import com.marian1x.agesofsiege.core.SlotCommand
+import com.marian1x.agesofsiege.core.TargetsRead
 import com.marian1x.agesofsiege.core.WorldsRead
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -105,6 +106,8 @@ class Hub(
     private val parties = HashMap<String, Party>()
     private val partyOf = HashMap<String, Party>() // playerId -> party
     var log: (String) -> Unit = { println(it) }
+    /** When the latest new players came, so that a flood of invented ones can't fill the disk. */
+    private val newcomers = ArrayDeque<Long>()
     private var lastRealmId = 0L
 
     val partyCount get() = parties.size
@@ -164,6 +167,7 @@ class Hub(
                 s.worldId = msg.worldId
                 world?.request(s.owner ?: return, s.name, msg.worldId, msg, client::send)
             }
+            is TargetsRead -> world?.targets(s.owner ?: return, msg.worldId, client::send)
             is WorldsRead -> world?.list(s.owner ?: return, client::send)
             is NoticeRead -> players.read(s.owner ?: return, msg.id)
             is PartyCreate -> {
@@ -230,6 +234,14 @@ class Hub(
         if (msg.token.length !in 16..128) return s.client.close("token")
         val owner = hash(msg.token)
         val new = players.get(owner) == null
+        if (new) {
+            while (newcomers.isNotEmpty() && now() - newcomers.first() > 3_600_000) newcomers.removeFirst()
+            if (newcomers.size >= 200) {
+                s.client.send(GameInfo("Too many new players at once. Please try again in an hour.", true))
+                return s.client.close("newcomers")
+            }
+            newcomers.addLast(now())
+        }
         val record = players.arrived(owner, msg.name.trim().filter { it >= ' ' }.take(18).ifBlank { "Commander" }, msg.card)
         val name = record.shownName
         val id = record.id
