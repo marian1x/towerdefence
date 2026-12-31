@@ -1,5 +1,6 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.CityBattle
 import com.marian1x.agesofsiege.core.CityDeeds
 import com.marian1x.agesofsiege.core.CityDo
 import com.marian1x.agesofsiege.core.CityOrder
@@ -8,6 +9,10 @@ import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
+import com.marian1x.agesofsiege.core.Item
+import com.marian1x.agesofsiege.core.ItemPlace
+import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.ItemSource
 import com.marian1x.agesofsiege.core.NetMsg
 import com.marian1x.agesofsiege.core.SeasonFinale
 import com.marian1x.agesofsiege.core.SeasonStory
@@ -150,6 +155,14 @@ class WorldService internal constructor(private val directory: Path?, private va
         if (meta.phase == WorldPhase.LOCKED && order.order !is CityOrder.EndRaid && order.order !is CityOrder.BeginSiege && order.order !is CityOrder.EndSiege) {
             return view(current, meta.message.ifBlank { "${meta.name} is being looked after. Please come back a little later." })
         }
+        if (order.order.aboutItems) {
+            val out = ItemRules.order(city, current.items, order.order, now, ::itemId, random::nextDouble)
+            if (out.error != null) return view(current, out.error)
+            val changed = current.copy(city = out.city, items = out.items, recent = (account.recent + order.requestId).takeLast(64))
+            store.commit(changed)
+            out.forged?.let { metrics?.forged(it.held) }
+            return view(changed).copy(forged = out.forged)
+        }
         val siege = order.order
         if (siege is CityOrder.OpenSiege || siege is CityOrder.EndSiege) {
             val asked = current.copy(recent = (account.recent + order.requestId).takeLast(64))
@@ -168,13 +181,30 @@ class WorldService internal constructor(private val directory: Path?, private va
         val end = order.order
         if (end is CityOrder.EndRaid) {
             val report = outcome.city.report
-            metrics?.raid(report?.won == true)
+            if (report?.hunt == true) metrics?.hunt() else metrics?.raid(report?.won == true)
             if (report != null && !end.retreat && tooFast(report.ticks, now - (city.raid?.startMs ?: now))) {
                 updated = updated.copy(suspicious = updated.suspicious + 1)
             }
+            outcome.battle?.let { updated = searched(updated, it, now) }
         }
         store.commit(updated)
         return view(updated)
+    }
+
+    // ------------------------------------------------------------ jewels and artifacts
+
+    /** Unique in every world, and small enough for the numbers of a web page. */
+    internal fun itemId(): Long = 1 + (random.nextLong() and ((1L shl 52) - 1))
+
+    /** [a] after [battle], with whatever the fallen raiders left on the ground. */
+    private fun searched(a: Account, battle: CityBattle, now: Long): Account {
+        val finds = ItemRules.finds(battle.fallen, first = battle.won && !battle.hunt, luck = a.city.rules.jewels, roll = random::nextDouble)
+        if (finds.isEmpty()) return a
+        if (a.ai == null) metrics?.found(finds.size)
+        return a.copy(
+            items = a.items + finds.map { Item(itemId(), it.kind, ItemSource.FOUND, now, ItemPlace.GROUND, it.x, it.y) },
+            city = a.city.copy(report = a.city.report?.copy(finds = finds.map { it.kind })),
+        )
     }
 
     // ------------------------------------------------------------ sieges between rulers
@@ -248,11 +278,20 @@ class WorldService internal constructor(private val directory: Path?, private va
     private fun settle(store: WorldStore, me: Account, battle: com.marian1x.agesofsiege.core.SiegeBattle, now: Long): Account {
         val siege = me.city.siege ?: throw Refusal("That siege is already over")
         val other = byRef(store, siege.ref)
-        val result = other?.let { SiegeRules.settle(me.city, CityRules.at(it.city, now), battle, ref(store, me.owner), me.name, me.ai != null, now) }
+        val rules = store.meta.rules
+        val booty = if (other == null || !battle.won) null else ItemRules.stolen(other.items, battle.damage, rules.theft, random::nextDouble)
+        val prize = if (other == null || !battle.won) null else ItemRules.siegePrize(battle.damage, rules.jewels, random::nextDouble)
+        val result = other?.let {
+            SiegeRules.settle(me.city, CityRules.at(it.city, now), battle, ref(store, me.owner), me.name, me.ai != null, now, booty?.kind, prize?.kind)
+        }
         // Nobody marched, or the other city is gone: everybody goes home as if nothing had happened.
-        val out = me.copy(city = result?.from ?: if (other == null) me.city.copy(siege = null) else SiegeRules.breakOff(me.city))
+        var out = me.copy(city = result?.from ?: if (other == null) me.city.copy(siege = null) else SiegeRules.breakOff(me.city))
         if (result == null) store.commit(out) else {
-            val hit = other.copy(city = result.to)
+            var items = me.items
+            if (booty != null) items = ItemRules.received(out.city, items, booty)
+            if (prize != null) items = ItemRules.received(out.city, items, Item(itemId(), prize.kind, ItemSource.WON, now))
+            out = out.copy(items = items)
+            val hit = other.copy(city = result.to, items = if (booty == null) other.items else other.items.filter { it.id != booty.id })
             store.commit(out, hit)
             if (me.ai == null || hit.ai == null) metrics?.siege(result.entry.won)
             if (hit.city.raid == null && hit.city.siege == null) push(hit.owner, look(store, hit))
@@ -328,7 +367,10 @@ class WorldService internal constructor(private val directory: Path?, private va
             if (city.deeds.lastDay != day) city = city.copy(deeds = city.deeds.copy(lastDay = day, daysActive = city.deeds.daysActive + 1))
             // What was left of a battle when the server stopped.
             city = city.copy(raid = null, siege = null)
-            val out = a.copy(city = ruler.visit(city, mind.level), ai = mind.copy(nextMs = next))
+            val visit = ruler.visit(city, mind.level)
+            var out = a.copy(city = visit.city)
+            for (battle in visit.battles) out = searched(out, battle, time)
+            out = ruler.treasures(out, mind.level, time, ::itemId).copy(ai = mind.copy(nextMs = next))
             if (!ask { put(store, a, out) }) return
             if (next > now && sieges && random.nextDouble() < mind.level.siegeChance) attack(store, out)
         } catch (t: Throwable) {
@@ -478,7 +520,8 @@ class WorldService internal constructor(private val directory: Path?, private va
         val before = account.copy(city = CityRules.at(account.city, clock()).copy(rules = store.meta.rules))
         if (calm && before.city.siege != null) throw Refusal("${account.name} is attacking ${before.city.siege?.name} right now. Try again in a few minutes.")
         if (calm && before.city.raid != null) throw Refusal("${account.name} is fighting a raid right now. Try again when it is over, or end the raid first.")
-        val after = change(before)
+        // An older city may come back (see the log) after its skin was given away.
+        val after = change(before).let { a -> a.copy(city = a.city.copy(keepSkin = a.items.firstOrNull { it.place == ItemPlace.WORN }?.kind)) }
         store.commit(after)
         push(owner, look(store, after))
         return Edit(before, after)

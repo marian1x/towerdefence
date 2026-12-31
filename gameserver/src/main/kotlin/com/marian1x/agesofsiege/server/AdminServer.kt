@@ -5,6 +5,10 @@ import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.HeroStory
+import com.marian1x.agesofsiege.core.Item
+import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.ItemSource
+import com.marian1x.agesofsiege.core.KeepWork
 import com.marian1x.agesofsiege.core.NoticeKind
 import com.marian1x.agesofsiege.core.SeasonFinale
 import com.marian1x.agesofsiege.core.SiegeRules
@@ -318,6 +322,7 @@ class AdminServer internal constructor(
                 put("day", day); put("players", d.players); put("newPlayers", d.newPlayers); put("sessions", d.sessions); put("playMs", d.playMs)
                 put("raids", d.raids); put("raidsWon", d.raidsWon); put("coopBattles", d.coopBattles); put("peak", d.peak)
                 put("sieges", d.sieges); put("siegesWon", d.siegesWon)
+                put("hunts", d.hunts); put("finds", d.finds); put("forged", d.forged); put("broken", d.broken)
             })
             put("hours", each(metrics.hours(72)) { (ms, n) -> put("ms", ms); put("players", n) })
             put("worlds", each(all?.worlds.orEmpty()) { world(it) })
@@ -440,11 +445,15 @@ class AdminServer internal constructor(
                     put("ms", e.ms); put("name", e.name); put("attack", e.attack); put("won", e.won); put("damage", e.damage); put("ai", e.ai); put("broken", e.broken)
                     put("gold", e.loot.gold); put("wood", e.loot.wood); put("stone", e.loot.stone); put("soldiersLost", e.soldiersLost)
                 })
-                put("items", json.encodeToJsonElement(a.items))
+                put("items", each(a.items.sortedBy { it.kind }) { i ->
+                    put("id", i.id); put("name", ItemRules.label(i.kind)); put("source", i.source.name); put("place", i.place.name); put("bornMs", i.bornMs)
+                })
+                put("armor", c.armor); put("keepGem", c.keepGem); put("keepArchers", c.keepArchers); put("keepCannons", c.keepCannons)
+                put("skin", c.keepSkin?.let { ItemRules.label(it) })
                 put("troops", each(c.troops.groupBy { it.defId }.entries) { put("name", Content.unit(it.key).name); put("count", it.value.size) })
                 put("structures", each(c.structures.filter { it.defId != "wall" }) { s ->
                     put("x", s.x); put("y", s.y); put("level", s.level); put("kills", s.kills)
-                    put("name", EvolutionContent.structureName(c.era, s.defId)); put("max", highest(s.defId))
+                    put("name", EvolutionContent.structureName(c.era, s.defId)); put("max", highest(s.defId)); put("power", s.power); put("haste", s.haste)
                 })
                 put("walls", c.structures.count { it.defId == "wall" })
                 put("jobs", each(c.jobs) { j ->
@@ -455,6 +464,7 @@ class AdminServer internal constructor(
             put("log", logEntries(log.latest(40, id)))
             put("eras", each(Era.entries) { put("id", it.name); put("label", it.label) })
             put("maxKeep", EvolutionContent.MAX_KEEP_LEVEL)
+            put("kinds", each(ItemRules.kinds) { put("id", it); put("label", ItemRules.label(it)) })
         }
     }
 
@@ -546,6 +556,7 @@ class AdminServer internal constructor(
             "city/set" -> setCity(r)
             "city/grant" -> grant(r)
             "city/structure" -> structure(r)
+            "city/item" -> item(r)
             "city/finish" -> changeCity(r, "finish", "finished all building work of", calm = true) { it.copy(city = CityRules.finishWork(it.city)) }
             "city/endraid" -> changeCity(r, "endraid", "ended the raid of", calm = false) {
                 if (it.city.raid == null) throw Refusal("There is no raid")
@@ -712,11 +723,11 @@ class AdminServer internal constructor(
         log.add("ban", "Banned ${p.record.shownName} ${if (hours == 0L) "for good" else "for $hours hours"}: $reason", p.record.id)
     }
 
-    private fun changeCity(r: Request, action: String, what: String, calm: Boolean, detail: String = "", change: (Account) -> Account) {
+    private fun changeCity(r: Request, action: String, what: String, calm: Boolean, detail: String = "", undoable: Boolean = true, change: (Account) -> Account) {
         val p = ruler(r)
         val id = r.need("world")
         val edit = world().edit(id, p.owner, calm, change)
-        log.add(action, "${what.replaceFirstChar { it.uppercase() }} ${p.name} in ${worldName(id)}${if (detail.isEmpty()) "" else ": $detail"}", p.id, id, undo = edit.before.city)
+        log.add(action, "${what.replaceFirstChar { it.uppercase() }} ${p.name} in ${worldName(id)}${if (detail.isEmpty()) "" else ": $detail"}", p.id, id, undo = edit.before.city.takeIf { undoable })
     }
 
     private fun setCity(r: Request) {
@@ -725,15 +736,19 @@ class AdminServer internal constructor(
         val wave = r.int("wave")?.also { if (it !in 1..10_000) throw Refusal("Raids go from 1 to 10,000") }
         fun amount(key: String) = r.long(key)?.also { if (it !in 0..100_000_000) throw Refusal("\"$key\" is out of range") }
         val gold = amount("gold"); val wood = amount("wood"); val stone = amount("stone"); val coins = amount("coins")
-        val detail = listOf("gold" to gold, "wood" to wood, "stone" to stone, "coins" to coins, "Keep" to keep, "next raid" to wave, "age" to era?.label)
+        fun step(key: String, max: Int) = r.int(key)?.also { if (it !in 0..max) throw Refusal("\"$key\" goes from 0 to $max") }
+        val armor = step("armor", ItemRules.MAX_STEP); val gem = step("keepGem", ItemRules.MAX_STEP)
+        val archers = step("keepArchers", KeepWork.MAX); val cannons = step("keepCannons", KeepWork.MAX)
+        val detail = listOf("army jewels" to armor, "Keep jewels" to gem, "Keep archers" to archers, "Keep cannons" to cannons, "gold" to gold, "wood" to wood, "stone" to stone, "coins" to coins, "Keep" to keep, "next raid" to wave, "age" to era?.label)
             .filter { it.second != null }.joinToString(", ") { "${it.first} ${it.second}" }
         if (detail.isEmpty()) throw Refusal("Nothing was changed")
-        changeCity(r, "edit", "changed the city of", calm = keep != null || wave != null || era != null, detail = detail) { a ->
+        changeCity(r, "edit", "changed the city of", calm = listOf(keep, wave, era, armor, gem, archers, cannons).any { it != null }, detail = detail) { a ->
             val c = a.city
             a.copy(city = c.copy(
                 gold = gold?.let { it * CityRules.HOUR_MS } ?: c.gold, wood = wood?.let { it * CityRules.HOUR_MS } ?: c.wood,
                 stone = stone?.let { it * CityRules.HOUR_MS } ?: c.stone, coins = coins ?: c.coins,
                 keepLevel = keep ?: c.keepLevel, wave = wave ?: c.wave, era = era ?: c.era,
+                armor = armor ?: c.armor, keepGem = gem ?: c.keepGem, keepArchers = archers ?: c.keepArchers, keepCannons = cannons ?: c.keepCannons,
                 // Work on a Keep whose level was just decided would only confuse it.
                 jobs = if (keep == null || keep == c.keepLevel) c.jobs else c.jobs.filter { !it.isKeep },
             ))
@@ -765,6 +780,34 @@ class AdminServer internal constructor(
                 jobs = a.city.jobs.filter { it.x != x || it.y != y },
             ))
         }
+    }
+
+    /** Gives new items, or takes one away. */
+    private fun item(r: Request) {
+        val itemId = r.long("item")
+        if (itemId != null) {
+            var name = ""
+            // The log is written after the change, so it knows the name.
+            val p = ruler(r)
+            val id = r.need("world")
+            world().edit(id, p.owner, calm = true) { a ->
+                val item = a.items.firstOrNull { it.id == itemId } ?: throw Refusal("This item is not there any more")
+                name = ItemRules.label(item.kind)
+                a.copy(items = a.items - item)
+            }
+            log.add("item", "Took $name from ${p.name} in ${worldName(id)}", p.id, id)
+            return
+        }
+        val kind = r.need("kind").also { if (!ItemRules.known(it)) throw Refusal("Unknown item") }
+        val count = (r.int("count") ?: 1).also { if (it !in 1..50) throw Refusal("Give 1 to 50 at once") }
+        val text = r.text("text")
+        changeCity(r, "item", "gave items to", calm = false, detail = "$count x ${ItemRules.label(kind)}. $text".trim(), undoable = false) { a ->
+            var items = a.items
+            repeat(count) { items = ItemRules.received(a.city, items, Item(world().itemId(), kind, ItemSource.EVENT, a.city.updatedMs)) }
+            a.copy(items = items)
+        }
+        ruler(r).record ?: return
+        letter(player(r.need("id")).owner, NoticeKind.GIFT, (if (text.isEmpty()) "" else "$text\n") + "You received ${if (count > 1) "$count x " else "a "}${ItemRules.label(kind)}.")
     }
 
     private fun undo(r: Request) {

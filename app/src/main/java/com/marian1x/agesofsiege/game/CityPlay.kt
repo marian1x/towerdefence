@@ -16,6 +16,10 @@ import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.Command
 import com.marian1x.agesofsiege.core.CommandResult
+import com.marian1x.agesofsiege.core.Forged
+import com.marian1x.agesofsiege.core.Item
+import com.marian1x.agesofsiege.core.ItemPlace
+import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.SiegeAction
 import com.marian1x.agesofsiege.core.SiegeBattle
 import com.marian1x.agesofsiege.core.SiegeEntry
@@ -38,6 +42,15 @@ import java.util.UUID
 class CityPlay(private val c: GameController, private val session: PartySession) {
     /** The city as of the last [update], or null until the server has shown it. */
     var city by mutableStateOf<CityState?>(null)
+        private set
+    /** Jewels, artifacts and skins of this ruler in this world. */
+    var items by mutableStateOf<List<Item>>(emptyList())
+        private set
+    /** How the last try with a jewel ended, until the player has seen it. */
+    var forged by mutableStateOf<Forged?>(null)
+        private set
+    /** The server is deciding about a jewel or making a skin. */
+    var forging by mutableStateOf(false)
         private set
     /** The worlds to choose from, or null until the server has listed them. */
     var worlds by mutableStateOf<List<WorldInfo>?>(null)
@@ -158,6 +171,9 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         if (over) return
         val seen = city != null
         city = null
+        items = emptyList()
+        forged = null
+        forging = false
         raid = null
         report = null
         dropSiege()
@@ -181,6 +197,9 @@ class CityPlay(private val c: GameController, private val session: PartySession)
             dropSiege()
             waiting = false
             pending.clear()
+            forged = null
+            forging = false
+            items = emptyList()
             city = null
             c.cityFinale(finale, view.finaleCity)
             return
@@ -203,7 +222,12 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         locked = view.phase == WorldPhase.LOCKED
         if (order is CityOrder.StartRaid || order is CityOrder.EndRaid || order is CityOrder.OpenSiege || order is CityOrder.EndSiege) waiting = false
         if (order is CityOrder.OpenSiege && view.error != null) refreshTargets()
+        if (order?.aboutItems == true) forging = false
         view.error?.let { c.cityRefused(it) }
+        view.forged?.let {
+            forged = it
+            c.cityForged(it)
+        }
         // Later orders are still on their way: their answer brings the newest city.
         if (pending.isNotEmpty()) return
         val first = city == null
@@ -223,6 +247,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
             siegeReport = fought
         }
         city = shown
+        items = view.items
         nowMs = view.nowMs
         when {
             first -> c.enterCity(shown)
@@ -291,10 +316,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     /** An order for the calm city: checked and shown at once, confirmed by the server a moment later. */
     fun order(order: CityOrder): CommandResult {
         val now = city ?: return CommandResult.Rejected("The city isn't here yet")
-        if (!session.online) return CommandResult.Rejected("No connection to the online world")
-        if (raid != null || siege != null || waiting) return CommandResult.Rejected("Finish the battle first")
-        if (locked) return CommandResult.Rejected(message.ifBlank { "$worldName is being looked after. Please come back a little later." })
-        if (pending.size >= 40) return CommandResult.Rejected("One moment, please")
+        busy()?.let { return CommandResult.Rejected(it) }
         val outcome = CityRules.order(CityRules.at(now, SystemClock.elapsedRealtime() + clockOffset), order)
         outcome.error?.let { return CommandResult.Rejected(it) }
         if (order is CityOrder.StartRaid) waiting = true else {
@@ -305,7 +327,42 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         return CommandResult.Ok
     }
 
-    fun startRaid(): CommandResult = order(CityOrder.StartRaid(newId()))
+    /** Why no order can be given at the moment, or null. */
+    private fun busy(): String? = when {
+        !session.online -> "No connection to the online world"
+        raid != null || siege != null || waiting -> "Finish the battle first"
+        locked -> message.ifBlank { "$worldName is being looked after. Please come back a little later." }
+        pending.size >= 40 || forging -> "One moment, please"
+        else -> null
+    }
+
+    /**
+     * An order about jewels, artifacts or skins. Only the server knows how a try with a jewel ends, so that is
+     * shown when its answer comes; everything else is shown at once.
+     */
+    fun itemOrder(order: CityOrder): CommandResult {
+        val now = city ?: return CommandResult.Rejected("The city isn't here yet")
+        busy()?.let { return CommandResult.Rejected(it) }
+        val ms = SystemClock.elapsedRealtime() + clockOffset
+        val outcome = ItemRules.order(CityRules.at(now, ms), items, order, ms, { 0L }, { 1.0 })
+        outcome.error?.let { return CommandResult.Rejected(it) }
+        if (order is CityOrder.Forge || order is CityOrder.GetSkin) forging = true else {
+            city = outcome.city
+            items = outcome.items
+            c.showCity(outcome.city, announce = false)
+        }
+        send(order)
+        return CommandResult.Ok
+    }
+
+    /** What still lies on the battlefield. */
+    val finds: List<Item> get() = if (calm) items.filter { it.place == ItemPlace.GROUND } else emptyList()
+
+    fun dismissForged() {
+        forged = null
+    }
+
+    fun startRaid(hunt: Boolean = false): CommandResult = order(CityOrder.StartRaid(newId(), hunt))
 
     /** Translates a tap on the shown base ([Command]) into an order for the city. */
     fun act(cmd: Command): CommandResult {

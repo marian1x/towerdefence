@@ -139,7 +139,7 @@ internal fun GameText(
 enum class GameIcon {
     STAR, STAR_OUTLINE, LOCK, TROPHY, SWORDS, SHIELD, CROWN, FLAME, SNOWFLAKE, WINGS,
     PLAY, PAUSE, MENU, CLOSE, BACK, GEAR, SCROLL, CALENDAR, USERS, COMPASS,
-    ROTATE_LEFT, ROTATE_RIGHT, SKULL, GLORY, CHECK, CHEVRON_RIGHT, BOLT, CASTLE,
+    ROTATE_LEFT, ROTATE_RIGHT, SKULL, GLORY, CHECK, CHEVRON_RIGHT, BOLT, CASTLE, GEM,
 }
 
 @Composable
@@ -438,6 +438,32 @@ internal fun DrawScope.drawGameIcon(icon: GameIcon, color: Color) {
                 close()
             }
             drawPath(p, color)
+        }
+        GameIcon.GEM -> {
+            val p = Path().apply {
+                moveTo(cx - r * 0.55f, cy - r * 0.72f)
+                lineTo(cx + r * 0.55f, cy - r * 0.72f)
+                lineTo(cx + r * 0.98f, cy - r * 0.14f)
+                lineTo(cx, cy + r * 0.92f)
+                lineTo(cx - r * 0.98f, cy - r * 0.14f)
+                close()
+            }
+            drawPath(p, color)
+            if (color == Ink) return
+            // Facets: a light table and a darker right side.
+            drawPath(Path().apply {
+                moveTo(cx - r * 0.55f, cy - r * 0.72f)
+                lineTo(cx + r * 0.55f, cy - r * 0.72f)
+                lineTo(cx + r * 0.36f, cy - r * 0.14f)
+                lineTo(cx - r * 0.36f, cy - r * 0.14f)
+                close()
+            }, lerp(color, Color.White, 0.5f))
+            drawPath(Path().apply {
+                moveTo(cx + r * 0.36f, cy - r * 0.14f)
+                lineTo(cx + r * 0.98f, cy - r * 0.14f)
+                lineTo(cx, cy + r * 0.92f)
+                close()
+            }, lerp(color, Ink, 0.32f))
         }
         GameIcon.CASTLE -> {
             drawRect(color, Offset(cx - r * 0.72f, cy - r * 0.25f), Size(r * 1.44f, r * 1.05f))

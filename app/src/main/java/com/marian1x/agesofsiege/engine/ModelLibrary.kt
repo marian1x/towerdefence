@@ -19,6 +19,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.min
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 /** One placed copy of a glTF model (built by tools/blender/build_assets.py). */
 class Model internal constructor(
@@ -69,13 +72,53 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
         meta[name]?.jsonObject?.get("headY")?.jsonPrimitive?.floatOrNull ?: 0f
 
     private fun source(pool: String): ByteBuffer = sources.getOrPut(pool) {
-        val bytes = context.assets.open("models/${pool.removePrefix(FOE)}.glb").use { it.readBytes() }
-        if (pool.startsWith(FOE)) dyeCrimson(bytes)
+        val bytes = context.assets.open("models/${plain(pool)}.glb").use { it.readBytes() }
+        if (pool.startsWith(FOE)) recolor(bytes, ::crimson)
+        paints[pool.substringBefore('/', "")]?.let { p -> recolor(bytes) { c -> p.paint(c) } }
         ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.flip() }
     }
 
-    /** The blue cloth and roofs of a model turn crimson; stone, wood, gold and skin stay. Colours are linear, stored per vertex. */
-    private fun dyeCrimson(glb: ByteArray) {
+    /** Other colours for a whole building: its stone, its roofs and its ornaments (sRGB). */
+    class Paint(val key: String, wall: Int, roof: Int, trim: Int) {
+        private val wall = linear(wall)
+        private val roof = linear(roof)
+        private val trim = linear(trim)
+
+        private fun linear(rgb: Int) = FloatArray(3) { ((rgb shr (16 - 8 * it) and 255) / 255f).pow(2.2f) }
+
+        /** Changes the linear colour [c] (0..65535) and keeps its shade. */
+        fun paint(c: IntArray) {
+            val (r, g, b) = c
+            val high = max(r, max(g, b))
+            val low = min(r, min(g, b))
+            val (target, middle) = when {
+                b >= 1300 && b >= g * 2 && r <= g -> roof to 26_000f // cloth and roofs
+                r > 15_000 && b < r / 5 && g > r / 3 -> trim to 48_000f // brass
+                high > 1500 && low * 5 > high * 2 -> wall to 34_000f // stone, plaster, mortar
+                else -> return
+            }
+            val light = (high / middle).coerceIn(0.12f, 1.5f)
+            for (i in 0..2) c[i] = (target[i] * light * 65535f).toInt().coerceIn(0, 65535)
+        }
+    }
+
+    private val paints = HashMap<String, Paint>()
+
+    /** The model behind a pool: painted ones are called "paint/model". */
+    private fun plain(pool: String) = pool.removePrefix(FOE).substringAfter('/')
+
+    /** The blue cloth and roofs of a model turn crimson; stone, wood, gold and skin stay. */
+    private fun crimson(c: IntArray) {
+        val (r, g, b) = c
+        // Strong blues only: grey stone is bluish too, but pale.
+        if (b < 1300 || b < g * 2 || r > g) return
+        c[0] = (b * 0.92f).toInt()
+        c[1] = (r * 0.9f).toInt()
+        c[2] = (g * 0.45f).toInt()
+    }
+
+    /** Runs [change] over the colour of every vertex. Colours are linear, 0..65535. */
+    private fun recolor(glb: ByteArray, change: (IntArray) -> Unit) {
         val buf = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
         val jsonSize = buf.getInt(12)
         val json = Json.parseToJsonElement(String(glb, 20, jsonSize, Charsets.UTF_8)).jsonObject
@@ -85,6 +128,7 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
         val views = json["bufferViews"]?.jsonArray ?: return
         val colors = json["meshes"]?.jsonArray.orEmpty().flatMap { it.jsonObject["primitives"]?.jsonArray.orEmpty() }
             .mapNotNull { it.jsonObject["attributes"]?.jsonObject?.int("COLOR_0") }.toSet()
+        val rgb = IntArray(3)
         for (i in colors) {
             val a = accessors[i].jsonObject
             if (a.int("componentType") != 5123) continue
@@ -93,20 +137,15 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
             val start = data + (view.int("byteOffset") ?: 0) + (a.int("byteOffset") ?: 0)
             for (k in 0 until (a.int("count") ?: 0)) {
                 val at = start + k * stride
-                val r = buf.getShort(at).toInt() and 0xFFFF
-                val g = buf.getShort(at + 2).toInt() and 0xFFFF
-                val b = buf.getShort(at + 4).toInt() and 0xFFFF
-                // Strong blues only: grey stone is bluish too, but pale.
-                if (b < 1300 || b < g * 2 || r > g) continue
-                buf.putShort(at, (b * 0.92f).toInt().toShort())
-                buf.putShort(at + 2, (r * 0.9f).toInt().toShort())
-                buf.putShort(at + 4, (g * 0.45f).toInt().toShort())
+                for (n in 0..2) rgb[n] = buf.getShort(at + 2 * n).toInt() and 0xFFFF
+                change(rgb)
+                for (n in 0..2) buf.putShort(at + 2 * n, rgb[n].toShort())
             }
         }
     }
 
     private fun grow(pool: String, count: Int) {
-        val name = pool.removePrefix(FOE)
+        val name = plain(pool)
         val instances = arrayOfNulls<FilamentInstance>(count)
         val buffer = source(pool)
         buffer.rewind()
@@ -141,9 +180,10 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
     /** Local-space bounds of a loaded model: minX, minY, minZ, maxX, maxY, maxZ (null until first loaded). */
     fun bounds(name: String): FloatArray? = boundsByName[name]
 
-    /** Takes a model from the pool (creating a new batch if needed) and adds it to [scene]; [foe] = in the enemy's crimson. */
-    fun acquire(name: String, batch: Int = 8, scene: Scene = r.scene, foe: Boolean = false): Model {
-        val pool = if (foe) FOE + name else name
+    /** Takes a model from the pool (creating a new batch if needed) and adds it to [scene]; [foe] = in the enemy's crimson, [paint] = in these colours. */
+    fun acquire(name: String, batch: Int = 8, scene: Scene = r.scene, foe: Boolean = false, paint: Paint? = null): Model {
+        paint?.let { paints[it.key] = it }
+        val pool = if (paint != null) "${paint.key}/$name" else if (foe) FOE + name else name
         val queue = free.getOrPut(pool) { ArrayDeque() }
         if (queue.isEmpty()) grow(pool, batch)
         val m = queue.removeLast()

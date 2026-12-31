@@ -14,6 +14,9 @@ data class SavedStructure(
     val invested: Cost = Cost(),
     val specialization: TowerSpecialization? = null,
     val priority: TargetPriority = TargetPriority.FIRST,
+    /** Jewels of the online world: more damage (of a building: more income), and faster attacks. See [ItemRules]. */
+    val power: Int = 0,
+    val haste: Int = 0,
 )
 
 /** A soldier's persistent state (at home, or travelling with an expedition). */

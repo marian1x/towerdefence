@@ -57,6 +57,11 @@ class Structure(
         internal set
     var boonRange = 0f
         internal set
+    /** Jewels of the online world, see [ItemRules]. */
+    var power = 0
+        internal set
+    var haste = 0
+        internal set
     val rank get() = Content.rankFor(xp)
     val cx get() = x + w / 2f
     val cy get() = y + h / 2f
@@ -78,11 +83,11 @@ class Structure(
     private var mergedFrom: TowerSpecialization? = null
     private var merged: SpecProfile? = null
     val towerDamage get() = towerDef.damage * Content.levelDamageMult(level) * Content.rankDamageMult(rank) *
-        (traits?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage * eraDamageMult * boonDamage
+        (traits?.damageMult ?: 1f) * (1f + auraDamage) * perkDamage * eraDamageMult * boonDamage * ItemRules.damageMult(power)
     val towerRange get() = (towerDef.range + Content.levelRangeBonus(level) + Content.rankRangeBonus(rank) +
         (traits?.rangeBonus ?: 0f) + boonRange) * eraRangeMult
     val towerFireRate get() = towerDef.fireRate * Content.levelRateMult(level) *
-        (traits?.fireRateMult ?: 1f) * (1f + auraRate) * (1f + boonRate)
+        (traits?.fireRateMult ?: 1f) * (1f + auraRate) * (1f + boonRate) * ItemRules.rateMult(haste)
     val towerSplash get() = if (towerDef.splash > 0f) towerDef.splash + (traits?.splashBonus ?: 0f) else 0f
 }
 
@@ -396,6 +401,10 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         const val UNDO_TICKS = 90
         /** Chance that a Treasure Wagon joins a level wave (from wave 3, never with a boss). */
         const val TREASURE_CHANCE = 0.3f
+        /** Owner of what the weapons on the Keep shoot: no structure, so nobody gains experience. */
+        const val KEEP_CREW = 0
+        const val KEEP_BOW_RANGE = 5.6f
+        const val KEEP_GUN_RANGE = 6.6f
     }
 
     val width = WIDTH
@@ -472,6 +481,23 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     /** Extra army cap provided by founded Realm colonies. */
     var colonyArmyBonus = 0
     internal var armoryTroopDamage = 1f
+    /** Part of every blow the soldiers of this base feel. */
+    private var troopHurt = 1f
+    /** Weapons on the towers of the Keep, see [KeepWork]. */
+    var keepArchers = 0
+        private set
+    var keepCannons = 0
+        private set
+    private var keepBowCooldown = 0f
+    private var keepGunCooldown = 0f
+
+    /** What jewels and artifacts did for the Keep and the soldiers of an online city. */
+    internal fun equip(city: CityState) {
+        armoryTroopDamage = ItemRules.armyMult(city.armor)
+        troopHurt = ItemRules.armyHurt(city.armor)
+        keepArchers = city.keepArchers
+        keepCannons = city.keepCannons
+    }
     /** Rival soldiers that will join the next wave. */
     var pendingRivalUnits = 0
     /** Permanent soldiers on expeditions, by unit type. */
@@ -1224,6 +1250,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         if (outcome != null) return
         troopsAct()
         towersAct()
+        keepAct()
         moveProjectiles()
         updateVolleys()
         updateMeteors()
@@ -1577,7 +1604,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 e.heading = Det.atan2(foe.x - e.x, foe.y - e.y)
                 if (e.attackCd > 0f) e.attackCd -= DT else {
                     e.attackCd = 1f
-                    foe.hp -= e.def.damage
+                    foe.hp -= e.def.damage * troopHurt
                     if (foe.hp <= 0f) {
                         foe.alive = false
                         events += GameEvent.TroopDied(foe.id, foe.def.id, foe.x, foe.y)
@@ -1909,6 +1936,30 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         }
     }
 
+    /** The marksmen and guns on the Keep shoot at whoever is closest to it. */
+    private fun keepAct() {
+        if (keepArchers == 0 && keepCannons == 0) return
+        if (keepBowCooldown > 0f) keepBowCooldown -= DT
+        if (keepGunCooldown > 0f) keepGunCooldown -= DT
+        if (smokes.any { dist(it.x, it.y, keep.cx, keep.cy) <= SiegeRules.SMOKE_RADIUS }) return
+        val rate = if (rallyTimer > 0f) Content.RALLY_RATE else 1f
+        if (keepArchers > 0 && keepBowCooldown <= 0f && keepShot("archer", KEEP_BOW_RANGE)) keepBowCooldown = 1f / (1.1f * keepArchers * rate)
+        if (keepCannons > 0 && keepGunCooldown <= 0f && keepShot("bombard", KEEP_GUN_RANGE)) keepGunCooldown = 1f / (0.4f * keepCannons * rate)
+    }
+
+    private fun keepShot(defId: String, range: Float): Boolean {
+        val def = Content.tower(defId)
+        val d = flow.dist
+        val target = enemies.filter { it.alive && (def.hitsAir || !it.def.flying) && dist(it.x, it.y, keep.cx, keep.cy) <= range }.minByOrNull { progressScore(it, d) } ?: return false
+        val lead = if (def.homing) 0f else dist(keep.cx, keep.cy, target.x, target.y) / def.projectileSpeed * 0.8f / DT
+        projectiles += Projectile(
+            nextId++, KEEP_CREW, def.id, def.damageType, def.damage * Content.levelDamageMult(keep.level) * eraDamageMult, def.splash, def.homing, target.id,
+            keep.cx, keep.cy, target.x + (target.x - target.prevX) * lead, target.y + (target.y - target.prevY) * lead, def.projectileSpeed, groundOnly = !def.hitsAir,
+        )
+        events += GameEvent.Shot(keep.id, def.id)
+        return true
+    }
+
     private fun moveProjectiles() {
         for (p in projectiles) {
             if (!p.alive) continue
@@ -2147,7 +2198,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         gold = res.gold, wood = res.wood, stone = res.stone,
         wave = wave, bestWave = bestWave,
         structures = structures.values.filter { it.kind != StructureKind.KEEP }.map {
-            SavedStructure(it.defId, it.x, it.y, it.level, it.xp, it.kills, it.invested, it.specialization, it.priority)
+            SavedStructure(it.defId, it.x, it.y, it.level, it.xp, it.kills, it.invested, it.specialization, it.priority, it.power, it.haste)
         },
         troops = troops.filter { !it.summoned }.map { it.toData() },
     )
@@ -2183,6 +2234,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         s.invested = ss.invested
         s.specialization = ss.specialization
         s.priority = ss.priority
+        s.power = ss.power
+        s.haste = ss.haste
         addStructure(s)
         return s
     }
@@ -2214,6 +2267,8 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 s.invested = ss.invested
                 s.specialization = ss.specialization
                 s.priority = ss.priority
+                s.power = ss.power
+                s.haste = ss.haste
             }
         }
         val home = troops.filter { !it.summoned }.map { it.toData() }

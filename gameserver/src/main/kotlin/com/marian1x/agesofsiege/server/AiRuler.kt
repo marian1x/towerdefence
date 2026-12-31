@@ -4,11 +4,19 @@ import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.BaseGame
 import com.marian1x.agesofsiege.core.CityBattle
 import com.marian1x.agesofsiege.core.CityOrder
+import com.marian1x.agesofsiege.core.CityOutcome
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Command
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Cost
+import com.marian1x.agesofsiege.core.ForgeSpot
+import com.marian1x.agesofsiege.core.Item
+import com.marian1x.agesofsiege.core.ItemPlace
+import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.Jewel
+import com.marian1x.agesofsiege.core.KeepSkin
+import com.marian1x.agesofsiege.core.KeepWork
 import com.marian1x.agesofsiege.core.SiegeAction
 import com.marian1x.agesofsiege.core.SiegeArmy
 import com.marian1x.agesofsiege.core.SiegeBattle
@@ -81,16 +89,57 @@ internal class AiRuler(private val random: Random) {
         return t
     }
 
+    class Visit(val city: CityState, /** Raids that were fought, for the finds. */ val battles: List<CityBattle>)
+
     /** One visit: everything the ruler does with its own city. [city] is up to date and in no battle. */
-    fun visit(city: CityState, level: AiLevel): CityState {
+    fun visit(city: CityState, level: AiLevel): Visit {
         var c = work(city, level)
-        repeat(level.raids) {
-            val before = c
-            c = raid(c, level) ?: return c
-            c = work(c, level)
-            if (c.wave == before.wave) return c
+        val battles = ArrayList<CityBattle>()
+        repeat(level.raids) { n ->
+            // Stuck at a raid that is too strong: an old wave still brings a few coins, and sometimes a jewel.
+            val fought = raid(c, level, hunt = false) ?: (if (n == 0 && level != AiLevel.EASY && c.wave > 5) raid(c, level, hunt = true) else null) ?: return Visit(c, battles)
+            fought.battle?.let { battles += it }
+            val stuck = fought.city.wave == c.wave
+            c = work(fought.city, level)
+            if (stuck) return Visit(c, battles)
         }
-        return c
+        return Visit(c, battles)
+    }
+
+    /** The ruler picks up what was found, uses the jewels and adorns the Keep. */
+    fun treasures(a: Account, level: AiLevel, now: Long, newId: () -> Long): Account {
+        var city = a.city
+        var items = a.items
+        fun act(order: CityOrder): Boolean {
+            val out = ItemRules.order(city, items, order, now, newId, random::nextDouble)
+            if (out.error != null) return false
+            city = out.city
+            items = out.items
+            return true
+        }
+        for (item in items.filter { it.place == ItemPlace.GROUND }) act(CityOrder.PickUp(item.id))
+        for (item in items.filter { it.place == ItemPlace.BAG || it.place == ItemPlace.VAULT }) {
+            val jewel = Jewel.of(item.kind) ?: continue
+            place(city, jewel, item, level)?.let(::act)
+        }
+        for (work in KeepWork.entries) if (ItemRules.refusal(work, city, items) == null) act(CityOrder.ArmKeep(work))
+        if (city.keepSkin == null) {
+            // Vain, but not reckless.
+            items.firstOrNull { KeepSkin.of(it.kind) != null && it.place == ItemPlace.BAG }?.let { act(CityOrder.WearSkin(it.id)) }
+                ?: KeepSkin.entries.firstOrNull { ItemRules.refusal(it, city, items) == null && city.coins >= it.coins * 3 / 2 }?.let { act(CityOrder.GetSkin(it.kind)) }
+        }
+        return a.copy(city = city, items = items)
+    }
+
+    private fun place(city: CityState, jewel: Jewel, item: Item, level: AiLevel): CityOrder? {
+        if (jewel != Jewel.AMETHYST && ItemRules.fitArmy(jewel, city).error == null && (jewel == Jewel.SAPPHIRE || city.armor == ItemRules.MAX_STEP - 1)) {
+            return CityOrder.Forge(item.id, ForgeSpot.ARMY)
+        }
+        if (jewel == Jewel.AMETHYST) return if (ItemRules.fitKeep(jewel, city).error == null) CityOrder.Forge(item.id, ForgeSpot.KEEP) else null
+        val fitting = city.structures.filter { ItemRules.fit(jewel, it).error == null && city.jobAt(it.x, it.y)?.isSite != true }
+        if (fitting.isEmpty()) return null
+        val best = if (level == AiLevel.EASY) fitting[random.nextInt(fitting.size)] else fitting.maxWith(compareBy({ it.level }, { it.kills }))
+        return CityOrder.Forge(item.id, ForgeSpot.STRUCTURE, best.x, best.y)
     }
 
     // ------------------------------------------------------------ building
@@ -245,8 +294,8 @@ internal class AiRuler(private val random: Random) {
     // ------------------------------------------------------------ battles
 
     /** Fights the next raid, or returns null if the ruler would rather wait. */
-    private fun raid(city: CityState, level: AiLevel): CityState? {
-        val started = CityRules.order(city, CityOrder.StartRaid(id())).let { if (it.error != null) return null else it.city }
+    private fun raid(city: CityState, level: AiLevel, hunt: Boolean): CityOutcome? {
+        val started = CityRules.order(city, CityOrder.StartRaid(id(), hunt)).let { if (it.error != null) return null else it.city }
         val battle = CityBattle(started)
         var think = 0
         while (!battle.over) {
@@ -263,7 +312,7 @@ internal class AiRuler(private val random: Random) {
         }
         // Only a careless ruler starts a raid that can't be won.
         if (!battle.won && (level != AiLevel.EASY || random.nextInt(3) > 0)) return null
-        return CityRules.order(started, CityOrder.EndRaid(started.raid!!.id, battle.commands)).city
+        return CityRules.order(started, CityOrder.EndRaid(started.raid!!.id, battle.commands))
     }
 
     /** The best of a few ways to attack [fort], played to the end. */

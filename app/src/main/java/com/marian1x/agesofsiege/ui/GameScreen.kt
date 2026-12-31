@@ -188,6 +188,7 @@ fun GameScreen(c: GameController) {
             Overlay.CITY_GATE -> CityGateDialog(c)
             Overlay.CITY_KEEP -> CityKeepDialog(c)
             Overlay.CITY_SIEGES -> CitySiegesDialog(c)
+            Overlay.CITY_TREASURY -> TreasuryDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro) {
@@ -196,6 +197,7 @@ fun GameScreen(c: GameController) {
         c.city?.let { play ->
             if (hud.screen == Screen.GAME) {
                 CitySettling(play)
+                play.forged?.let { ForgedDialog(play, it) }
                 play.report?.let { if (hud.overlay == Overlay.NONE) CityReportDialog(play, it) }
                 if (hud.overlay == Overlay.NONE && play.calm && play.report == null) {
                     val result = play.siegeReport
@@ -585,10 +587,15 @@ private fun Hud(c: GameController) {
             Spacer(Modifier.height(5.dp))
             val city = c.city
             if (city != null) {
-                if (city.calm) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    NavButton("KEEP · LV.${city.city?.keepLevel ?: 1}", icon = GameIcon.CASTLE) { c.openKeep() }
-                    NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SHIELD) { hud.overlay = Overlay.ARMY }
-                    if (city.city?.rules?.sieges == true) NavButton("ATTACK", icon = GameIcon.SWORDS) { c.openSieges() }
+                if (city.calm) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        NavButton("KEEP · LV.${city.city?.keepLevel ?: 1}", icon = GameIcon.CASTLE) { c.openKeep() }
+                        NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SHIELD) { hud.overlay = Overlay.ARMY }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        NavButton("TREASURY", icon = GameIcon.GEM) { c.openTreasury() }
+                        if (city.city?.rules?.sieges == true) NavButton("ATTACK", icon = GameIcon.SWORDS) { c.openSieges() }
+                    }
                 }
             } else if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val evoReady = c.campaign.canAdvanceEra().first || c.campaign.canBuildArkStage().first

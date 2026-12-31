@@ -38,6 +38,10 @@ data class WorldRules(
     val shieldHours: Int = 12,
     /** Percent of the stored resources that a siege takes if the Keep falls completely. */
     val siegeLoot: Int = 20,
+    /** How often jewels and artifacts drop, in percent of the normal game (0 = never). */
+    val jewels: Int = 100,
+    /** Percent of the sieges that also steal a jewel from outside the vault, if the Keep falls completely. */
+    val theft: Int = 5,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -46,6 +50,7 @@ data class WorldRules(
         startGold.coerceIn(0, 100_000), startWood.coerceIn(0, 100_000), startStone.coerceIn(0, 100_000), startCoins.coerceIn(0, 1_000_000),
         lateAfterDays.coerceIn(0, 365), lateSpeed.coerceIn(100, 10_000), lateKeep.coerceIn(1, EvolutionContent.MAX_KEEP_LEVEL),
         sieges, shieldDays.coerceIn(0, 365), shieldHours.coerceIn(0, 720), siegeLoot.coerceIn(0, 50),
+        jewels.coerceIn(0, 100_000), theft.coerceIn(0, 100),
     )
 }
 
@@ -77,6 +82,10 @@ data class CityDeeds(
     /** Attacks of other rulers that were repelled, and those that were not. */
     val defended: Int = 0,
     val sacked: Int = 0,
+    /** Old waves fought again, finds picked up from the battlefield, and tries with jewels. */
+    val hunts: Int = 0,
+    val finds: Int = 0,
+    val jewelsUsed: Int = 0,
 ) {
     fun won(kills: Int, gold: Int, keepLeft: Int) = copy(
         raidsWon = raidsWon + 1, streak = streak + 1, bestStreak = maxOf(bestStreak, streak + 1),

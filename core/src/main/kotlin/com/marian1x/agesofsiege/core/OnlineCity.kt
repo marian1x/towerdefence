@@ -26,7 +26,12 @@ data class CityJob(val x: Int, val y: Int, val level: Int, val startMs: Long, va
 
 /** A raid the player is fighting right now. The city can't change until it is over. */
 @Serializable
-data class CityRaid(val id: String, val startMs: Long)
+data class CityRaid(
+    val id: String,
+    val startMs: Long,
+    /** The last wave comes once more: nothing can be lost, and little can be won except for the finds. */
+    val hunt: Boolean = false,
+)
 
 /** How the last raid ended. */
 @Serializable
@@ -42,6 +47,9 @@ data class CityReport(
     val kills: Int = 0,
     /** Length of the battle in simulation steps. */
     val ticks: Int = 0,
+    val hunt: Boolean = false,
+    /** What the raiders dropped; it lies on the battlefield now. Known to the server only. */
+    val finds: List<String> = emptyList(),
 )
 
 @Serializable
@@ -76,7 +84,20 @@ data class CityState(
     val shieldMs: Long = 0,
     /** The latest sieges, given and taken, newest first. */
     val log: List<SiegeEntry> = emptyList(),
+    /** Steps of the sapphires in the soldiers' armour and of the amethysts in the Keep, see [ItemRules]. */
+    val armor: Int = 0,
+    val keepGem: Int = 0,
+    /** Weapons on the towers of the Keep, see [KeepWork]. */
+    val keepArchers: Int = 0,
+    val keepCannons: Int = 0,
+    /** Kind of the [KeepSkin] the Keep wears. */
+    val keepSkin: String? = null,
 ) {
+    fun weapons(work: KeepWork): Int = when (work) {
+        KeepWork.ARCHERS -> keepArchers
+        KeepWork.CANNONS -> keepCannons
+    }
+
     val hasFastStart: Boolean get() = keepLevel < fastKeep
     val resources: Cost
         get() = Cost((gold / CityRules.HOUR_MS).toInt(), (wood / CityRules.HOUR_MS).toInt(), (stone / CityRules.HOUR_MS).toInt())
@@ -113,7 +134,7 @@ sealed class CityOrder {
     @Serializable @SerialName("keep")
     data object UpgradeKeep : CityOrder()
     @Serializable @SerialName("raid")
-    data class StartRaid(val raidId: String) : CityOrder()
+    data class StartRaid(val raidId: String, val hunt: Boolean = false) : CityOrder()
     @Serializable @SerialName("raidEnd")
     data class EndRaid(val raidId: String, val commands: List<RaidCommand>, val retreat: Boolean = false) : CityOrder()
     // Sieges concern two cities, so only the server can carry these out.
@@ -125,19 +146,44 @@ sealed class CityOrder {
     /** The siege is decided, or the attacker left at tick [ticks]. */
     @Serializable @SerialName("siegeEnd")
     data class EndSiege(val siegeId: String, val moves: List<SiegeMove>, val ticks: Int) : CityOrder()
+
+    // Items: the server keeps them, so only it can carry these out. See [ItemRules].
+    /** Picks up what lies on the battlefield. */
+    @Serializable @SerialName("pick")
+    data class PickUp(val itemId: Long) : CityOrder()
+    /** Puts a jewel into the vault, or takes it out. */
+    @Serializable @SerialName("protect")
+    data class Protect(val itemId: Long, val on: Boolean) : CityOrder()
+    /** Presses a jewel into a structure, the soldiers' armour or the Keep. If it breaks, only the jewel is lost. */
+    @Serializable @SerialName("forge")
+    data class Forge(val itemId: Long, val spot: ForgeSpot, val x: Int = 0, val y: Int = 0) : CityOrder()
+    @Serializable @SerialName("skin")
+    data class GetSkin(val kind: String) : CityOrder()
+    /** 0 = no skin at all. */
+    @Serializable @SerialName("wear")
+    data class WearSkin(val itemId: Long) : CityOrder()
+    @Serializable @SerialName("arm")
+    data class ArmKeep(val work: KeepWork) : CityOrder()
+
+    /** Only the server can say how this ends. */
+    val serverOnly: Boolean get() = this is OpenSiege || this is EndSiege || aboutItems
+    val aboutItems: Boolean get() = this is PickUp || this is Protect || this is Forge || this is GetSkin || this is WearSkin || this is ArmKeep
 }
 
 /** The city after an order, or the unchanged city and the reason why not. */
-data class CityOutcome(val city: CityState, val error: String? = null)
+data class CityOutcome(val city: CityState, val error: String? = null, /** The raid that was just fought again. */ val battle: CityBattle? = null)
 
 /**
  * A raid on an online city: the same code runs on the phone (live) and on the server (as a replay).
  * Only skills and tower targets can be used; building waits until the raid is over.
  */
 class CityBattle(city: CityState) {
-    val game: BaseGame = CityRules.battlefield(city)
-    val wave: Int = city.wave
+    val hunt: Boolean = city.raid?.hunt == true
+    val wave: Int = if (hunt) (city.wave - 1).coerceAtLeast(1) else city.wave
+    val game: BaseGame = CityRules.battlefield(city.copy(wave = wave))
     val commands = ArrayList<RaidCommand>()
+    /** Everyone who fell, in order. Only filled by [CityRules.replay]. */
+    val fallen = ArrayList<Kill>()
 
     init {
         game.execute(Command.StartWave)
@@ -164,7 +210,7 @@ class CityBattle(city: CityState) {
 
 object CityRules {
     /** Raised whenever a change here (or in the battle engine) would make phone and server disagree. */
-    const val VERSION = 3
+    const val VERSION = 4
     const val HOUR_MS = 3_600_000L
     private const val MINUTE_MS = 60_000L
     /** A raid that never reports back counts as lost after this long. */
@@ -173,6 +219,8 @@ object CityRules {
     const val RAID_MAX_COMMANDS = 400
     /** Offline production per minute times this is the online production per hour. */
     const val INCOME_PER_HOUR = 12
+    /** Percent of the coins of a first victory that a hunt brings. */
+    private const val HUNT_COINS = 25
 
     private val buildMinutes = longArrayOf(1, 15, 60, 240, 600)
     private val keepMinutes = longArrayOf(120, 600, 1800, 4320)
@@ -191,7 +239,7 @@ object CityRules {
 
     // ------------------------------------------------------------------ numbers shown on the phone
 
-    fun storage(city: CityState, keepLevel: Int = city.keepLevel): Int = city.rules.storage * keepLevel
+    fun storage(city: CityState, keepLevel: Int = city.keepLevel): Int = city.rules.storage * keepLevel * (100 + 5 * city.keepGem) / 100
     fun maxBuildings(keepLevel: Int): Int = 6 + 4 * keepLevel
     fun maxWalls(keepLevel: Int): Int = 30 * keepLevel
     fun maxLevel(keepLevel: Int): Int = keepLevel + 1
@@ -213,6 +261,9 @@ object CityRules {
     fun raidCoins(city: CityState): Int =
         ((10L + 2 * city.wave) * (if (city.wave % 5 == 0) 2 else 1) * city.rules.raidCoins / 100).toInt()
 
+    /** Coins for beating the last wave once more. */
+    fun huntCoins(city: CityState): Int = raidCoins(city.copy(wave = (city.wave - 1).coerceAtLeast(1))) * HUNT_COINS / 100
+
     /** Income per hour. Building sites earn nothing yet; a building being upgraded keeps its old income. */
     fun perHour(city: CityState): Cost {
         val keep = Content.keepProduction
@@ -223,10 +274,10 @@ object CityRules {
         for (s in city.structures) {
             if (!Content.isBuilding(s.defId) || city.jobAt(s.x, s.y)?.isSite == true) continue
             val p = Content.building(s.defId).produces
-            val f = INCOME_PER_HOUR * (10 + 6 * (s.level - 1))
-            gold += p.gold * f / 10
-            wood += p.wood * f / 10
-            stone += p.stone * f / 10
+            val f = INCOME_PER_HOUR * (10 + 6 * (s.level - 1)) * (10 + s.power)
+            gold += p.gold * f / 100
+            wood += p.wood * f / 100
+            stone += p.stone * f / 100
         }
         fun share(n: Int) = earned(city, n)
         return Cost(share(gold), share(wood), share(stone))
@@ -291,8 +342,8 @@ object CityRules {
     fun order(city: CityState, order: CityOrder): CityOutcome {
         if (city.raid != null && order !is CityOrder.EndRaid) return CityOutcome(city, "Finish the raid first")
         if (city.siege != null && order !is CityOrder.BeginSiege) return CityOutcome(city, "Finish the siege first")
+        if (order.serverOnly) return CityOutcome(city, "Only the server can decide this")
         return when (order) {
-            is CityOrder.OpenSiege, is CityOrder.EndSiege -> CityOutcome(city, "Only the server can decide this")
             is CityOrder.BeginSiege ->
                 if (city.siege?.id != order.siegeId) CityOutcome(city, "That siege is already over") else CityOutcome(SiegeRules.begin(city))
             is CityOrder.Build -> build(city, order)
@@ -308,9 +359,11 @@ object CityRules {
                 order.raidId.length !in 8..64 -> CityOutcome(city, "Invalid raid")
                 city.structures.none { Content.isTower(it.defId) && it.defId != "wall" && city.jobAt(it.x, it.y)?.isSite != true } ->
                     CityOutcome(city, "Finish a tower first")
-                else -> CityOutcome(city.copy(raid = CityRaid(order.raidId, city.updatedMs)))
+                order.hunt && city.wave < 2 -> CityOutcome(city, "Win a raid first")
+                else -> CityOutcome(city.copy(raid = CityRaid(order.raidId, city.updatedMs, order.hunt)))
             }
             is CityOrder.EndRaid -> endRaid(city, order)
+            else -> CityOutcome(city, "Unknown order")
         }
     }
 
@@ -431,7 +484,8 @@ object CityRules {
         val raid = city.raid
         if (raid == null || raid.id != order.raidId) return CityOutcome(city, "That raid is already over")
         if (order.retreat) return CityOutcome(lost(city, raid.id))
-        return CityOutcome(settle(city, replay(city, order.commands)))
+        val battle = replay(city, order.commands)
+        return CityOutcome(if (raid.hunt) settleHunt(city, raid, battle) else settle(city, battle), battle = battle)
     }
 
     /** Fights the raid again from the player's commands. The result is the only one that counts. */
@@ -441,9 +495,24 @@ object CityRules {
         while (!battle.over) {
             while (next < commands.size && next < RAID_MAX_COMMANDS && commands[next].tick <= battle.game.tick) battle.act(commands[next++].cmd)
             battle.step()
+            for (e in battle.game.events) if (e is GameEvent.EnemyDied) battle.fallen += Kill(e.defId, e.x, e.y)
             battle.game.events.clear()
         }
         return battle
+    }
+
+    /** A hunt: experience, a few coins and the finds. Walls and soldiers are as good as before. */
+    private fun settleHunt(city: CityState, raid: CityRaid, battle: CityBattle): CityState {
+        val fought = battle.game.toSave().structures.associateBy { it.x to it.y }
+        val kills = battle.game.stats.kills
+        val coins = if (battle.won) huntCoins(city) else 0
+        return city.copy(
+            structures = city.structures.map { s -> fought[s.x to s.y]?.let { s.copy(xp = it.xp, kills = it.kills) } ?: s },
+            coins = city.coins + coins,
+            raid = null,
+            report = CityReport(raid.id, battle.wave, battle.won, coins = coins, kills = kills, ticks = battle.game.tick, hunt = true),
+            deeds = city.deeds.copy(kills = city.deeds.kills + kills, hunts = city.deeds.hunts + 1),
+        )
     }
 
     private fun settle(city: CityState, battle: CityBattle): CityState {
@@ -478,6 +547,9 @@ object CityRules {
     private fun lost(
         city: CityState, raidId: String, soldiersLost: Int = 0, wallsLost: Int = 0, kills: Int = 0, ticks: Int = 0,
     ): CityState {
+        if (city.raid?.hunt == true) {
+            return city.copy(raid = null, report = CityReport(raidId, (city.wave - 1).coerceAtLeast(1), false, kills = kills, ticks = ticks, hunt = true))
+        }
         val have = city.resources
         fun share(n: Int) = (n.toLong() * city.rules.plunder / 100).toInt()
         val taken = Cost(share(have.gold), share(have.wood), share(have.stone))
@@ -512,21 +584,12 @@ object CityRules {
         return BaseGame(city.seed).also {
             it.loadFrom(city.toSave(structures))
             it.applyEvolution(city.era)
-            it.upgradeKeep(city.keepLevel, 0)
+            it.upgradeKeep(city.keepLevel, ItemRules.keepHealth(city.keepGem))
+            it.equip(city)
             it.productionMult = 0f
         }
     }
 }
-
-// ---------------------------------------------------------------------------------- items
-
-/** Where an item came from. It never changes, however often the item is traded. */
-@Serializable
-enum class ItemSource { FOUND, WON, EVENT, PURCHASED }
-
-/** A single thing a player owns. Its [id] is unique in its world, so it can be moved but never copied. */
-@Serializable
-data class Item(val id: Long, val kind: String, val source: ItemSource, val bornMs: Long)
 
 // ---------------------------------------------------------------------------------- messages
 
@@ -558,4 +621,6 @@ data class CityView(
     val finaleCity: CityState? = null,
     /** There is no city to show (any more), see [error]; asking again would not help. */
     val gone: Boolean = false,
+    /** How the jewel of this order did. */
+    val forged: Forged? = null,
 ) : NetMsg()

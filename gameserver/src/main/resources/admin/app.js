@@ -281,13 +281,16 @@ async function showOverview() {
             tile('New today', num(today.newPlayers), 'yesterday ' + num(yesterday.newPlayers)),
             tile('Raids today', num(today.raids), today.raids ? Math.round(100 * today.raidsWon / today.raids) + '% won' : 'none yet'),
             tile('Attacks today', num(today.sieges), today.sieges ? Math.round(100 * today.siegesWon / today.sieges) + '% broke the Keep' : 'between rulers'),
+            tile('Jewels used today', num(today.forged), today.forged ? num(today.broken) + ' broke' : 'none yet'),
             tile('Registered', num(o.players), 'players in total')),
         h('div.cols.two',
             chart('Players per day', ['player', 'players'], days('players'), 'bars'),
             chart('Most online per hour, last 3 days', ['player', 'players'], o.hours.map(p => ({ label: time(p.ms), short: new Date(p.ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), value: p.players })), 'line'),
             chart('New players per day', ['new player', 'new players'], days('newPlayers'), 'bars'),
             chart('Raids per day', ['raid', 'raids'], days('raids'), 'bars'),
-            chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars')),
+            chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars'),
+            chart('Jewels and artifacts found per day', ['find', 'finds'], days('finds'), 'bars'),
+            chart('Hunts per day', ['hunt', 'hunts'], days('hunts'), 'bars')),
         h('div.cols',
             h('section.card', h('h2', 'Online now'), table([
                 { title: 'Player', cell: playerLink },
@@ -317,7 +320,9 @@ const RULES = [
         ['lateKeep', 'Until Keep level', 'then the normal speed returns']]],
     ['Attacks between rulers', [
         ['shieldDays', 'Shield for newcomers', 'days'], ['shieldHours', 'Shield after a lost defence', 'hours; a quarter of it after a won one'],
-        ['siegeLoot', 'Loot', 'percent of the store if the whole Keep falls'], ['sieges', 'Rulers may attack each other', null, 'checkbox']]],
+        ['siegeLoot', 'Loot', 'percent of the store if the whole Keep falls'], ['theft', 'Stolen jewels', 'percent of such victories that take a jewel from outside the vault'], ['sieges', 'Rulers may attack each other', null, 'checkbox']]],
+    ['Jewels and artifacts', [
+        ['jewels', 'How often they drop', 'percent; 100 is one jewel per 3,000 raiders, 0 is never']]],
 ];
 const ruleFields = rules => RULES.map(([title, fields]) => [h('h3', title), h('div.grid', fields.map(([name, label, hint, type]) =>
     type ? field(label, name, rules[name], { type }) : amount(label, name, rules[name], hint)))]);
@@ -497,11 +502,11 @@ async function showPlayers() {
 }
 
 async function showPlayer(id) {
-    const { player: p, cities, log, eras, maxKeep, now } = await call('player?id=' + encodeURIComponent(id));
+    const { player: p, cities, log, eras, maxKeep, kinds, now } = await call('player?id=' + encodeURIComponent(id));
     if (p.ai) return [
         head(p.name, tag('AI ruler')),
         h('section.card', h('p', 'This ruler is played by the server. If you remove the city, another AI takes its place; change the number of AI rulers on the page of the world.')),
-        cities.map(c => city(p, c, eras, maxKeep, now)),
+        cities.map(c => city(p, c, eras, maxKeep, kinds, now)),
         h('section.card', h('h2', 'What was done'), logTable(log, now)),
     ];
     const send = (path, body, done) => change('player/' + path, { id: p.id, ...body }, done);
@@ -529,7 +534,7 @@ async function showPlayer(id) {
                 h('div.row', h('button.small', { type: 'button', onclick: () => send('note', { note: note.value }, 'Note saved') }, 'Save the note')),
                 p.letters.length > 0 && [h('h3', 'Not read yet'), p.letters.map(l => h('p.small.pre', h('span.dim', time(l.sentMs) + ' '), l.text))])),
         cities.length === 0 && h('section.card', h('p.dim', 'This player has no online city.')),
-        cities.map(c => city(p, c, eras, maxKeep, now)),
+        cities.map(c => city(p, c, eras, maxKeep, kinds, now)),
         h('section.card', h('h2', 'What was done'), logTable(log, now)),
     ];
 }
@@ -546,7 +551,11 @@ function banPlayer(p) {
         'Ban', v => call('player/ban', { id: p.id, reason: v.reason, hours: Number(v.hours) }), { danger: true, done: 'Banned', text: 'The player can\u2019t use the online city, parties or online matches. The city stays as it is.' });
 }
 
-function city(p, c, eras, maxKeep, now) {
+const PLACES = { BAG: 'at hand', GROUND: 'on the battlefield', VAULT: 'in the vault', WORN: 'worn by the Keep', MARKET: 'on the market' };
+const SOURCES = { FOUND: 'found', WON: 'won in an attack', EVENT: 'event or gift', PURCHASED: 'bought with money', MADE: 'made or bought with coins' };
+const steps = n => Array.from({ length: n + 1 }, (_, i) => [i, i]);
+
+function city(p, c, eras, maxKeep, kinds, now) {
     const at = { world: c.worldId, id: p.id };
     const ended = c.phase === 'ENDED';
     const send = (path, body, done) => change('city/' + path, { ...at, ...body }, done);
@@ -558,21 +567,27 @@ function city(p, c, eras, maxKeep, now) {
             ['Raids won / lost', num(Math.max(d.raidsWon, c.wave - 1)) + ' / ' + num(d.raidsLost)], ['Best streak', num(d.bestStreak)], ['Strength', num(c.strength)], ['Shield', c.shieldMs > now ? 'for ' + span(c.shieldMs - now) : 'none'],
             ['Attacks won / lost', num(d.siegesWon) + ' / ' + num(d.siegesLost)], ['Defences won / lost', num(d.defended) + ' / ' + num(d.sacked)],
             c.ai && ['Plays', levelName(c.ai)], c.ai && ['Next visit', c.nextVisit > now ? 'in ' + span(c.nextVisit - now) : 'now'], ['Raiders stopped', num(d.kills)], ['Days active', num(d.daysActive)],
-            ['Soldiers', c.troops.map(t => `${t.count} ${t.name}`).join(', ') || 'none'], ['Walls', num(c.walls)]]),
+            ['Soldiers', c.troops.map(t => `${t.count} ${t.name}`).join(', ') || 'none'], ['Walls', num(c.walls)],
+            ['Jewels in the army / Keep', '+' + c.armor + ' / +' + c.keepGem], ['Keep archers / cannons', c.keepArchers + ' / ' + c.keepCannons], ['Skin of the Keep', c.skin ?? 'none'],
+            ['Hunts', num(d.hunts)], ['Finds picked up', num(d.finds)]]),
         c.suspicious > 0 && h('p.dim.small', 'A suspicious raid was reported as over sooner than the game can play it, even at triple speed.'),
         h('br'),
         h('div.row',
             !ended && h('button', { type: 'button', onclick: () => ask('Change this city', [h('div.grid',
                 field('Keep level', 'keep', c.keep, { choices: Array.from({ length: maxKeep }, (_, i) => [i + 1, i + 1]) }), field('Age', 'era', c.era, { choices: eras.map(e => [e.id, e.label]) }),
-                amount('Next raid', 'wave', c.wave), amount('Coins', 'coins', c.coins), amount('Gold', 'gold', c.gold), amount('Wood', 'wood', c.wood), amount('Stone', 'stone', c.stone))],
+                amount('Next raid', 'wave', c.wave), amount('Coins', 'coins', c.coins), amount('Gold', 'gold', c.gold), amount('Wood', 'wood', c.wood), amount('Stone', 'stone', c.stone),
+                field('Jewels in the army', 'armor', c.armor, { choices: steps(5) }), field('Jewels in the Keep', 'keepGem', c.keepGem, { choices: steps(5) }),
+                field('Keep archers', 'keepArchers', c.keepArchers, { choices: steps(3) }), field('Keep cannons', 'keepCannons', c.keepCannons, { choices: steps(3) }))],
                 'Save', v => {
                     const body = { ...at };
                     for (const k of ['wave', 'coins', 'gold', 'wood', 'stone']) if (k in v && v[k] !== c[k]) body[k] = v[k];
-                    if (Number(v.keep) !== c.keep) body.keep = Number(v.keep);
+                    for (const k of ['keep', 'armor', 'keepGem', 'keepArchers', 'keepCannons']) if (Number(v[k]) !== c[k]) body[k] = Number(v[k]);
                     if (v.era !== c.era) body.era = v.era;
                     return call('city/set', body);
                 }, { text: 'The player sees the change at once. You can take it back in the log.' }) }, 'Edit'),
             !ended && h('button', { type: 'button', onclick: () => ask('Gift to ' + p.name, [amounts(), field('Message', 'text', '', { maxLength: 300 })], 'Send the gift', v => call('city/grant', { ...at, ...v }), { done: 'Sent' }) }, 'Gift'),
+            !ended && h('button', { type: 'button', onclick: () => ask('Give an item to ' + p.name, [field('Item', 'kind', kinds[0].id, { choices: kinds.map(k => [k.id, k.label]) }),
+                amount('How many', 'count', 1), field('Message', 'text', '', { maxLength: 300 })], 'Give it', v => call('city/item', { ...at, ...v }), { done: 'Sent' }) }, 'Give an item'),
             !ended && h('button.danger', { type: 'button', onclick: () => ask('Penalty for ' + p.name, [amounts(), field('What is it for?', 'text', '', { required: true, maxLength: 300, hint: 'The player sees this text.' })], 'Take it away',
                 v => call('city/grant', { ...at, ...v, fine: true }), { danger: true, done: 'The penalty is paid' }) }, 'Penalty\u2026'),
             !ended && c.jobs.length > 0 && h('button', { type: 'button', onclick: () => send('finish', {}, 'Everything is built') }, 'Finish building work'),
@@ -588,8 +603,11 @@ function city(p, c, eras, maxKeep, now) {
             { title: 'When', cell: e => ago(e.ms, now) }, { title: 'What', cell: e => [e.attack ? 'Attacked ' : 'Attacked by ', e.name, e.ai && [' ', tag('AI')]] },
             { title: 'Result', cell: e => e.broken ? 'left' : tag(e.won ? 'Keep broken' : 'held out', e.won === e.attack ? 'good' : 'bad') }, { title: 'Keep damage', num: true, cell: e => e.damage + '%' },
             { title: 'Gold / wood / stone', num: true, cell: e => `${num(e.gold)} / ${num(e.wood)} / ${num(e.stone)}` }, { title: 'Soldiers fallen', num: true, cell: e => num(e.soldiersLost) }], c.sieges)),
+        c.items.length > 0 && h('details', h('summary', `Jewels, artifacts and skins (${c.items.length})`), table([
+            { title: 'Item', cell: i => i.name }, { title: 'Where', cell: i => PLACES[i.place] }, { title: 'From', cell: i => SOURCES[i.source] }, { title: 'Since', num: true, cell: i => date(i.bornMs) },
+            { title: '', num: true, cell: i => !ended && h('button.small.danger', { type: 'button', onclick: () => ask('Take the ' + i.name + '?', [], 'Take it', () => call('city/item', { ...at, item: i.id }), { danger: true }) }, 'Take') }], c.items)),
         h('details', h('summary', `Buildings and towers (${c.structures.length})`), table([
-            { title: 'Building', cell: s => s.name }, { title: 'Place', num: true, cell: s => s.x + ', ' + s.y }, { title: 'Kills', num: true, cell: s => num(s.kills) },
+            { title: 'Building', cell: s => [s.name, ' ', (s.power > 0 || s.haste > 0) && tag('jewels +' + s.power + (s.haste ? ' / +' + s.haste : ''))] }, { title: 'Place', num: true, cell: s => s.x + ', ' + s.y }, { title: 'Kills', num: true, cell: s => num(s.kills) },
             { title: 'Level', num: true, cell: s => ended ? s.level : h('select', { 'aria-label': 'Level of ' + s.name, onchange: e => send('structure', { x: s.x, y: s.y, level: Number(e.target.value) }, 'Changed') },
                 Array.from({ length: s.max }, (_, i) => h('option', { value: i + 1, selected: i + 1 === s.level }, i + 1))) },
             { title: '', num: true, cell: s => !ended && h('button.small.danger', { type: 'button', onclick: () => send('structure', { x: s.x, y: s.y, level: 0 }, 'Removed') }, 'Remove') }], c.structures)));

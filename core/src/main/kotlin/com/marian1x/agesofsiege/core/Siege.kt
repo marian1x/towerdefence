@@ -62,6 +62,9 @@ data class SiegeEntry(
     val ai: Boolean = false,
     /** The attacker left in the middle of it. */
     val broken: Boolean = false,
+    /** Kind of the jewel that was stolen from the defender, and of the artifact the attacker won. */
+    val stolen: String? = null,
+    val prize: String? = null,
 )
 
 /** What the attacker can do during a siege. */
@@ -183,11 +186,13 @@ object SiegeRules {
             if (city.jobAt(s.x, s.y)?.isSite == true) continue
             sum += when {
                 s.defId == "wall" -> 1f
-                Content.isTower(s.defId) -> 18f + 14f * (s.level - 1) + (if (s.specialization != null) 10f else 0f)
+                Content.isTower(s.defId) -> (18f + 14f * (s.level - 1) + (if (s.specialization != null) 10f else 0f)) *
+                    ItemRules.damageMult(s.power) * ItemRules.rateMult(s.haste)
                 else -> 4f * s.level
             }
         }
-        sum += city.troops.sumOf { Content.unit(it.defId).power.toDouble() }.toFloat() * 0.6f
+        sum += city.troops.sumOf { Content.unit(it.defId).power.toDouble() }.toFloat() * 0.6f * ItemRules.armyMult(city.armor)
+        sum += 6f * city.keepGem + 25f * city.keepArchers + 35f * city.keepCannons
         return (sum * city.era.towerDmgMult).toInt()
     }
 
@@ -198,7 +203,7 @@ object SiegeRules {
     fun army(city: CityState): SiegeArmy {
         val towers = city.structures.filter { it.defId != "wall" && Content.isTower(it.defId) && city.jobAt(it.x, it.y)?.isSite != true }
         val smiths = if (towers.isEmpty()) 1f else towers.sumOf { it.level }.toFloat() / towers.size
-        val might = (1.9f + 0.75f * (city.keepLevel - 1)) * (1f + 0.55f * (smiths - 1f)) * city.era.troopPowerMult
+        val might = (1.9f + 0.75f * (city.keepLevel - 1)) * (1f + 0.55f * (smiths - 1f)) * city.era.troopPowerMult * ItemRules.armyMult(city.armor)
         return SiegeArmy(city.troops.map { it.copy() }, levies(city.keepLevel), might)
     }
 
@@ -207,6 +212,7 @@ object SiegeRules {
         seed = city.seed, updatedMs = city.updatedMs, gold = 0, wood = 0, stone = 0, keepLevel = city.keepLevel, era = city.era, wave = city.wave,
         structures = city.structures.filter { city.jobAt(it.x, it.y)?.isSite != true },
         troops = city.troops.map { it.copy(hp = Content.unit(it.defId).hp) }, rules = city.rules,
+        armor = city.armor, keepGem = city.keepGem, keepArchers = city.keepArchers, keepCannons = city.keepCannons, keepSkin = city.keepSkin,
     )
 
     /** What a siege takes from the store if the Keep falls completely. */
@@ -272,7 +278,7 @@ object SiegeRules {
      * Books the result of [battle] in both cities at once. [to] is the other city as it is now: it may have spent
      * or earned something since the siege opened.
      */
-    fun settle(from: CityState, to: CityState, battle: SiegeBattle, fromRef: String, fromName: String, fromAi: Boolean, now: Long): Settled? {
+    fun settle(from: CityState, to: CityState, battle: SiegeBattle, fromRef: String, fromName: String, fromAi: Boolean, now: Long, stolen: String? = null, prize: String? = null): Settled? {
         val s = from.siege ?: return null
         if (battle.marched == 0) return null
         val damage = battle.damage
@@ -284,7 +290,7 @@ object SiegeRules {
         val thanks = if (won) 0 else 5 * to.keepLevel * to.rules.raidCoins / 100
         val survivors = battle.survivors()
         val lost = from.troops.size - survivors.size
-        val entry = SiegeEntry(s.id, now, s.ref, s.name, attack = true, won = won, damage = damage, loot = taken, coins = coins, soldiersLost = lost, ai = s.ai)
+        val entry = SiegeEntry(s.id, now, s.ref, s.name, attack = true, won = won, damage = damage, loot = taken, coins = coins, soldiersLost = lost, ai = s.ai, stolen = stolen, prize = prize)
         val home = CityRules.grant(begin(from), taken.gold, taken.wood, taken.stone, coins.toLong())
         val attacker = home.copy(
             siege = null, troops = survivors, log = noted(home.log, entry),
@@ -299,7 +305,7 @@ object SiegeRules {
             shieldMs = maxOf(to.shieldMs, now + calm),
             log = noted(rest.log, SiegeEntry(
                 s.id, now, fromRef, fromName, attack = false, won = won, damage = damage, loot = taken, coins = thanks, soldiersLost = lost,
-                revenge = true, ai = fromAi,
+                revenge = true, ai = fromAi, stolen = stolen,
             )),
             deeds = to.deeds.copy(defended = to.deeds.defended + (if (won) 0 else 1), sacked = to.deeds.sacked + (if (won) 1 else 0)),
         )

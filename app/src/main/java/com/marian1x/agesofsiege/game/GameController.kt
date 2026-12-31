@@ -40,6 +40,15 @@ import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.GameEvent
 import com.marian1x.agesofsiege.core.Phase
+import com.marian1x.agesofsiege.core.CityOrder
+import com.marian1x.agesofsiege.core.Forged
+import com.marian1x.agesofsiege.core.ForgeSpot
+import com.marian1x.agesofsiege.core.ItemPlace
+import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.Jewel
+import com.marian1x.agesofsiege.core.KeepSkin
+import com.marian1x.agesofsiege.core.KeepWork
+import com.marian1x.agesofsiege.core.Artifact
 import com.marian1x.agesofsiege.core.HeroRecord
 import com.marian1x.agesofsiege.core.SaveData
 import com.marian1x.agesofsiege.core.SeasonFinale
@@ -54,6 +63,7 @@ import com.marian1x.agesofsiege.engine.PaintedGround
 import com.marian1x.agesofsiege.engine.SceneryArt
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.CyberArt
+import com.marian1x.agesofsiege.engine.KeepArt
 import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
 import com.marian1x.agesofsiege.engine.ModelLibrary
@@ -163,6 +173,7 @@ enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
     BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP, CITY_SIEGES,
+    CITY_TREASURY,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -361,6 +372,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val specialization: TowerSpecialization?,
         val era: Era,
         val headY: Float,
+        /** Jewels, or the skin and the weapons of the Keep, see [lookOf]. */
+        val look: String = "",
+        val extra: Piece? = null,
+        /** Marksmen on the towers of the Keep. */
+        val guards: List<Piece> = emptyList(),
     ) {
         val crew get() = head?.model?.name == "archer_crew"
         var animTime = Random.nextFloat() * 3f
@@ -1265,6 +1281,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         showingCity = true
         clearVisuals()
         campaign = Campaign(state.seed, CampaignSettings(playerName()))
+        keepLook = state.keepSkin
         campaign.showCity(state, announce = false)
         buildWorld()
         resetHudForNewGame()
@@ -1284,6 +1301,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun closeCityView() {
         if (!showingCity) return
         showingCity = false
+        keepLook = null
         clearVisuals()
         campaign = loadOrNew()
         buildWorld()
@@ -1303,6 +1321,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         showingCity = true
         clearVisuals()
         campaign = Campaign(winner?.seed ?: 1L, CampaignSettings(playerName()))
+        keepLook = winner?.keepSkin
         winner?.let { campaign.showFinale(it) }
         campaign.base.drainEvents()
         resetHudForNewGame()
@@ -1314,6 +1333,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** The city changed: only what is different moves on screen. */
     internal fun showCity(state: com.marian1x.agesofsiege.core.CityState, announce: Boolean) {
         if (!showingCity || city?.raid != null || city?.siege != null) return
+        keepLook = state.keepSkin
         campaign.showCity(state, announce)
         cachedPathsKey = ""
         handleEvents(campaign.base.drainEvents())
@@ -1370,6 +1390,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun travelTo(state: com.marian1x.agesofsiege.core.CityState, foe: Boolean = false) {
         clearVisuals()
         foeCity = foe
+        keepLook = state.keepSkin
         campaign = Campaign(state.seed, CampaignSettings(playerName()))
         campaign.showCity(state, announce = false)
         campaign.base.drainEvents()
@@ -1418,8 +1439,165 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         city?.endSiege()
     }
 
-    fun startCityRaid() {
-        val r = city?.startRaid() ?: return
+    // ------------------------------------------------------------ jewels, artifacts and skins
+
+    /** Carries out an order about items and tells the player if it can't be done. */
+    private fun itemOrder(order: CityOrder): Boolean {
+        val r = city?.itemOrder(order) ?: return false
+        if (r is CommandResult.Rejected) cityRefused(r.reason)
+        return r is CommandResult.Ok
+    }
+
+    fun pickUp(itemId: Long) {
+        val play = city ?: return
+        val item = play.items.firstOrNull { it.id == itemId } ?: return
+        if (!itemOrder(CityOrder.PickUp(itemId))) return
+        val rgb = Jewel.of(item.kind)?.rgb ?: Artifact.of(item.kind)?.rgb ?: 0xFFE07A
+        fx.ring(item.x, 0.25f, item.y, 22, rgb, speed = 2.4f)
+        fx.burst(item.x, 0.5f, item.y, 26, rgb, glow = true, speed = 1.6f, up = 4.6f, size = 0.07f, life = 0.9f, glowIntensity = 3.2f)
+        audio.play("treasure", 0.9f, minGapMs = 0)
+        audio.haptic(35L, 160)
+        val safe = play.items.firstOrNull { it.id == itemId }?.place == ItemPlace.VAULT
+        hud.callout = Callout(
+            calloutId++, ItemRules.label(item.kind).uppercase() + "!",
+            if (Jewel.of(item.kind) == null) "Artifacts are joined into weapons and skins of the Keep" else if (safe) "It is safe in your vault" else "Your vault is full: raiders could steal it",
+            0xFF000000 or rgb.toLong(), level = 7,
+        )
+    }
+
+    /** Tries a jewel of this [kind], those that could be stolen first. */
+    fun useJewel(kind: String, spot: ForgeSpot, x: Int = 0, y: Int = 0) {
+        val item = city?.items?.filter { it.kind == kind && (it.place == ItemPlace.BAG || it.place == ItemPlace.VAULT) }
+            ?.minByOrNull { it.place != ItemPlace.BAG } ?: return
+        if (itemOrder(CityOrder.Forge(item.id, spot, x, y))) audio.play("specialize", 0.7f)
+    }
+
+    fun protectJewel(itemId: Long, on: Boolean) {
+        if (itemOrder(CityOrder.Protect(itemId, on))) audio.play(if (on) "close" else "open", 0.6f)
+    }
+
+    fun armKeep(work: KeepWork) {
+        if (!itemOrder(CityOrder.ArmKeep(work))) return
+        audio.play("upgrade")
+        celebrateKeep(0xFFD34D)
+        hud.callout = Callout(calloutId++, work.label.uppercase(), "Your Keep fights back now", 0xFFFFD34D, level = 5)
+        hud.overlay = Overlay.NONE
+    }
+
+    fun getSkin(skin: KeepSkin) {
+        if (itemOrder(CityOrder.GetSkin(skin.kind))) audio.play("coins", 0.8f)
+    }
+
+    /** 0 takes the skin off. */
+    fun wearSkin(itemId: Long) {
+        if (!itemOrder(CityOrder.WearSkin(itemId))) return
+        audio.play("reveal", 0.8f)
+        celebrateKeep(KeepSkin.of(keepLook.orEmpty())?.trim ?: Palette.GOLD)
+        hud.overlay = Overlay.NONE
+    }
+
+    private fun celebrateKeep(color: Int) {
+        val k = game.keep
+        r3d.camTargetX = k.cx
+        r3d.camTargetZ = k.cy
+        fx.shockwave(k.cx, k.cy, 3f, color, life = 0.7f)
+        fx.burst(k.cx, 1.4f, k.cy, 40, color, glow = true, speed = 2.6f, up = 4.2f, size = 0.08f, life = 1f, glowIntensity = 3f)
+    }
+
+    /** The server has decided about a jewel. */
+    internal fun cityForged(f: Forged) {
+        val s = if (f.spot == ForgeSpot.STRUCTURE) game.structureAt(f.x, f.y) else game.keep
+        val x = s?.cx ?: game.keep.cx
+        val z = s?.cy ?: game.keep.cy
+        val rgb = Jewel.of(f.kind)?.rgb ?: 0xFFFFFF
+        if (f.held) {
+            fx.shockwave(x, z, 1.8f, rgb, life = 0.6f)
+            fx.burst(x, 0.8f, z, 34, rgb, glow = true, speed = 1.9f, up = 5f, size = 0.07f, life = 1f, glowIntensity = 3.4f)
+            audio.play("rank_up", 1f, minGapMs = 0)
+            audio.haptic(45L, 200)
+        } else {
+            fx.burst(x, 0.8f, z, 26, MeshBuilder.mix(rgb, 0x5A6070, 0.55f), speed = 2.6f, up = 3f, size = 0.06f, life = 0.8f)
+            audio.play("shatter", 1f, minGapMs = 0)
+            audio.haptic(80L, 90)
+        }
+        refreshHud()
+    }
+
+    fun openTreasury() {
+        if (city?.calm != true) return
+        hud.selected = null
+        hud.overlay = Overlay.CITY_TREASURY
+    }
+
+    /** Looks at something that lies on the battlefield. */
+    fun lookAtFind() {
+        val item = city?.finds?.firstOrNull() ?: return
+        r3d.camTargetX = item.x
+        r3d.camTargetZ = item.y
+        audio.play("select", 0.5f)
+    }
+
+    private class Drop(val gem: Piece, val beam: Int) {
+        var time = Random.nextFloat() * 6f
+    }
+
+    private val drops = HashMap<Long, Drop>()
+    private val beamMis = HashMap<Int, com.google.android.filament.MaterialInstance>()
+
+    /** Everything that waits to be picked up floats over the battlefield in a beam of light. */
+    private fun syncDrops(dt: Float) {
+        val lying = if (showingCity && !foeCity && battle == null) city?.finds.orEmpty() else emptyList()
+        if (drops.isNotEmpty()) {
+            val gone = drops.keys.filter { id -> lying.none { it.id == id } }
+            for (id in gone) drops.remove(id)?.let(::releaseDrop)
+        }
+        for (item in lying) {
+            val jewel = Jewel.of(item.kind)
+            val rgb = jewel?.rgb ?: Artifact.of(item.kind)?.rgb ?: 0xFFE07A
+            val d = drops.getOrPut(item.id) {
+                val gem = meshPiece("drop-${item.kind}", neonMi) { if (jewel != null) KeepArt.jewel(this, rgb) else KeepArt.artifact(this, rgb) }
+                val light = beamMis.getOrPut(rgb) { r3d.litInstance(rgb, r3d.ghostMaterial, 0.34f) }
+                val beam = r3d.createRenderable(mesh("drop-beam") {
+                    prism(12, 0.2f, 0.13f, 0.02f, 4.6f, 0xFFFFFF)
+                    disc(0.46f, 0.045f, 20, 0xFFFFFF)
+                }, light, shadows = false)
+                r3d.scene.addEntity(beam)
+                Drop(gem, beam)
+            }
+            d.time += dt
+            r3d.setTransform(d.gem.root, item.x, 0.45f + 0.1f * sin(d.time * 2.2f), item.y, yaw = d.time * 1.5f, scale = 1.8f)
+            r3d.setTransform(d.beam, item.x, 0f, item.y, yaw = d.time * 0.3f, scale = 1f + 0.06f * sin(d.time * 3f))
+            if (Random.nextFloat() < dt * 9f && fx.freeCount(true) > 40) {
+                fx.mote(
+                    item.x + (Random.nextFloat() - 0.5f) * 0.5f, 0.2f + Random.nextFloat() * 1.6f, item.y + (Random.nextFloat() - 0.5f) * 0.5f,
+                    rgb, size = 0.045f, life = 1f, glowIntensity = 3f, rise = 1.1f,
+                )
+            }
+        }
+    }
+
+    private fun releaseDrop(d: Drop) {
+        release(d.gem)
+        r3d.destroyEntity(d.beam)
+    }
+
+    /** The find under the finger, if any. */
+    private fun findAt(sx: Float, sy: Float): Long? {
+        var best = 40f * density
+        var found: Long? = null
+        for (item in city?.finds.orEmpty()) for (h in floatArrayOf(0.3f, 0.9f, 1.6f)) {
+            if (!r3d.worldToScreen(item.x, h, item.y, screenPos)) continue
+            val d = hypot(sx - screenPos[0], sy - screenPos[1])
+            if (d < best) {
+                best = d
+                found = item.id
+            }
+        }
+        return found
+    }
+
+    fun startCityRaid(hunt: Boolean = false) {
+        val r = city?.startRaid(hunt) ?: return
         if (r is CommandResult.Rejected) cityRefused(r.reason) else hud.selected = null
     }
 
@@ -1960,8 +2138,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         else -> null
     }
 
-    private fun modelPiece(name: String, batch: Int): Piece {
-        val model = models.acquire(name, batch, foe = foeCity)
+    private fun modelPiece(name: String, batch: Int, paint: ModelLibrary.Paint? = null): Piece {
+        val model = models.acquire(name, batch, foe = foeCity, paint = paint)
         return Piece(model.root, checkNotNull(models.bounds(name)), model)
     }
 
@@ -1988,10 +2166,40 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (model != null) models.release(model) else r3d.destroyEntity(piece.root)
     }
 
+    /** Skin of the Keep on screen in the online world. */
+    private var keepLook: String? = null
+    /** Where the marksmen and guns of the Keep aimed last, and how long ago. */
+    private var keepAim = 0f
+    private var keepShotAge = 9f
+
+    /** Everything about [s] that jewels, skins and weapons add to its look. */
+    private fun lookOf(s: Structure): String = when {
+        battle != null -> ""
+        s.kind == StructureKind.KEEP -> if (!showingCity || keepLook == null && game.keepArchers + game.keepCannons == 0) "" else "$keepLook-${game.keepArchers}-${game.keepCannons}"
+        s.power + s.haste > 0 -> "${s.power}-${s.haste}"
+        else -> ""
+    }
+
+    private fun extraPiece(s: Structure, look: String): Piece? = when {
+        look.isEmpty() -> null
+        s.kind == StructureKind.KEEP -> meshPiece("keep-look-$look-${s.level}", neonMi) {
+            KeepArt.keep(this, KeepSkin.of(keepLook.orEmpty()), s.level, game.keepArchers)
+            KeepArt.guns(this, game.keepCannons, s.level)
+        }
+        else -> meshPiece("jewels-$look-${s.kind}-${s.w}-${s.h}", neonMi) {
+            KeepArt.settings(this, s.power, s.haste, s.kind == StructureKind.TOWER, s.w, s.h)
+        }
+    }?.also { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
+
+    private fun guards(s: Structure): List<Piece> =
+        if (s.kind != StructureKind.KEEP || !showingCity) emptyList() else List(game.keepArchers) { modelPiece("archer_crew", 6) }
+
     private fun createStructureVisual(s: Structure): StructureVisual {
         if (battle == null && campaign.evolution.era == Era.CYBERPUNK) return createCyberVisual(s)
         val baseName = baseModelName(s)
-        val base = modelPiece(baseName, if (s.kind == StructureKind.WALL) 24 else 6)
+        val look = lookOf(s)
+        val worn = if (s.kind == StructureKind.KEEP && look.isNotEmpty()) KeepSkin.of(keepLook.orEmpty()) else null
+        val base = modelPiece(baseName, if (worn != null) 1 else if (s.kind == StructureKind.WALL) 24 else 6, worn?.let(KeepArt::paint))
         val head = headModelName(s)?.let { modelPiece(it, 6) }
         val headY = models.headY(baseName)
         val trim = if (s.kind == StructureKind.TOWER && battle != null) profile.towerTier(s.defId) else 0
@@ -1999,18 +2207,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val hasEraDetail = visualEra != Era.MEDIEVAL
         val isKeep = s.kind == StructureKind.KEEP
         // Another ruler's city doesn't wear one's own colours.
-        val skin = if (foeCity) null else when (s.kind) {
+        val skin = if (foeCity || worn != null) null else when (s.kind) {
             StructureKind.KEEP -> profile.skin(ArmorySlot.KEEP)
             StructureKind.TOWER -> profile.skin(ArmorySlot.TOWERS)
             else -> null
         }
-        if (s.kind != StructureKind.TOWER && (hasEraDetail || skin != null)) {
+        if (s.kind != StructureKind.TOWER && (hasEraDetail || skin != null) && worn == null) {
             base.model?.let { eraVisuals.tint(it, visualEra, skin) }
         }
         // Co-op: a ring in the builder's colour around every tower and wall.
         val ring = if (battle?.coop != null && (s.kind == StructureKind.TOWER || s.kind == StructureKind.WALL)) CoopInfo.COLORS[s.owner.coerceIn(0, 3)] else null
         val towerTrim = s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0)
-        val keepTrim = isKeep && s.level > 1
+        val keepTrim = isKeep && s.level > 1 && worn == null && (!showingCity || game.keepArchers == 0)
         val detail = if (ring != null || hasEraDetail || skin != null || towerTrim || keepTrim) {
             val detailMi = if (trim > 0 || (s.level >= 4 && !isKeep) || hasEraDetail) metalTowerMaterial else towerMaterial
             meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra-$skin-$foeCity", detailMi) {
@@ -2050,13 +2258,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         } else 0
         r3d.setTransform(base.root, s.cx, 0f, s.cy)
         detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
-        return StructureVisual(base, head, detail, aura, s.level, s.specialization, visualEra, headY)
+        return StructureVisual(base, head, detail, aura, s.level, s.specialization, visualEra, headY, look, extraPiece(s, look), guards(s))
     }
 
     /** The last age replaces every building by its own. */
     private fun createCyberVisual(s: Structure): StructureVisual {
         val isTower = s.kind == StructureKind.TOWER
-        val trim = if (foeCity) FOE_COLOR else when (s.kind) {
+        val look = lookOf(s)
+        val trim = if (s.kind == StructureKind.KEEP && look.isNotEmpty() && keepLook != null) KeepSkin.of(keepLook.orEmpty())?.trim else if (foeCity) FOE_COLOR else when (s.kind) {
             StructureKind.KEEP -> profile.skin(ArmorySlot.KEEP)
             StructureKind.TOWER, StructureKind.WALL -> profile.skin(ArmorySlot.TOWERS)
             else -> null
@@ -2077,13 +2286,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
         } else 0
         r3d.setTransform(base.root, s.cx, 0f, s.cy)
-        return StructureVisual(base, head, null, aura, s.level, s.specialization, Era.CYBERPUNK, CyberArt.headY(s.defId, s.level))
+        return StructureVisual(base, head, null, aura, s.level, s.specialization, Era.CYBERPUNK, CyberArt.headY(s.defId, s.level), look, extraPiece(s, look), guards(s))
     }
 
     private fun releaseStructureVisual(visual: StructureVisual) {
         release(visual.base)
         visual.head?.let(::release)
         visual.detail?.let(::release)
+        visual.extra?.let(::release)
+        visual.guards.forEach(::release)
         if (visual.aura != 0) r3d.destroyEntity(visual.aura)
     }
 
@@ -2296,6 +2507,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         villagers.clear()
         structureVisuals.values.forEach(::releaseStructureVisual)
         structureVisuals.clear()
+        drops.values.forEach(::releaseDrop)
+        drops.clear()
         for (v in enemyVisuals.values) models.release(v.model)
         enemyVisuals.clear()
         for (v in troopVisuals.values) {
@@ -2423,6 +2636,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         villagers.update(game, if (b != null) 0f else simDt)
         chimneySmoke(simDt)
         syncStructures(simDt, dt)
+        syncDrops(dt)
         marks.beginShadows()
         syncEnemies(alpha, simDt)
         syncTroops(alpha, simDt)
@@ -2651,7 +2865,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         while (it.hasNext()) {
             val (id, v) = it.next()
             val s = g.structures[id]
-            if (s == null || s.level != v.level || s.specialization != v.specialization || v.era != wantEra) {
+            if (s == null || s.level != v.level || s.specialization != v.specialization || v.era != wantEra || v.look != lookOf(s)) {
                 releaseStructureVisual(v)
                 it.remove()
             }
@@ -2669,6 +2883,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 lift = (1f + (c + 1f) * (k - 1f) * (k - 1f) * (k - 1f) + c * (k - 1f) * (k - 1f)).coerceAtLeast(0.04f)
                 r3d.setTransform(v.base.root, s.cx, 0f, s.cy, sy = lift)
                 v.detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy, sy = lift) }
+                v.extra?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy, sy = lift) }
             }
             if (s.kind == StructureKind.TOWER && s.towerDef.trap && v.rise <= 0f) {
                 // Spikes rest half sunk, shoot up when they strike and slide back.
@@ -2691,6 +2906,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.4f, 1.2f, s.cy + (Random.nextFloat() - 0.5f) * 0.4f, TowerArt.ICE, size = 0.038f, life = 0.65f, glowIntensity = 2.4f, rise = 0.35f)
                 } else if (s.defId == "storm" && Random.nextFloat() < realDt * 5f) {
                     fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.42f, v.headY + (Random.nextFloat() - 0.5f) * 0.42f, s.cy + (Random.nextFloat() - 0.5f) * 0.42f, 0xC9B4FF, size = 0.032f, life = 0.28f, glowIntensity = 3.6f)
+                }
+            }
+            if (v.guards.isNotEmpty()) {
+                v.animTime += dt
+                keepShotAge += dt
+                v.guards.forEachIndexed { i, guard ->
+                    val side = if (i == 0) -1f else 1f
+                    val row = if (i < 2) 1f else -1f
+                    r3d.setTransform(
+                        guard.root, s.cx + side * KeepArt.CORNER, (KeepArt.towerTop(s.level) + 0.06f) * lift, s.cy + row * KeepArt.CORNER,
+                        yaw = keepAim, scale = 0.46f,
+                    )
+                    if (keepShotAge < 0.6f) guard.model?.animate("holding-both-shoot", keepShotAge, loop = false) else guard.model?.animate("idle", v.animTime + i)
                 }
             }
             val head = v.head ?: continue
@@ -2908,7 +3136,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val z = p.prevY + (p.y - p.prevY) * alpha
             val (_, h1) = projectileHeights(p.visual)
             val owner = g.structures[p.ownerId]
-            val h0 = owner?.let { structureVisuals[it.id]?.headY?.plus(0.25f) } ?: 0.5f
+            val h0 = if (p.ownerId == BaseGame.KEEP_CREW) KeepArt.towerTop(g.keep.level) * (if (p.visual == "archer") 1.2f else 0.75f) else owner?.let { structureVisuals[it.id]?.headY?.plus(0.25f) } ?: 0.5f
             val arc = when {
                 visualEra == Era.CYBERPUNK && p.visual != "catapult" -> 0.08f
                 p.visual == "catapult" -> if (visualEra == Era.MODERN) 1.7f else 2.4f
@@ -3275,6 +3503,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         when (ev) {
             is GameEvent.Shot -> {
                 val s = game.structures[ev.structureId] ?: continue
+                if (s.kind == StructureKind.KEEP) {
+                    // The crew of the Keep: turn to the target, and smoke from the guns.
+                    game.projectiles.lastOrNull { it.ownerId == BaseGame.KEEP_CREW }?.let { keepAim = atan2(it.tx - s.cx, it.ty - s.cy) }
+                    if (ev.visual == "archer") keepShotAge = 0f else {
+                        val y = KeepArt.towerTop(s.level) * 0.75f
+                        val mx = s.cx + sin(keepAim) * 1.4f
+                        val mz = s.cy + cos(keepAim) * 1.4f
+                        fx.burst(mx, y, mz, 7, 0xFFC24A, glow = true, speed = 1.8f, up = 0.8f, size = 0.08f, life = 0.16f, glowIntensity = 3.2f)
+                        fx.burst(mx, y, mz, 5, 0xBDB8B4, speed = 0.9f, up = 0.7f, size = 0.13f, life = 0.8f, gravity = -0.3f, grow = true)
+                    }
+                    continue
+                }
                 val hy = structureVisuals[s.id]?.headY ?: 1f
                 val dx = sin(s.aim)
                 val dz = cos(s.aim)
@@ -3378,7 +3618,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 )
             }
             is GameEvent.WaveCleared -> {
-                toast("Wave ${ev.wave} repelled! +${ev.reward} gold", 0xFF7CFC9A)
+                // In the online world the server tells what the raid was worth.
+                if (city == null) toast("Wave ${ev.wave} repelled! +${ev.reward} gold", 0xFF7CFC9A)
                 save()
             }
             is GameEvent.SpoilsOffered -> {
@@ -3704,9 +3945,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     /** What a building earns: per minute in your own realm, per hour in the online world. */
-    private fun income(d: com.marian1x.agesofsiege.core.BuildingDef, level: Int): String {
+    private fun income(d: com.marian1x.agesofsiege.core.BuildingDef, level: Int, power: Int = 0): String {
         val online = city?.city
-        val normal = d.produces * (Content.levelProductionMult(level) * (if (online != null) com.marian1x.agesofsiege.core.CityRules.INCOME_PER_HOUR else 1))
+        val normal = d.produces * (Content.levelProductionMult(level) * (1f + 0.1f * power) * (if (online != null) com.marian1x.agesofsiege.core.CityRules.INCOME_PER_HOUR else 1))
         fun earned(n: Int) = if (online != null) com.marian1x.agesofsiege.core.CityRules.earned(online, n) else n
         val p = com.marian1x.agesofsiege.core.Cost(earned(normal.gold), earned(normal.wood), earned(normal.stone))
         val unit = if (online != null) "hour" else "min"
@@ -3736,7 +3977,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     "+${(d.auraDamage * f * 100).toInt()}% damage · +${(d.auraRate * f * 100).toInt()}% speed\nfor towers within ${"%.1f".format(s.towerRange)} tiles"
                 } else {
                     val aura = if (s.auraDamage > 0f) " · Banner +${(s.auraDamage * 100).toInt()}%" else ""
-                    "DMG ${"%.0f".format(s.towerDamage)} · RNG ${"%.1f".format(s.towerRange)}\n${"%.2f".format(s.towerFireRate)} shots/s$effect$aura"
+                    "DMG ${"%.${if (s.power > 0) 1 else 0}f".format(s.towerDamage)} · RNG ${"%.1f".format(s.towerRange)}\n${"%.2f".format(s.towerFireRate)} shots/s$effect$aura"
                 }
             }
             StructureKind.WALL -> {
@@ -3748,7 +3989,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 val d = Content.building(s.defId)
                 name = if (hud.inBattle) d.name else EvolutionContent.structureName(game.era, d.id)
                 maxLevel = d.upgradeCosts.size + 1
-                stats = if (s.defId == "barracks") "Army capacity +${s.level * Content.ARMY_CAP_PER_BARRACKS_LEVEL}" else income(d, s.level)
+                stats = if (s.defId == "barracks") "Army capacity +${s.level * Content.ARMY_CAP_PER_BARRACKS_LEVEL}" else income(d, s.level, s.power)
             }
         }
         val nextStats: String?
@@ -3783,7 +4024,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     nextStats = if (s.defId == "barracks") {
                         "Next: Army cap +${nl * Content.ARMY_CAP_PER_BARRACKS_LEVEL}"
                     } else {
-                        "Next: " + income(d, nl)
+                        "Next: " + income(d, nl, s.power)
                     }
                 }
                 else -> { nextStats = null; nextRange = null }
@@ -3825,6 +4066,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     return
                 }
             }
+            findAt(sx, sy)?.let { return pickUp(it) }
             val squad = squadAt(sx, sy)
             hud.squadSel = squad
             if (squad != null) {

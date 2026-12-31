@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Content
+import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.SiegeEntry
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.SiegeTarget
@@ -267,6 +268,8 @@ private fun outcome(e: SiegeEntry): String {
     if (l.total > 0) parts += (if (e.attack) "won " else "lost ") + "${l.gold} gold, ${l.wood} wood, ${l.stone} stone"
     if (e.coins > 0) parts += "+${e.coins} coins"
     if (e.soldiersLost > 0 && e.attack) parts += "${e.soldiersLost} soldiers fell"
+    e.stolen?.let { parts += if (e.attack) "stole a ${ItemRules.label(it)}" else "a ${ItemRules.label(it)} was stolen" }
+    e.prize?.let { parts += "won a ${ItemRules.label(it)}" }
     return parts.joinToString(" · ")
 }
 
@@ -277,6 +280,8 @@ internal fun SiegeReportDialog(play: CityPlay, e: SiegeEntry) {
         ReportLine(GameIcon.CASTLE, if (e.broken) "The siege was left before it was decided." else "${e.damage}% of the Keep was broken", if (e.won) Success else Warm)
         if (e.coins > 0) ReportLine(GameIcon.CROWN, "+${e.coins} coins", GoldLight)
         if (e.loot.total > 0) ReportLine(GameIcon.STAR, "Your soldiers brought home ${e.loot.gold} gold, ${e.loot.wood} wood and ${e.loot.stone} stone.", GoldLight)
+        e.stolen?.let { ReportLine(GameIcon.GEM, "Your soldiers found a loose jewel: a ${ItemRules.label(it)}!", kindColor(it)) }
+        e.prize?.let { ReportLine(GameIcon.GEM, "An artifact for you: ${ItemRules.label(it)}!", kindColor(it)) }
         if (e.soldiersLost > 0) ReportLine(GameIcon.SWORDS, if (e.soldiersLost == 1) "1 soldier fell" else "${e.soldiersLost} soldiers fell", Warm)
         if (!e.won && !e.broken) GameText("Break at least half of a Keep to win. Smoke over the strongest towers helps. So do better towers at home: your smiths arm your soldiers just as well.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(12.dp))

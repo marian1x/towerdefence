@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -32,6 +36,9 @@ import com.marian1x.agesofsiege.core.CityReport
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Content
+import com.marian1x.agesofsiege.core.ForgeSpot
+import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.Jewel
 import com.marian1x.agesofsiege.core.Notice
 import com.marian1x.agesofsiege.core.NoticeKind
 import com.marian1x.agesofsiege.core.StructureKind
@@ -188,6 +195,15 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(5.dp))
             GameText("${city.coins} coins", fontFamily = GameFont, color = GoldLight, fontSize = 13.sp)
         }
+        val finds = play.finds
+        if (finds.isNotEmpty()) Row(
+            Modifier.tray(PanelCardBg, 9.dp, rim = kindColor(finds[0].kind)).clickable { c.lookAtFind() }.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VectorIcon(GameIcon.GEM, color = kindColor(finds[0].kind), size = 15.dp)
+            Spacer(Modifier.width(5.dp))
+            GameText(if (finds.size == 1) "Something glitters on the battlefield" else "${finds.size} finds on the battlefield", color = Color.White, fontSize = 11.sp)
+        }
         if (play.shieldLeft > 0) Row(
             Modifier.tray(PanelCardBg, 9.dp, rim = Color(0xFF7ED8FF)).padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -248,6 +264,17 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
                 ) {
                     GameText(if (play.waiting) "…" else "FIGHT", fontFamily = GameFont, fontSize = 14.sp)
                 }
+                // The last raid once more: nothing to lose, little to win, but every raider may carry a jewel.
+                if (city.wave > 1) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.raised(if (ready) Face.Blue else Face.Grey, 9.dp, 2.5.dp)
+                            .clickable(enabled = ready) { UiSound.click(); c.startCityRaid(hunt = true) }
+                            .padding(start = 9.dp, end = 9.dp, top = 3.dp, bottom = 6.dp),
+                    ) {
+                        GameText("HUNT +${CityRules.huntCoins(city)}", fontFamily = GameFont, fontSize = 13.sp)
+                    }
+                }
             }
             Spacer(Modifier.height(3.dp))
             GameText(
@@ -278,8 +305,17 @@ internal fun CitySettling(play: CityPlay) {
 
 @Composable
 internal fun CityReportDialog(play: CityPlay, report: CityReport) {
-    GameDialog(if (report.won) "Raid ${report.wave} repelled!" else "The Keep fell", width = 380, onClose = play::dismissReport) {
-        if (report.won) {
+    val title = when {
+        report.hunt -> if (report.won) "A good hunt!" else "The hunt is over"
+        report.won -> "Raid ${report.wave} repelled!"
+        else -> "The Keep fell"
+    }
+    GameDialog(title, width = 380, onClose = play::dismissReport) {
+        if (report.hunt) {
+            ReportLine(GameIcon.SKULL, "${report.kills} raiders fell", GoldLight)
+            if (report.coins > 0) ReportLine(GameIcon.CROWN, "+${report.coins} coins", GoldLight)
+            GameText("A hunt costs you nothing, and any raider may carry a jewel.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+        } else if (report.won) {
             ReportLine(GameIcon.CROWN, "+${report.coins} coins", GoldLight)
             ReportLine(GameIcon.STAR, "+${report.gold} gold taken from the raiders", GoldLight)
         } else {
@@ -287,6 +323,14 @@ internal fun CityReportDialog(play: CityPlay, report: CityReport) {
             ReportLine(GameIcon.SKULL, "The raiders took ${p.gold} gold, ${p.wood} wood and ${p.stone} stone.", Color(0xFFFF9A8A))
             GameText("Your towers still stand. Strengthen them and try raid ${report.wave} again.", color = TextDim, fontSize = 13.sp, lineHeight = 17.sp)
         }
+        for (kind in report.finds) Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            ItemIcon(kind, 22.dp)
+            Spacer(Modifier.width(8.dp))
+            GameText("A raider dropped a ${ItemRules.label(kind)}!", fontFamily = GameFont, color = kindColor(kind), fontSize = 16.sp)
+        }
+        if (report.finds.isNotEmpty()) GameText(
+            "Look for the light on the battlefield and tap it to pick it up.", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp,
+        )
         if (report.soldiersLost > 0) ReportLine(GameIcon.SWORDS, "${report.soldiersLost} soldiers fell", Color(0xFFFFB070))
         if (report.wallsLost > 0) ReportLine(GameIcon.SHIELD, "${report.wallsLost} walls were broken", Color(0xFFFFB070))
         Spacer(Modifier.height(12.dp))
@@ -382,6 +426,9 @@ internal fun CityActions(c: GameController, s: SelectedInfo) {
         }
         return
     }
+    JewelRow(c, play, city, at.x, at.y)
+    val worth = at.power + at.haste
+    var sure by remember(s.id) { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         val up = s.upgradeCost
         if (up != null) {
@@ -390,8 +437,11 @@ internal fun CityActions(c: GameController, s: SelectedInfo) {
                 s.level < CityRules.maxLevel(city.keepLevel) && city.jobs.size < city.rules.builders
             ActionButton("LVL ${s.level + 1}", up, ok, Face.Green, Modifier.weight(1f)) { c.upgradeSelected() }
         }
-        ActionButton("SELL", s.refund, true, Face.Red, Modifier.weight(1f)) { c.sellSelected() }
+        ActionButton(if (sure) "REALLY?" else "SELL", s.refund, true, Face.Red, Modifier.weight(1f)) {
+            if (worth > 0 && !sure) sure = true else c.sellSelected()
+        }
     }
+    if (sure) GameText("Its jewels would be lost.", color = Color(0xFFFFB070), fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
     if (s.upgradeCost != null) {
         val blocked = s.level >= CityRules.maxLevel(city.keepLevel)
         GameText(
@@ -401,12 +451,57 @@ internal fun CityActions(c: GameController, s: SelectedInfo) {
     }
 }
 
+/** The jewels in a structure, and those of the player that would make it better, with their chance. */
+@Composable
+private fun JewelRow(c: GameController, play: CityPlay, city: CityState, x: Int, y: Int) {
+    val s = city.structures.firstOrNull { it.x == x && it.y == y } ?: return
+    val tower = Content.isTower(s.defId)
+    if (s.power + s.haste > 0) {
+        val parts = listOfNotNull(
+            if (s.power > 0) (if (tower) "Ruby" else "Emerald") + " +${s.power}" else null,
+            if (s.haste > 0) "Topaz +${s.haste}" else null,
+        )
+        GameText(parts.joinToString(" · "), color = GoldLight, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+    }
+    val usable = Jewel.entries.filter { j -> play.jewels(j) > 0 && ItemRules.fit(j, s).error == null }
+    if (usable.isEmpty()) return
+    // A second tap, because the jewel may break.
+    var chosen by remember(x, y) { mutableStateOf<Jewel?>(null) }
+    Row(Modifier.padding(bottom = 5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (j in usable) {
+            val on = chosen == j
+            Row(
+                Modifier.raised(if (play.forging) Face.Grey else if (on) Face.Gold else Face.Panel, 9.dp, 2.5.dp)
+                    .clickable(enabled = !play.forging && play.online) {
+                        UiSound.click()
+                        if (on) {
+                            chosen = null
+                            c.useJewel(j.kind, ForgeSpot.STRUCTURE, x, y)
+                        } else chosen = j
+                    }
+                    .padding(start = 6.dp, end = 7.dp, top = 4.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ItemIcon(j.kind, 17.dp)
+                Spacer(Modifier.width(3.dp))
+                GameText("×${play.jewels(j)}", fontFamily = GameFont, fontSize = 12.sp)
+            }
+        }
+    }
+    // Always two lines, so the buttons don't move away from under the finger.
+    GameText(
+        chosen?.let { "${it.label}: ${ItemRules.chance(it, ItemRules.fit(it, s).step)}% to hold. If it breaks, only the jewel is lost. Tap again to use it." }
+            ?: "Tap a jewel to see its chance.",
+        color = if (chosen == null) TextDim else Color.White, fontSize = 10.sp, lineHeight = 13.sp, minLines = 2, maxLines = 2, modifier = Modifier.padding(bottom = 5.dp),
+    )
+}
+
 /** Pause menu while visiting the online city. */
 @Composable
 internal fun CityMenu(c: GameController, play: CityPlay) {
     val raid = play.raid
     val siege = play.siege
-    GameDialog(if (raid != null) "Raid ${raid.wave}" else if (siege != null) "Siege of ${play.siegeName}" else play.worldName.ifBlank { "Online City" }, width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
+    GameDialog(if (raid != null) (if (raid.hunt) "Hunt" else "Raid ${raid.wave}") else if (siege != null) "Siege of ${play.siegeName}" else play.worldName.ifBlank { "Online City" }, width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
         QuickAudioStrip(c)
         Spacer(Modifier.height(10.dp))
         MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }
@@ -417,9 +512,9 @@ internal fun CityMenu(c: GameController, play: CityPlay) {
         }
         Spacer(Modifier.height(8.dp))
         if (raid != null) {
-            GameText("Giving up counts as a lost raid: the raiders take ${play.city?.rules?.plunder ?: 10}% of your store.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+            GameText(if (raid.hunt) "You can end a hunt at any time. Nothing is lost." else "Giving up counts as a lost raid: the raiders take ${play.city?.rules?.plunder ?: 10}% of your store.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(6.dp))
-            MenuButton("GIVE UP THE RAID", Modifier.fillMaxWidth(), danger = true, onClick = c::retreatFromRaid)
+            MenuButton(if (raid.hunt) "END THE HUNT" else "GIVE UP THE RAID", Modifier.fillMaxWidth(), danger = !raid.hunt, onClick = c::retreatFromRaid)
         } else if (siege != null) {
             GameText(
                 if (siege.started) "Your soldiers come home with what they have won so far. If you close the app instead, the siege is lost."
