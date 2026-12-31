@@ -19,6 +19,7 @@ import com.marian1x.agesofsiege.core.GameWelcome
 import com.marian1x.agesofsiege.core.Levels
 import com.marian1x.agesofsiege.core.Lockstep
 import com.marian1x.agesofsiege.core.MatchRules
+import com.marian1x.agesofsiege.core.MarketRead
 import com.marian1x.agesofsiege.core.NetMsg
 import com.marian1x.agesofsiege.core.NoticeRead
 import com.marian1x.agesofsiege.core.Notices
@@ -168,6 +169,7 @@ class Hub(
                 world?.request(s.owner ?: return, s.name, msg.worldId, msg, client::send)
             }
             is TargetsRead -> world?.targets(s.owner ?: return, msg.worldId, client::send)
+            is MarketRead -> world?.market(s.owner ?: return, msg.worldId, client::send)
             is WorldsRead -> world?.list(s.owner ?: return, client::send)
             is NoticeRead -> players.read(s.owner ?: return, msg.id)
             is PartyCreate -> {

@@ -42,6 +42,12 @@ data class WorldRules(
     val jewels: Int = 100,
     /** Percent of the sieges that also steal a jewel from outside the vault, if the Keep falls completely. */
     val theft: Int = 5,
+    /** Rulers may sell things to each other, see [MarketRules]. */
+    val market: Boolean = true,
+    /** Percent of the coins that the market keeps. */
+    val marketFee: Int = 5,
+    /** A new ruler may trade after this many days, so nobody can fill one city from many others. */
+    val marketDays: Int = 3,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -51,6 +57,7 @@ data class WorldRules(
         lateAfterDays.coerceIn(0, 365), lateSpeed.coerceIn(100, 10_000), lateKeep.coerceIn(1, EvolutionContent.MAX_KEEP_LEVEL),
         sieges, shieldDays.coerceIn(0, 365), shieldHours.coerceIn(0, 720), siegeLoot.coerceIn(0, 50),
         jewels.coerceIn(0, 100_000), theft.coerceIn(0, 100),
+        market, marketFee.coerceIn(0, 50), marketDays.coerceIn(0, 365),
     )
 }
 

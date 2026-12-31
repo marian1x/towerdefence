@@ -56,6 +56,8 @@ import com.marian1x.agesofsiege.core.SeasonStory
 import com.marian1x.agesofsiege.core.Structure
 import com.marian1x.agesofsiege.core.StructureKind
 import com.marian1x.agesofsiege.core.TowerSpecialization
+import com.marian1x.agesofsiege.core.Trade
+import com.marian1x.agesofsiege.core.TradeEnd
 import com.marian1x.agesofsiege.game.EraVisuals.Companion.structureKit
 import com.marian1x.agesofsiege.engine.BattleArt
 import com.marian1x.agesofsiege.engine.TerrainArt
@@ -173,7 +175,7 @@ enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
     BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP, CITY_SIEGES,
-    CITY_TREASURY,
+    CITY_TREASURY, CITY_MARKET,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -1527,6 +1529,38 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (city?.calm != true) return
         hud.selected = null
         hud.overlay = Overlay.CITY_TREASURY
+    }
+
+    fun openMarket() {
+        val play = city ?: return
+        if (!play.calm) return
+        hud.selected = null
+        hud.overlay = Overlay.CITY_MARKET
+        play.refreshMarket()
+    }
+
+    fun marketOrder(order: CityOrder): Boolean {
+        val result = city?.marketOrder(order) ?: return false
+        if (result is CommandResult.Rejected) {
+            toast(result.reason, 0xFFFFB0A0)
+            audio.play("error", 0.5f)
+            return false
+        }
+        audio.play("select", 0.6f)
+        return true
+    }
+
+    /** A new line in the trade book; [own] if the player's own order has just closed the deal. */
+    internal fun cityTraded(t: Trade, own: Boolean) {
+        val name = ItemRules.label(t.kind)
+        val paid = listOfNotNull(if (t.coins > 0) "${t.coins} coins" else null, t.items.joinToString(", ") { ItemRules.label(it) }.ifEmpty { null }).joinToString(" and ")
+        if (t.end == TradeEnd.DECLINED) return toast("${t.name} declined your offer for the $name", 0xFFFFB0A0)
+        audio.play("treasure", 0.8f, minGapMs = 0)
+        audio.haptic(30L, 140)
+        val sold = t.end == TradeEnd.SOLD
+        // The callout would be hidden behind an open window.
+        if (hud.overlay != Overlay.NONE) return toast(if (sold) "Sold: $name to ${t.name} for $paid" else "Yours: $name from ${t.name} for $paid", 0xFFFFD34D)
+        hud.callout = Callout(calloutId++, if (sold) "SOLD!" else "IT IS YOURS!", if (sold) "$name to ${t.name} for $paid" else "$name from ${t.name} for $paid", 0xFFFFD34D, level = 4)
     }
 
     /** Looks at something that lies on the battlefield. */

@@ -208,9 +208,9 @@ object ItemRules {
     fun siegePrize(damage: Int, luck: Int, roll: () -> Double): Artifact? =
         if (roll() * SIEGE_ARTIFACT_ONE_IN * 100 < luck * (if (damage >= 100) 2 else 1)) artifact(roll) { it.fromSiege } else null
 
-    /** The jewel a won siege steals: [percent] is the chance if the Keep fell completely. */
+    /** The jewel a won siege steals: [percent] is the chance if the Keep fell completely. The market is no vault. */
     fun stolen(items: List<Item>, damage: Int, percent: Int, roll: () -> Double): Item? {
-        val open = items.filter { Jewel.of(it.kind) != null && (it.place == ItemPlace.BAG || it.place == ItemPlace.GROUND) }
+        val open = items.filter { Jewel.of(it.kind) != null && (it.place == ItemPlace.BAG || it.place == ItemPlace.GROUND || it.place == ItemPlace.MARKET) }
         if (open.isEmpty() || roll() * 10_000 >= percent * damage) return null
         return open[(roll() * open.size).toInt().coerceAtMost(open.size - 1)]
     }
@@ -251,6 +251,13 @@ object ItemRules {
 
     fun fitArmy(jewel: Jewel, city: CityState) = city(jewel, Jewel.SAPPHIRE, city.armor)
     fun fitKeep(jewel: Jewel, city: CityState) = city(jewel, Jewel.AMETHYST, city.keepGem)
+
+    /** Whether the city still has a use for something of this kind. */
+    fun useful(city: CityState, kind: String): Boolean {
+        val jewel = Jewel.of(kind)
+            ?: return Artifact.of(kind)?.let { a -> KeepWork.entries.any { w -> (city.weapons(w) + 1..KeepWork.MAX).any { n -> a in w.cost(n)?.parts.orEmpty() } } } ?: false
+        return fitArmy(jewel, city).error == null || fitKeep(jewel, city).error == null || city.structures.any { fit(jewel, it).error == null }
+    }
 
     fun has(items: List<Item>, parts: Map<Artifact, Int>) = parts.all { (a, n) -> items.count { it.kind == a.kind && it.place == ItemPlace.BAG } >= n }
 

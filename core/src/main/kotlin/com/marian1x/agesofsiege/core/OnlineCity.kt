@@ -165,8 +165,35 @@ sealed class CityOrder {
     @Serializable @SerialName("arm")
     data class ArmKeep(val work: KeepWork) : CityOrder()
 
+    // The market, see [MarketRules].
+    /** Offers an item for [coins], an item of the kind [wants], or both; for neither, others name their price. */
+    @Serializable @SerialName("mSell")
+    data class MarketSell(val item: Long, val coins: Long, val wants: String? = null) : CityOrder()
+    @Serializable @SerialName("mClose")
+    data class MarketClose(val stall: Long) : CityOrder()
+    /** Pays the price that is asked. */
+    @Serializable @SerialName("mTake")
+    data class MarketTake(val stall: Long) : CityOrder()
+    /** Offers something else; it takes the place of an earlier offer for the same thing. */
+    @Serializable @SerialName("mBid")
+    data class MarketBid(val stall: Long, val coins: Long, val items: List<Long> = emptyList()) : CityOrder()
+    @Serializable @SerialName("mUnbid")
+    data class MarketUnbid(val bid: Long) : CityOrder()
+    /** The seller accepts or declines an offer. */
+    @Serializable @SerialName("mAnswer")
+    data class MarketAnswer(val bid: Long, val yes: Boolean) : CityOrder()
+    /** The seller asks for [coins] instead, together with the same items. */
+    @Serializable @SerialName("mCounter")
+    data class MarketCounter(val bid: Long, val coins: Long) : CityOrder()
+    /** The other side agrees to what the seller asked. */
+    @Serializable @SerialName("mAgree")
+    data class MarketAgree(val bid: Long) : CityOrder()
+
     /** Only the server can say how this ends. */
-    val serverOnly: Boolean get() = this is OpenSiege || this is EndSiege || aboutItems
+    val serverOnly: Boolean get() = this is OpenSiege || this is EndSiege || aboutItems || aboutMarket
+    val aboutMarket: Boolean
+        get() = this is MarketSell || this is MarketClose || this is MarketTake || this is MarketBid || this is MarketUnbid ||
+            this is MarketAnswer || this is MarketCounter || this is MarketAgree
     val aboutItems: Boolean get() = this is PickUp || this is Protect || this is Forge || this is GetSkin || this is WearSkin || this is ArmKeep
 }
 
@@ -210,7 +237,7 @@ class CityBattle(city: CityState) {
 
 object CityRules {
     /** Raised whenever a change here (or in the battle engine) would make phone and server disagree. */
-    const val VERSION = 4
+    const val VERSION = 5
     const val HOUR_MS = 3_600_000L
     private const val MINUTE_MS = 60_000L
     /** A raid that never reports back counts as lost after this long. */
@@ -623,4 +650,8 @@ data class CityView(
     val gone: Boolean = false,
     /** How the jewel of this order did. */
     val forged: Forged? = null,
+    /** Offers on the market that wait for this ruler's word. */
+    val offers: Int = 0,
+    /** The latest line of the trade book. */
+    val trade: Trade? = null,
 ) : NetMsg()

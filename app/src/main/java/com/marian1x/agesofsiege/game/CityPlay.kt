@@ -20,12 +20,16 @@ import com.marian1x.agesofsiege.core.Forged
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.MarketRead
+import com.marian1x.agesofsiege.core.MarketRules
+import com.marian1x.agesofsiege.core.MarketView
 import com.marian1x.agesofsiege.core.SiegeAction
 import com.marian1x.agesofsiege.core.SiegeBattle
 import com.marian1x.agesofsiege.core.SiegeEntry
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.TargetsList
 import com.marian1x.agesofsiege.core.TargetsRead
+import com.marian1x.agesofsiege.core.Trade
 import com.marian1x.agesofsiege.core.WorldInfo
 import com.marian1x.agesofsiege.core.WorldPhase
 import com.marian1x.agesofsiege.core.WorldsList
@@ -52,6 +56,13 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     /** The server is deciding about a jewel or making a skin. */
     var forging by mutableStateOf(false)
         private set
+    /** What is for sale and what became of this ruler's offers, or null until the server has told. */
+    var market by mutableStateOf<MarketView?>(null)
+        private set
+    /** Offers on the market that wait for this ruler's word. */
+    var offers by mutableIntStateOf(0)
+        private set
+    private var lastTrade: Trade? = null
     /** The worlds to choose from, or null until the server has listed them. */
     var worlds by mutableStateOf<List<WorldInfo>?>(null)
         private set
@@ -174,6 +185,8 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         items = emptyList()
         forged = null
         forging = false
+        market = null
+        offers = 0
         raid = null
         report = null
         dropSiege()
@@ -222,7 +235,9 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         locked = view.phase == WorldPhase.LOCKED
         if (order is CityOrder.StartRaid || order is CityOrder.EndRaid || order is CityOrder.OpenSiege || order is CityOrder.EndSiege) waiting = false
         if (order is CityOrder.OpenSiege && view.error != null) refreshTargets()
-        if (order?.aboutItems == true) forging = false
+        if (order?.aboutItems == true || order?.aboutMarket == true) forging = false
+        // Somebody bought or answered something, or our own order is done: the open market is out of date.
+        if (market != null && (order == null || order.aboutMarket)) refreshMarket()
         view.error?.let { c.cityRefused(it) }
         view.forged?.let {
             forged = it
@@ -248,6 +263,10 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         }
         city = shown
         items = view.items
+        offers = view.offers
+        val trade = view.trade
+        if (!first && trade != null && trade != lastTrade) c.cityTraded(trade, order != null)
+        lastTrade = trade
         nowMs = view.nowMs
         when {
             first -> c.enterCity(shown)
@@ -353,6 +372,26 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         }
         send(order)
         return CommandResult.Ok
+    }
+
+    /** An order for the market. Its price is checked here, everything else by the server. */
+    fun marketOrder(order: CityOrder): CommandResult {
+        val now = city ?: return CommandResult.Rejected("The city isn't here yet")
+        busy()?.let { return CommandResult.Rejected(it) }
+        MarketRules.closed(now, nowMs)?.let { if (order !is CityOrder.MarketClose && order !is CityOrder.MarketUnbid) return CommandResult.Rejected(it) }
+        if (order is CityOrder.MarketBid && order.coins == 0L && order.items.isEmpty()) return CommandResult.Rejected("Offer coins or an item")
+        forging = true
+        send(order)
+        return CommandResult.Ok
+    }
+
+    fun refreshMarket() {
+        val world = worldId ?: return
+        if (session.online) session.sendCity(MarketRead(world))
+    }
+
+    fun onMarket(view: MarketView) {
+        if (view.worldId == worldId) market = view
     }
 
     /** What still lies on the battlefield. */

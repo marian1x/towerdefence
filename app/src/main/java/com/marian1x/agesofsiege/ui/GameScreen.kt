@@ -189,6 +189,7 @@ fun GameScreen(c: GameController) {
             Overlay.CITY_KEEP -> CityKeepDialog(c)
             Overlay.CITY_SIEGES -> CitySiegesDialog(c)
             Overlay.CITY_TREASURY -> TreasuryDialog(c)
+            Overlay.CITY_MARKET -> MarketDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro) {
@@ -594,6 +595,7 @@ private fun Hud(c: GameController) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         NavButton("TREASURY", icon = GameIcon.GEM) { c.openTreasury() }
+                        if (city.city?.rules?.market == true) NavButton(if (city.offers > 0) "MARKET (${city.offers})" else "MARKET", icon = GameIcon.CROWN, highlight = city.offers > 0) { c.openMarket() }
                         if (city.city?.rules?.sieges == true) NavButton("ATTACK", icon = GameIcon.SWORDS) { c.openSieges() }
                     }
                 }

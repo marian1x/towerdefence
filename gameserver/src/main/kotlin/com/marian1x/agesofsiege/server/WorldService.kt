@@ -13,6 +13,7 @@ import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.ItemSource
+import com.marian1x.agesofsiege.core.MarketView
 import com.marian1x.agesofsiege.core.NetMsg
 import com.marian1x.agesofsiege.core.SeasonFinale
 import com.marian1x.agesofsiege.core.SeasonStory
@@ -73,6 +74,12 @@ class WorldService internal constructor(private val directory: Path?, private va
     internal var metrics: Metrics? = null
     /** Tells a phone (by its owner hash) about a change it didn't ask for. */
     internal var push: (String, NetMsg) -> Unit = { _, _ -> }
+
+    /** Jewels, artifacts and skins change hands here. */
+    private val market = Market(
+        ::itemId, tell = { store, a -> store.account(a.owner)?.let { if (it.city.raid == null && it.city.siege == null) push(it.owner, look(store, it)) } },
+        traded = { coins, fee -> metrics?.trade(coins, fee) },
+    )
 
     init {
         if (directory != null) {
@@ -136,6 +143,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         val now = maxOf(clock(), known?.city?.updatedMs ?: 0L)
         fun view(a: Account?, error: String? = null) = CityView(
             store.id, now, store.startMs, a?.city, a?.items.orEmpty(), order?.requestId, error, meta.name, meta.phase, meta.message,
+            offers = a?.let { market.waiting(store, it) } ?: 0, trade = a?.trades?.firstOrNull(),
         )
         if (meta.phase == WorldPhase.ENDED) return view(known).copy(finale = meta.finale, finaleCity = meta.finaleCity)
         if (now < store.startMs) return view(null, "${meta.name} has not opened its gates yet").copy(gone = true)
@@ -146,7 +154,8 @@ class WorldService internal constructor(private val directory: Path?, private va
         var city = CityRules.at(account.city, now).copy(rules = meta.rules)
         val firstToday = city.deeds.lastDay != day
         if (firstToday) city = city.copy(deeds = city.deeds.copy(lastDay = day, daysActive = city.deeds.daysActive + 1))
-        val current = account.copy(name = name, city = city)
+        val current = market.tidy(store, account.copy(name = name, city = city), now)
+        city = current.city
         // Looking is free, except for the first look of the day, which is remembered.
         if (firstToday || known == null) store.commit(current)
         if (order == null || order.requestId in account.recent) return view(current)
@@ -162,6 +171,13 @@ class WorldService internal constructor(private val directory: Path?, private va
             store.commit(changed)
             out.forged?.let { metrics?.forged(it.held) }
             return view(changed).copy(forged = out.forged)
+        }
+        if (order.order.aboutMarket) {
+            return try {
+                view(market.order(store, current.copy(recent = (account.recent + order.requestId).takeLast(64)), order.order, now))
+            } catch (e: Refusal) {
+                view(current, e.message)
+            }
         }
         val siege = order.order
         if (siege is CityOrder.OpenSiege || siege is CityOrder.EndSiege) {
@@ -206,6 +222,11 @@ class WorldService internal constructor(private val directory: Path?, private va
             city = a.city.copy(report = a.city.report?.copy(finds = finds.map { it.kind })),
         )
     }
+
+    internal fun market(owner: String, worldId: String, reply: (NetMsg) -> Unit) = later(reply, { MarketView(worldId) }) { market(owner, worldId) }
+
+    /** What [owner] sees on the market. */
+    internal fun market(owner: String, worldId: String): MarketView = stores[worldId]?.let { market.view(it, owner, clock()) } ?: MarketView(worldId)
 
     // ------------------------------------------------------------ sieges between rulers
 
@@ -291,7 +312,8 @@ class WorldService internal constructor(private val directory: Path?, private va
             if (booty != null) items = ItemRules.received(out.city, items, booty)
             if (prize != null) items = ItemRules.received(out.city, items, Item(itemId(), prize.kind, ItemSource.WON, now))
             out = out.copy(items = items)
-            val hit = other.copy(city = result.to, items = if (booty == null) other.items else other.items.filter { it.id != booty.id })
+            // A stall or an offer that lost its jewel is over.
+            val hit = market.tidy(store, other.copy(city = result.to, items = if (booty == null) other.items else other.items.filter { it.id != booty.id }), now)
             store.commit(out, hit)
             if (me.ai == null || hit.ai == null) metrics?.siege(result.entry.won)
             if (hit.city.raid == null && hit.city.siege == null) push(hit.owner, look(store, hit))
@@ -371,8 +393,11 @@ class WorldService internal constructor(private val directory: Path?, private va
             var out = a.copy(city = visit.city)
             for (battle in visit.battles) out = searched(out, battle, time)
             out = ruler.treasures(out, mind.level, time, ::itemId).copy(ai = mind.copy(nextMs = next))
-            if (!ask { put(store, a, out) }) return
-            if (next > now && sieges && random.nextDouble() < mind.level.siegeChance) attack(store, out)
+            val done = ask {
+                put(store, a, out).also { if (it && next > now) runCatching { market.visit(store, a.owner, mind.level, clock(), random::nextDouble) }.onFailure { e -> System.err.println("AI ruler ${a.name} on the market: $e") } }
+            }
+            if (!done) return
+            if (next > now && sieges && random.nextDouble() < mind.level.siegeChance) attack(store, out.owner, mind.level)
         } catch (t: Throwable) {
             System.err.println("AI ruler ${a.name}: $t")
             ask { put(store, a, a.copy(ai = mind.copy(nextMs = maxOf(now, time) + CityRules.HOUR_MS))) }
@@ -380,23 +405,21 @@ class WorldService internal constructor(private val directory: Path?, private va
     }
 
     /** An AI looks for a city it can beat and attacks it. */
-    private fun attack(store: WorldStore, a: Account) {
-        val level = a.ai?.level ?: return
-        if (a.city.troops.size < 5) return
-        val all = ask { targets(a.owner, store.id).targets }.ifEmpty { return }
+    private fun attack(store: WorldStore, owner: String, level: AiLevel) {
+        val all = ask { if ((store.account(owner)?.city?.troops?.size ?: 0) < 5) emptyList() else targets(owner, store.id).targets }.ifEmpty { return }
         val best = if (level == AiLevel.EASY) all.shuffled(random).take(1) else all.sortedByDescending { it.loot.total.toDouble() / it.strength }.take(if (level == AiLevel.HARD) 3 else 1)
         for (t in best) {
             // The same order as a player's: from now on nobody else can attack this city.
             val opened = ask {
                 val now = clock()
-                val me = store.account(a.owner)?.takeIf { it.ai != null && it.city.siege == null && awake(store) } ?: return@ask null
+                val me = store.account(owner)?.takeIf { it.ai != null && it.city.siege == null && awake(store) } ?: return@ask null
                 runCatching { openSiege(store, me.copy(city = CityRules.at(me.city, now).copy(rules = store.meta.rules)), CityOrder.OpenSiege(ruler.id(), t.ref), now) }.getOrNull()
             } ?: continue
             val siege = opened.city.siege ?: return
             val battle = ruler.attack(siege.fort, siege.army, level)
             val goes = battle.won || level == AiLevel.EASY
             ask {
-                val me = store.account(a.owner)?.takeIf { it.city.siege?.id == siege.id }
+                val me = store.account(owner)?.takeIf { it.city.siege?.id == siege.id }
                 if (me != null) {
                     if (goes) settle(store, me, battle, maxOf(clock(), siege.startMs)) else store.commit(me.copy(city = me.city.copy(siege = null)))
                 }
@@ -499,11 +522,12 @@ class WorldService internal constructor(private val directory: Path?, private va
         for (some in store.all.toList().chunked(100)) store.commit(some.map { it.copy(city = CityRules.at(it.city, now).copy(rules = rules)) })
     }
 
-    private fun look(store: WorldStore, a: Account): CityView = store.meta.let { m ->
-        val now = maxOf(clock(), a.city.updatedMs)
+    private fun look(store: WorldStore, account: Account): CityView = store.meta.let { m ->
+        val now = maxOf(clock(), account.city.updatedMs)
+        val a = market.tidy(store, account, now)
         CityView(
             store.id, now, m.startMs, CityRules.at(a.city, now), a.items, worldName = m.name, phase = m.phase, message = m.message,
-            finale = m.finale, finaleCity = m.finaleCity,
+            finale = m.finale, finaleCity = m.finaleCity, offers = market.waiting(store, a), trade = a.trades.firstOrNull(),
         )
     }
 
@@ -522,6 +546,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         if (calm && before.city.raid != null) throw Refusal("${account.name} is fighting a raid right now. Try again when it is over, or end the raid first.")
         // An older city may come back (see the log) after its skin was given away.
         val after = change(before).let { a -> a.copy(city = a.city.copy(keepSkin = a.items.firstOrNull { it.place == ItemPlace.WORN }?.kind)) }
+            .let { market.tidy(store, it, clock()) }
         store.commit(after)
         push(owner, look(store, after))
         return Edit(before, after)
@@ -546,7 +571,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         val now = a.city.updatedMs
         a.copy(
             city = CityRules.newCity(newSeed(), now, s.meta.rules, s.startMs).copy(deeds = CityDeeds(joinedMs = now)).let { if (a.ai != null) it.copy(shieldMs = 0) else it },
-            items = emptyList(), suspicious = 0,
+            items = emptyList(), stalls = emptyList(), bids = emptyList(), trades = emptyList(), suspicious = 0,
         )
     }
 
@@ -564,6 +589,13 @@ class WorldService internal constructor(private val directory: Path?, private va
         refused.remove(owner)
         Unit
     }
+
+    internal class MarketPage(val stalls: List<Market.Shown>, val deals: List<Market.Deal>)
+
+    internal fun marketPage(worldId: String): MarketPage = ask { store(worldId).let { MarketPage(market.stalls(it, clock()), market.deals(it)) } }
+
+    /** Takes something off the market and gives it back; returns its owner. */
+    internal fun takeDown(worldId: String, stall: Long): Account = ask { market.takeDown(store(worldId), stall, clock()) }
 
     // ------------------------------------------------------------ the end of a season
 

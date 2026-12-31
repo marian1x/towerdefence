@@ -1,8 +1,11 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.Bid
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.SeasonFinale
+import com.marian1x.agesofsiege.core.Stall
+import com.marian1x.agesofsiege.core.Trade
 import com.marian1x.agesofsiege.core.WorldPhase
 import com.marian1x.agesofsiege.core.WorldRules
 import kotlinx.serialization.Serializable
@@ -35,6 +38,10 @@ internal data class Account(
     val suspicious: Int = 0,
     /** Set for a ruler who is played by the server, see [AiRuler]. */
     val ai: AiMind? = null,
+    /** What this ruler sells, what they offered to others, and their latest deals, see [Market]. */
+    val stalls: List<Stall> = emptyList(),
+    val bids: List<Bid> = emptyList(),
+    val trades: List<Trade> = emptyList(),
 )
 
 /** What makes a world different from the others. Changed by the server's keeper only. */

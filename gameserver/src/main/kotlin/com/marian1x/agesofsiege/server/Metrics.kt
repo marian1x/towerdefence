@@ -27,6 +27,10 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
         val finds: Int = 0,
         val forged: Int = 0,
         val broken: Int = 0,
+        /** Deals on the market with a player in them, the coins that were paid, and what the market kept. */
+        val trades: Int = 0,
+        val tradeCoins: Long = 0,
+        val tradeFees: Long = 0,
     )
 
     @Serializable
@@ -79,6 +83,9 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
 
     @Synchronized
     fun forged(held: Boolean) = count { it.copy(forged = it.forged + 1, broken = it.broken + if (held) 0 else 1) }
+
+    @Synchronized
+    fun trade(coins: Long, fee: Long) = count { it.copy(trades = it.trades + 1, tradeCoins = it.tradeCoins + coins, tradeFees = it.tradeFees + fee) }
 
     @Synchronized
     fun coopBattle() = count { it.copy(coopBattles = it.coopBattles + 1) }

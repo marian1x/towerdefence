@@ -290,7 +290,8 @@ async function showOverview() {
             chart('Raids per day', ['raid', 'raids'], days('raids'), 'bars'),
             chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars'),
             chart('Jewels and artifacts found per day', ['find', 'finds'], days('finds'), 'bars'),
-            chart('Hunts per day', ['hunt', 'hunts'], days('hunts'), 'bars')),
+            chart('Hunts per day', ['hunt', 'hunts'], days('hunts'), 'bars'),
+            chart('Market deals per day', ['deal', 'deals'], days('trades'), 'bars')),
         h('div.cols',
             h('section.card', h('h2', 'Online now'), table([
                 { title: 'Player', cell: playerLink },
@@ -323,6 +324,9 @@ const RULES = [
         ['siegeLoot', 'Loot', 'percent of the store if the whole Keep falls'], ['theft', 'Stolen jewels', 'percent of such victories that take a jewel from outside the vault'], ['sieges', 'Rulers may attack each other', null, 'checkbox']]],
     ['Jewels and artifacts', [
         ['jewels', 'How often they drop', 'percent; 100 is one jewel per 3,000 raiders, 0 is never']]],
+    ['Market', [
+        ['marketFee', 'Fee', 'percent of the coins paid; they disappear'], ['marketDays', 'Waiting time', 'days until a new ruler may trade'],
+        ['market', 'Rulers may trade with each other', null, 'checkbox']]],
 ];
 const ruleFields = rules => RULES.map(([title, fields]) => [h('h3', title), h('div.grid', fields.map(([name, label, hint, type]) =>
     type ? field(label, name, rules[name], { type }) : amount(label, name, rules[name], hint)))]);
@@ -408,6 +412,7 @@ async function showWorld(id) {
                 h('div.row',
                     h('button', { type: 'button', onclick: () => giftAll(w) }, 'Gift to everybody'),
                     h('button', { type: 'button', onclick: () => messageAll(w) }, 'Message to everybody'),
+                    h('button', { type: 'button', onclick: () => { location.hash = '#/market/' + w.id; } }, 'Market'),
                     h('button.danger', { type: 'button', onclick: () => { location.hash = '#/finale/' + w.id; } }, 'End the season\u2026'),
                     archiveButton(w)))),
         ended && h('section.card', h('h2', 'The season is over'),
@@ -424,6 +429,23 @@ async function showWorld(id) {
             { title: 'Coins', num: true, cell: p => num(p.coins) }, { title: 'Buildings', num: true, cell: p => p.buildings },
             { title: 'Days', num: true, cell: p => p.daysActive }, { title: 'Last seen', num: true, cell: p => p.ai ? '' : ago(p.lastSeen, now) }],
             ranking, { empty: 'Nobody lives here yet.', off: p => p.hidden || p.banned })),
+    ];
+}
+
+async function showMarket(id) {
+    const { name, stalls, deals, now } = await call('market?id=' + encodeURIComponent(id));
+    const who = p => p.playerId ? h('a', { href: '#/player/' + p.playerId }, p.name) : p.name;
+    const price = p => [p.coins > 0 && num(p.coins) + ' coins', p.items || p.wants].filter(Boolean).join(' and ') || 'offers only';
+    return [
+        head('Market of ' + name, h('a', { href: '#/world/' + id }, 'Back to the world')),
+        h('section.card', h('h2', `On offer (${stalls.length})`), table([
+            { title: 'Item', cell: s => s.item }, { title: 'Seller', cell: s => [who(s), s.ai && [' ', tag('AI')]] }, { title: 'Price', cell: price },
+            { title: 'Offers', num: true, cell: s => num(s.bids) }, { title: 'Since', num: true, cell: s => ago(s.sinceMs, now) },
+            { title: '', num: true, cell: s => h('button.small.danger', { type: 'button', onclick: () => change('market/close', { world: id, stall: s.id }, 'It is back with its owner') }, 'Take down') }],
+            stalls, { empty: 'Nothing is for sale.' })),
+        h('section.card', h('h2', 'Latest deals'), h('p.dim', 'Something rare for almost nothing between the same two rulers is the sign of a second account.'), table([
+            { title: 'When', cell: d => ago(d.ms, now) }, { title: 'Item', cell: d => d.item }, { title: 'Seller', cell: who }, { title: 'Buyer', cell: d => d.buyer },
+            { title: 'Price', cell: price }, { title: 'Fee', num: true, cell: d => num(d.fee) }], deals, { empty: 'No deals yet.' })),
     ];
 }
 
@@ -680,7 +702,7 @@ function showLogin() {
 // ------------------------------------------------------------ pages
 
 const PAGES = [['', 'Overview', showOverview], ['worlds', 'Worlds', showWorlds], ['players', 'Players', showPlayers], ['scores', 'Leaderboards', showScores], ['log', 'Log', showLog], ['account', 'Account', showAccount]];
-const INNER = { world: ['worlds', showWorld], finale: ['worlds', showFinale], player: ['players', showPlayer] };
+const INNER = { world: ['worlds', showWorld], market: ['worlds', showMarket], finale: ['worlds', showFinale], player: ['players', showPlayer] };
 let turn = 0;
 let shown = '';
 

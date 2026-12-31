@@ -296,6 +296,7 @@ class AdminServer internal constructor(
         "overview" -> overview()
         "worlds" -> worldList()
         "world" -> worldPage(r.need("id"))
+        "market" -> marketPage(r.need("id"))
         "finale" -> buildJsonObject { put("finale", json.encodeToJsonElement(world().finalePreview(r.need("id")))) }
         "players" -> playerList()
         "player" -> playerPage(r.need("id"))
@@ -323,6 +324,7 @@ class AdminServer internal constructor(
                 put("raids", d.raids); put("raidsWon", d.raidsWon); put("coopBattles", d.coopBattles); put("peak", d.peak)
                 put("sieges", d.sieges); put("siegesWon", d.siegesWon)
                 put("hunts", d.hunts); put("finds", d.finds); put("forged", d.forged); put("broken", d.broken)
+                put("trades", d.trades); put("tradeCoins", d.tradeCoins); put("tradeFees", d.tradeFees)
             })
             put("hours", each(metrics.hours(72)) { (ms, n) -> put("ms", ms); put("players", n) })
             put("worlds", each(all?.worlds.orEmpty()) { world(it) })
@@ -380,6 +382,25 @@ class AdminServer internal constructor(
                 put("strength", SiegeRules.strength(c)); put("siegesWon", c.deeds.siegesWon); put("siegesLost", c.deeds.siegesLost)
                 put("defended", c.deeds.defended); put("sacked", c.deeds.sacked); put("shieldMs", c.shieldMs)
                 put("lastSeen", p?.lastSeen); put("banned", p?.ban?.active(now()) == true); put("online", p?.id in online)
+            })
+        }
+    }
+
+    private fun marketPage(id: String): JsonObject {
+        val name = worldName(id)
+        val page = world().marketPage(id)
+        val known = onLoop { (page.stalls.map { it.owner } + page.deals.map { it.owner }).toSet().associateWith { players.get(it)?.id } }
+        return buildJsonObject {
+            put("now", now())
+            put("name", name)
+            put("stalls", each(page.stalls) {
+                put("id", it.stall.id); put("item", ItemRules.label(it.stall.kind)); put("coins", it.stall.coins); put("wants", it.stall.wants?.let(ItemRules::label))
+                put("bids", it.stall.bids); put("sinceMs", it.sinceMs); put("name", it.seller); put("ai", it.ai); put("playerId", known[it.owner] ?: it.owner.takeIf { _ -> it.ai })
+            })
+            put("deals", each(page.deals) {
+                put("ms", it.trade.ms); put("item", ItemRules.label(it.trade.kind)); put("coins", it.trade.coins); put("fee", it.trade.fee)
+                put("items", it.trade.items.joinToString(", ", transform = ItemRules::label)); put("name", it.seller); put("buyer", it.trade.name)
+                put("playerId", known[it.owner] ?: it.owner.takeIf { o -> o.startsWith(AI) })
             })
         }
     }
@@ -590,6 +611,11 @@ class AdminServer internal constructor(
                 val id = r.need("world")
                 world().remove(id, p.owner)
                 log.add("remove", "Removed the city of ${p.name} from ${worldName(id)}", p.id, id)
+            }
+            "market/close" -> {
+                val id = r.need("world")
+                val a = world().takeDown(id, r.long("stall") ?: throw Refusal("\"stall\" is missing"))
+                log.add("market", "Took something of ${a.name} off the market of ${worldName(id)}", onLoop { players.get(a.owner)?.id } ?: a.owner.takeIf { it.startsWith(AI) }.orEmpty(), id)
             }
             "log/undo" -> undo(r)
             "scores/remove" -> {
