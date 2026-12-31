@@ -80,16 +80,16 @@ class ItemsTest {
         val rng = Rng(9)
         val roll = { rng.nextFloat().toDouble() }
         val raiders = List(3000) { Kill("raider", 5f, 5f) }
-        val first = (1..200).sumOf { ItemRules.finds(raiders, true, 100, roll).size }
+        val first = (1..200).sumOf { ItemRules.finds(raiders, true, 100, roll = roll).size }
         assertTrue("about one in 3000, found $first in 200 times 3000", first in 150..250)
-        val hunted = (1..200).sumOf { ItemRules.finds(raiders, false, 100, roll).size }
+        val hunted = (1..200).sumOf { ItemRules.finds(raiders, false, 100, roll = roll).size }
         assertTrue("$hunted", hunted in 40..100)
-        val lords = ItemRules.finds(List(3000) { Kill("warlord", -1f, 40f) }, true, 100, roll)
+        val lords = ItemRules.finds(List(3000) { Kill("warlord", -1f, 40f) }, true, 100, roll = roll)
         assertTrue("${lords.size}", lords.size in 450..650)
         assertTrue("they lie on the map", lords.all { it.x in 0f..26f && it.y in 0f..16f })
         assertTrue(lords.any { Artifact.of(it.kind) != null } && lords.any { Jewel.of(it.kind) != null })
         assertTrue("diamonds are the rarest", lords.count { it.kind == "diamond" } < lords.count { it.kind == "ruby" })
-        assertTrue(ItemRules.finds(raiders, true, 0, roll).isEmpty())
+        assertTrue(ItemRules.finds(raiders, true, 0, roll = roll).isEmpty())
     }
 
     @Test

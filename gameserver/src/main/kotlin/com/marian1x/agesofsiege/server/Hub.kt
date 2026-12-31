@@ -35,6 +35,7 @@ import com.marian1x.agesofsiege.core.PartyStart
 import com.marian1x.agesofsiege.core.PartyState
 import com.marian1x.agesofsiege.core.PlayerResult
 import com.marian1x.agesofsiege.core.RealmFormat
+import com.marian1x.agesofsiege.core.SeasonRead
 import com.marian1x.agesofsiege.core.SlotCommand
 import com.marian1x.agesofsiege.core.TargetsRead
 import com.marian1x.agesofsiege.core.WorldsRead
@@ -170,6 +171,7 @@ class Hub(
             }
             is TargetsRead -> world?.targets(s.owner ?: return, msg.worldId, client::send)
             is MarketRead -> world?.market(s.owner ?: return, msg.worldId, client::send)
+            is SeasonRead -> world?.season(s.owner ?: return, msg.worldId, client::send)
             is WorldsRead -> world?.list(s.owner ?: return, client::send)
             is NoticeRead -> players.read(s.owner ?: return, msg.id)
             is PartyCreate -> {

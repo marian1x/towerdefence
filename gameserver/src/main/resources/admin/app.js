@@ -327,7 +327,12 @@ const RULES = [
     ['Market', [
         ['marketFee', 'Fee', 'percent of the coins paid; they disappear'], ['marketDays', 'Waiting time', 'days until a new ruler may trade'],
         ['market', 'Rulers may trade with each other', null, 'checkbox']]],
+    ['Season', [
+        ['research', 'Speed of great works', 'percent, on top of the building speed; at 100 the Ark leaves after about 170 days at the earliest'],
+        ['events', 'Weekly events', null, 'checkbox'],
+        ['autoEnd', 'The season ends when the Ark of a player leaves', null, 'checkbox']]],
 ];
+const reached = p => p.era + (p.ark > 0 ? ', Ark ' + p.ark + '/5' : p.works > 0 ? ', ' + p.works + '/5 works' : '');
 const ruleFields = rules => RULES.map(([title, fields]) => [h('h3', title), h('div.grid', fields.map(([name, label, hint, type]) =>
     type ? field(label, name, rules[name], { type }) : amount(label, name, rules[name], hint)))]);
 const LEVELS = [['EASY', 'Easy'], ['NORMAL', 'Normal'], ['HARD', 'Hard']];
@@ -421,7 +426,7 @@ async function showWorld(id) {
         h('section.card', h('h2', 'Ranking'), table([
             { title: '#', num: true, cell: p => p.hidden ? '\u2013' : ranking.filter(q => !q.hidden).indexOf(p) + 1 },
             { title: 'Ruler', cell: p => [playerLink(p), ' ', p.ai && tag('AI, ' + levelName(p.ai).toLowerCase()), p.shieldMs > now && tag('shield'), p.online && tag('online', 'good'), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
-            { title: 'Keep', num: true, cell: p => p.keep }, { title: 'Age', cell: p => p.era }, { title: 'Next raid', num: true, cell: p => num(p.wave) },
+            { title: 'Keep', num: true, cell: p => p.keep }, { title: 'Age', cell: reached }, { title: 'Next raid', num: true, cell: p => num(p.wave) },
             { title: 'Strength', num: true, cell: p => num(p.strength) },
             { title: 'Raids won / lost', num: true, cell: p => num(p.raidsWon) + ' / ' + num(p.raidsLost) },
             { title: 'Attacks won / lost', num: true, cell: p => num(p.siegesWon) + ' / ' + num(p.siegesLost) },
@@ -584,7 +589,8 @@ function city(p, c, eras, maxKeep, kinds, now) {
     const d = c.deeds;
     return h('section.card', h('div.head', h('div.grow', h('h2', 'City in ', h('a', { href: '#/world/' + c.worldId }, c.worldName))),
         c.raidSince && tag('fighting a raid since ' + span(now - c.raidSince), 'warn'), c.siegeSince && tag('attacking ' + c.siegeOf + ' since ' + span(now - c.siegeSince), 'warn'), c.hidden && tag('not ranked'), c.suspicious > 0 && tag(c.suspicious + ' suspicious raids', 'warn')),
-        facts([['Keep', c.keep + ' of ' + maxKeep], ['Age', eras.find(e => e.id === c.era)?.label], ['Next raid', num(c.wave)], ['Coins', num(c.coins)],
+        facts([['Keep', c.keep + ' of ' + maxKeep], ['Age', reached({ ...c, era: eras.find(e => e.id === c.era)?.label })], ['Great work', c.work ? c.work + ', done in ' + span(c.workEnds - now) : 'none'],
+            c.event && ['Event', c.event + ', ' + num(c.points) + ' points'], ['Next raid', num(c.wave)], ['Coins', num(c.coins)],
             ['Gold / wood / stone', `${num(c.gold)} / ${num(c.wood)} / ${num(c.stone)}`], ['Income per hour', `${num(c.income.gold)} / ${num(c.income.wood)} / ${num(c.income.stone)}`],
             ['Raids won / lost', num(Math.max(d.raidsWon, c.wave - 1)) + ' / ' + num(d.raidsLost)], ['Best streak', num(d.bestStreak)], ['Strength', num(c.strength)], ['Shield', c.shieldMs > now ? 'for ' + span(c.shieldMs - now) : 'none'],
             ['Attacks won / lost', num(d.siegesWon) + ' / ' + num(d.siegesLost)], ['Defences won / lost', num(d.defended) + ' / ' + num(d.sacked)],
@@ -597,13 +603,14 @@ function city(p, c, eras, maxKeep, kinds, now) {
         h('div.row',
             !ended && h('button', { type: 'button', onclick: () => ask('Change this city', [h('div.grid',
                 field('Keep level', 'keep', c.keep, { choices: Array.from({ length: maxKeep }, (_, i) => [i + 1, i + 1]) }), field('Age', 'era', c.era, { choices: eras.map(e => [e.id, e.label]) }),
+                field('Great works done in this age', 'works', c.works, { choices: steps(4) }), field('Stages of the Ark', 'ark', c.ark, { choices: steps(5), hint: 'only in the last age; 5 ends the season' }),
                 amount('Next raid', 'wave', c.wave), amount('Coins', 'coins', c.coins), amount('Gold', 'gold', c.gold), amount('Wood', 'wood', c.wood), amount('Stone', 'stone', c.stone),
                 field('Jewels in the army', 'armor', c.armor, { choices: steps(5) }), field('Jewels in the Keep', 'keepGem', c.keepGem, { choices: steps(5) }),
                 field('Keep archers', 'keepArchers', c.keepArchers, { choices: steps(3) }), field('Keep cannons', 'keepCannons', c.keepCannons, { choices: steps(3) }))],
                 'Save', v => {
                     const body = { ...at };
                     for (const k of ['wave', 'coins', 'gold', 'wood', 'stone']) if (k in v && v[k] !== c[k]) body[k] = v[k];
-                    for (const k of ['keep', 'armor', 'keepGem', 'keepArchers', 'keepCannons']) if (Number(v[k]) !== c[k]) body[k] = Number(v[k]);
+                    for (const k of ['keep', 'works', 'ark', 'armor', 'keepGem', 'keepArchers', 'keepCannons']) if (Number(v[k]) !== c[k]) body[k] = Number(v[k]);
                     if (v.era !== c.era) body.era = v.era;
                     return call('city/set', body);
                 }, { text: 'The player sees the change at once. You can take it back in the log.' }) }, 'Edit'),
@@ -613,6 +620,7 @@ function city(p, c, eras, maxKeep, kinds, now) {
             !ended && h('button.danger', { type: 'button', onclick: () => ask('Penalty for ' + p.name, [amounts(), field('What is it for?', 'text', '', { required: true, maxLength: 300, hint: 'The player sees this text.' })], 'Take it away',
                 v => call('city/grant', { ...at, ...v, fine: true }), { danger: true, done: 'The penalty is paid' }) }, 'Penalty\u2026'),
             !ended && c.jobs.length > 0 && h('button', { type: 'button', onclick: () => send('finish', {}, 'Everything is built') }, 'Finish building work'),
+            !ended && c.work && h('button', { type: 'button', onclick: () => send('finishwork', {}, 'The great work is done') }, 'Finish the great work'),
             !ended && c.ai && h('button', { type: 'button', onclick: () => ask('How well should ' + p.name + ' play?', field('Level', 'level', c.ai, { choices: LEVELS }), 'Save', v => call('city/ai', { ...at, ...v })) }, 'AI level'),
             !ended && h('button', { type: 'button', onclick: () => ask('Shield for ' + p.name, amount('Hours from now', 'hours', c.shieldMs > now ? Math.ceil((c.shieldMs - now) / 3600000) : 24, '0 takes the shield away'), 'Save', v => call('city/shield', { ...at, ...v }), { text: 'Nobody can attack a city behind a shield. It ends when its ruler attacks somebody.' }) }, 'Shield'),
             !ended && c.siegeSince && h('button', { type: 'button', onclick: () => send('endsiege', {}, 'The siege is called off') }, 'Call off the siege'),

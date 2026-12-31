@@ -21,6 +21,7 @@ import com.marian1x.agesofsiege.core.GameHello
 import com.marian1x.agesofsiege.core.GameInfo
 import com.marian1x.agesofsiege.core.GameWelcome
 import com.marian1x.agesofsiege.core.MarketView
+import com.marian1x.agesofsiege.core.SeasonView
 import com.marian1x.agesofsiege.core.NetMsg
 import com.marian1x.agesofsiege.core.NoticeRead
 import com.marian1x.agesofsiege.core.Notices
@@ -138,6 +139,7 @@ class PartySession(private val c: GameController, private val context: Context, 
             is WorldsList -> c.city?.onWorlds(msg)
             is TargetsList -> c.city?.onTargets(msg)
             is MarketView -> c.city?.onMarket(msg)
+            is SeasonView -> c.city?.onSeason(msg)
             is Notices -> c.lettersArrived(msg.list)
             is Banned -> onBanned(conn, msg)
             is PartyState -> {

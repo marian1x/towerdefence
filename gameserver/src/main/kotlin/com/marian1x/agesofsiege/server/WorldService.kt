@@ -9,14 +9,18 @@ import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
+import com.marian1x.agesofsiege.core.EventRules
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.ItemSource
 import com.marian1x.agesofsiege.core.MarketView
 import com.marian1x.agesofsiege.core.NetMsg
+import com.marian1x.agesofsiege.core.RulerLine
 import com.marian1x.agesofsiege.core.SeasonFinale
+import com.marian1x.agesofsiege.core.SeasonRules
 import com.marian1x.agesofsiege.core.SeasonStory
+import com.marian1x.agesofsiege.core.SeasonView
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.SiegeTarget
 import com.marian1x.agesofsiege.core.TargetsList
@@ -74,6 +78,8 @@ class WorldService internal constructor(private val directory: Path?, private va
     internal var metrics: Metrics? = null
     /** Tells a phone (by its owner hash) about a change it didn't ask for. */
     internal var push: (String, NetMsg) -> Unit = { _, _ -> }
+    /** An Ark has left and its world is over; told to the keeper's log. */
+    internal var ended: (String, SeasonFinale) -> Unit = { _, _ -> }
 
     /** Jewels, artifacts and skins change hands here. */
     private val market = Market(
@@ -143,15 +149,15 @@ class WorldService internal constructor(private val directory: Path?, private va
         val now = maxOf(clock(), known?.city?.updatedMs ?: 0L)
         fun view(a: Account?, error: String? = null) = CityView(
             store.id, now, store.startMs, a?.city, a?.items.orEmpty(), order?.requestId, error, meta.name, meta.phase, meta.message,
-            offers = a?.let { market.waiting(store, it) } ?: 0, trade = a?.trades?.firstOrNull(),
+            offers = a?.let { market.waiting(store, it) } ?: 0, trade = a?.trades?.firstOrNull(), launch = launch(store, owner),
         )
         if (meta.phase == WorldPhase.ENDED) return view(known).copy(finale = meta.finale, finaleCity = meta.finaleCity)
         if (now < store.startMs) return view(null, "${meta.name} has not opened its gates yet").copy(gone = true)
         if (known == null && !welcomes(store)) return view(null, "${meta.name} doesn't take new rulers at the moment").copy(gone = true)
 
-        val account = known ?: Account(owner, name, CityRules.newCity(random.nextInt(0x1000000).toLong(), now, meta.rules, store.startMs))
+        val account = known ?: Account(owner, name, CityRules.newCity(random.nextInt(0x1000000).toLong(), now, meta.rules, store.startMs, knowledge(store)))
         val day = WorldTime.day(store.startMs, now)
-        var city = CityRules.at(account.city, now).copy(rules = meta.rules)
+        var city = today(store, account.city, now)
         val firstToday = city.deeds.lastDay != day
         if (firstToday) city = city.copy(deeds = city.deeds.copy(lastDay = day, daysActive = city.deeds.daysActive + 1))
         val current = market.tidy(store, account.copy(name = name, city = city), now)
@@ -203,6 +209,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             }
             outcome.battle?.let { updated = searched(updated, it, now) }
         }
+        updated = rewarded(updated, now)
         store.commit(updated)
         return view(updated)
     }
@@ -214,13 +221,65 @@ class WorldService internal constructor(private val directory: Path?, private va
 
     /** [a] after [battle], with whatever the fallen raiders left on the ground. */
     private fun searched(a: Account, battle: CityBattle, now: Long): Account {
-        val finds = ItemRules.finds(battle.fallen, first = battle.won && !battle.hunt, luck = a.city.rules.jewels, roll = random::nextDouble)
+        val finds = ItemRules.finds(battle.fallen, first = battle.won && !battle.hunt, luck = a.city.rules.jewels, event = EventRules.at(a.city, now), roll = random::nextDouble)
         if (finds.isEmpty()) return a
         if (a.ai == null) metrics?.found(finds.size)
         return a.copy(
             items = a.items + finds.map { Item(itemId(), it.kind, ItemSource.FOUND, now, ItemPlace.GROUND, it.x, it.y) },
             city = a.city.copy(report = a.city.report?.copy(finds = finds.map { it.kind })),
         )
+    }
+
+    /** [a] with every prize of the weekly event that its points have reached. */
+    private fun rewarded(a: Account, now: Long): Account {
+        val (city, items) = EventRules.reward(a.city, a.items, now, ::itemId, random::nextDouble)
+        return if (city === a.city) a else a.copy(city = city, items = items)
+    }
+
+    // ------------------------------------------------------------ the race for the Ark
+
+    /** The city at [now], with everything the world has to tell it. */
+    private fun today(store: WorldStore, city: CityState, now: Long): CityState =
+        CityRules.at(city, now).copy(rules = store.meta.rules, worldMs = store.startMs, knowledge = maxOf(knowledge(store), city.era.ordinal))
+
+    /** The highest age anybody has reached. */
+    private fun knowledge(store: WorldStore): Int = store.all.maxOfOrNull { if (it.hidden) 0 else it.city.era.ordinal } ?: 0
+
+    private fun line(a: Account, now: Long, me: Boolean): RulerLine {
+        val c = CityRules.at(a.city, now)
+        val last = c.ark == SeasonRules.ARK_STAGES - 1
+        return RulerLine(a.name, c.era, c.works, c.ark, c.keepLevel, c.wave, launchMs = c.work?.endsMs?.takeIf { last } ?: 0L, me = me, ai = a.ai != null)
+    }
+
+    /** The Ark that leaves first, unless it is that of [owner]. */
+    private fun launch(store: WorldStore, owner: String): RulerLine? {
+        val a = store.all.filter { it.city.ark == SeasonRules.ARK_STAGES - 1 && it.city.work != null && !it.hidden }.minByOrNull { it.city.work!!.endsMs }
+        return a?.takeIf { it.owner != owner }?.let { line(it, clock(), false) }
+    }
+
+    internal fun season(owner: String, worldId: String, reply: (NetMsg) -> Unit) = later(reply, { SeasonView(worldId) }) { season(owner, worldId) }
+
+    internal fun season(owner: String, worldId: String): SeasonView {
+        val store = stores[worldId] ?: return SeasonView(worldId)
+        val now = clock()
+        val all = ranking(store).filter { !it.hidden && present(it, now) }
+        val rank = all.indexOfFirst { it.owner == owner }
+        val shown = all.take(10) + listOfNotNull(all.getOrNull(rank)?.takeIf { rank >= 10 })
+        return SeasonView(worldId, shown.map { line(it, now, it.owner == owner) }, rank + 1, all.size)
+    }
+
+    /** Ends the world of the first player whose Ark has left. On the worker. */
+    private fun launches(store: WorldStore) {
+        val now = clock()
+        if (!store.meta.rules.autoEnd) return
+        val gone = store.all.any { a ->
+            a.ai == null && !a.hidden && (a.city.ark >= SeasonRules.ARK_STAGES ||
+                a.city.ark == SeasonRules.ARK_STAGES - 1 && a.city.work?.let { it.endsMs <= now } == true && CityRules.at(a.city, now).ark >= SeasonRules.ARK_STAGES)
+        }
+        if (!gone) return
+        val finale = chronicle(store)
+        close(store, finale)
+        ended(store.id, finale)
     }
 
     internal fun market(owner: String, worldId: String, reply: (NetMsg) -> Unit) = later(reply, { MarketView(worldId) }) { market(owner, worldId) }
@@ -253,7 +312,7 @@ class WorldService internal constructor(private val directory: Path?, private va
     internal fun targets(owner: String, worldId: String): TargetsList {
         val store = stores[worldId] ?: return TargetsList(worldId, 0, emptyList())
         val now = clock()
-        val me = store.account(owner)?.let { CityRules.at(it.city, now).copy(rules = store.meta.rules) } ?: return TargetsList(worldId, 0, emptyList())
+        val me = store.account(owner)?.let { today(store, it.city, now) } ?: return TargetsList(worldId, 0, emptyList())
         val mine = SiegeRules.strength(me)
         if (store.meta.phase != WorldPhase.OPEN || !me.rules.sieges) return TargetsList(worldId, mine, emptyList())
         val busy = besieged(store, now)
@@ -311,7 +370,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             var items = me.items
             if (booty != null) items = ItemRules.received(out.city, items, booty)
             if (prize != null) items = ItemRules.received(out.city, items, Item(itemId(), prize.kind, ItemSource.WON, now))
-            out = out.copy(items = items)
+            out = rewarded(out.copy(items = items), now)
             // A stall or an offer that lost its jewel is over.
             val hit = market.tidy(store, other.copy(city = result.to, items = if (booty == null) other.items else other.items.filter { it.id != booty.id }), now)
             store.commit(out, hit)
@@ -339,7 +398,7 @@ class WorldService internal constructor(private val directory: Path?, private va
      */
     internal fun live(budgetMs: Long) {
         val until = System.nanoTime() + budgetMs * 1_000_000
-        ask { for (s in stores.values.toList()) if (awake(s)) populate(s, clock()) }
+        ask { for (s in stores.values.toList()) if (awake(s)) { launches(s); if (awake(s)) populate(s, clock()) } }
         while (System.nanoTime() < until) {
             val (store, due) = ask {
                 val now = clock()
@@ -367,7 +426,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             val level = rules.level ?: AiLevel.entries[random.nextInt(AiLevel.entries.size)]
             val born = maxOf(store.startMs, now - rules.headStartDays * WorldTime.DAY_MS)
             // Nobody has to wait a week before an AI can be attacked.
-            val city = CityRules.newCity(newSeed(), born, store.meta.rules, store.startMs).copy(shieldMs = 0)
+            val city = CityRules.newCity(newSeed(), born, store.meta.rules, store.startMs, knowledge(store)).copy(shieldMs = 0)
             store.commit(Account(ruler.id(), ruler.name(store.all.mapTo(HashSet()) { it.name }), city, ai = AiMind(level, born + random.nextInt(600_000))))
         } else if (ais.size > wanted) {
             val busy = besieged(store, now)
@@ -378,21 +437,20 @@ class WorldService internal constructor(private val directory: Path?, private va
     private fun visit(store: WorldStore, a: Account) {
         val mind = a.ai ?: return
         val now = clock()
-        val rules = store.meta.rules
         val sieges = store.meta.ai.sieges
         // While a new AI catches up, or after the server was off, its clock runs behind.
         val time = maxOf(mind.nextMs, a.city.updatedMs)
         val next = ruler.next(mind.level, a.owner, time)
         try {
             val day = WorldTime.day(store.startMs, time)
-            var city = CityRules.at(a.city, time).copy(rules = rules)
+            var city = ask { today(store, a.city, time) }
             if (city.deeds.lastDay != day) city = city.copy(deeds = city.deeds.copy(lastDay = day, daysActive = city.deeds.daysActive + 1))
             // What was left of a battle when the server stopped.
             city = city.copy(raid = null, siege = null)
             val visit = ruler.visit(city, mind.level)
             var out = a.copy(city = visit.city)
             for (battle in visit.battles) out = searched(out, battle, time)
-            out = ruler.treasures(out, mind.level, time, ::itemId).copy(ai = mind.copy(nextMs = next))
+            out = ruler.treasures(rewarded(out, time), mind.level, time, ::itemId).copy(ai = mind.copy(nextMs = next))
             val done = ask {
                 put(store, a, out).also { if (it && next > now) runCatching { market.visit(store, a.owner, mind.level, clock(), random::nextDouble) }.onFailure { e -> System.err.println("AI ruler ${a.name} on the market: $e") } }
             }
@@ -413,7 +471,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             val opened = ask {
                 val now = clock()
                 val me = store.account(owner)?.takeIf { it.ai != null && it.city.siege == null && awake(store) } ?: return@ask null
-                runCatching { openSiege(store, me.copy(city = CityRules.at(me.city, now).copy(rules = store.meta.rules)), CityOrder.OpenSiege(ruler.id(), t.ref), now) }.getOrNull()
+                runCatching { openSiege(store, me.copy(city = today(store, me.city, now)), CityOrder.OpenSiege(ruler.id(), t.ref), now) }.getOrNull()
             } ?: continue
             val siege = opened.city.siege ?: return
             val battle = ruler.attack(siege.fort, siege.army, level)
@@ -464,7 +522,7 @@ class WorldService internal constructor(private val directory: Path?, private va
     private fun ranking(store: WorldStore): List<Account> {
         val now = clock()
         return store.all.map { it.copy(city = CityRules.at(it.city, now)) }.sortedWith(
-            compareBy<Account> { it.hidden }.thenByDescending { it.city.era.ordinal }.thenByDescending { it.city.keepLevel }
+            compareBy<Account> { it.hidden }.thenByDescending { SeasonRules.progress(it.city) }.thenByDescending { it.city.keepLevel }
                 .thenByDescending { it.city.wave }.thenByDescending { a -> a.city.structures.sumOf { it.level } }.thenBy { it.owner },
         )
     }
@@ -519,7 +577,7 @@ class WorldService internal constructor(private val directory: Path?, private va
     private fun applyRules(store: WorldStore, rules: WorldRules) {
         // In portions: a line of the journal should stay readable. A phone corrects a city that was missed.
         val now = clock()
-        for (some in store.all.toList().chunked(100)) store.commit(some.map { it.copy(city = CityRules.at(it.city, now).copy(rules = rules)) })
+        for (some in store.all.toList().chunked(100)) store.commit(some.map { it.copy(city = CityRules.at(it.city, now).copy(rules = rules, worldMs = store.startMs)) })
     }
 
     private fun look(store: WorldStore, account: Account): CityView = store.meta.let { m ->
@@ -528,6 +586,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         CityView(
             store.id, now, m.startMs, CityRules.at(a.city, now), a.items, worldName = m.name, phase = m.phase, message = m.message,
             finale = m.finale, finaleCity = m.finaleCity, offers = market.waiting(store, a), trade = a.trades.firstOrNull(),
+            launch = launch(store, account.owner),
         )
     }
 
@@ -541,7 +600,7 @@ class WorldService internal constructor(private val directory: Path?, private va
 
     private fun edit(store: WorldStore, owner: String, calm: Boolean, change: (Account) -> Account): Edit {
         val account = store.account(owner) ?: throw Refusal("This player has no city there")
-        val before = account.copy(city = CityRules.at(account.city, clock()).copy(rules = store.meta.rules))
+        val before = account.copy(city = today(store, account.city, clock()))
         if (calm && before.city.siege != null) throw Refusal("${account.name} is attacking ${before.city.siege?.name} right now. Try again in a few minutes.")
         if (calm && before.city.raid != null) throw Refusal("${account.name} is fighting a raid right now. Try again when it is over, or end the raid first.")
         // An older city may come back (see the log) after its skin was given away.
@@ -557,7 +616,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         val store = store(worldId)
         val now = clock()
         for (some in store.all.toList().chunked(100)) {
-            val changed = some.map { change(it.copy(city = CityRules.at(it.city, now).copy(rules = store.meta.rules))) }
+            val changed = some.map { change(it.copy(city = today(store, it.city, now))) }
             store.commit(changed)
             for (a in changed) if (a.city.raid == null && a.city.siege == null) push(a.owner, look(store, a))
         }
@@ -570,7 +629,7 @@ class WorldService internal constructor(private val directory: Path?, private va
     internal fun fresh(worldId: String, a: Account): Account = store(worldId).let { s ->
         val now = a.city.updatedMs
         a.copy(
-            city = CityRules.newCity(newSeed(), now, s.meta.rules, s.startMs).copy(deeds = CityDeeds(joinedMs = now)).let { if (a.ai != null) it.copy(shieldMs = 0) else it },
+            city = CityRules.newCity(newSeed(), now, s.meta.rules, s.startMs, knowledge(s)).copy(deeds = CityDeeds(joinedMs = now)).let { if (a.ai != null) it.copy(shieldMs = 0) else it },
             items = emptyList(), stalls = emptyList(), bids = emptyList(), trades = emptyList(), suspicious = 0,
         )
     }
@@ -603,27 +662,27 @@ class WorldService internal constructor(private val directory: Path?, private va
     private fun contenders(store: WorldStore): List<Account> = ranking(store).filter { !it.hidden }.let { all -> all.filter { it.ai == null }.ifEmpty { all } }
 
     /** What the last page would say if the season ended now. */
-    internal fun finalePreview(worldId: String): SeasonFinale = ask {
-        val store = store(worldId)
-        store.meta.finale ?: run {
-            val best = contenders(store)
-            val days = WorldTime.day(store.startMs, clock())
-            SeasonFinale(
-                store.meta.name, days, store.size,
-                SeasonStory.heroes(store.meta.name, days, best.take(3).map { it.city.heroRecord(it.name, store.startMs) }),
-                best.drop(3).take(7).map { it.name },
-            )
-        }
+    internal fun finalePreview(worldId: String): SeasonFinale = ask { chronicle(store(worldId)) }
+
+    private fun chronicle(store: WorldStore): SeasonFinale = store.meta.finale ?: run {
+        val best = contenders(store)
+        val days = WorldTime.day(store.startMs, clock())
+        SeasonFinale(
+            store.meta.name, days, store.size,
+            SeasonStory.heroes(store.meta.name, days, best.take(3).map { it.city.heroRecord(it.name, store.startMs) }),
+            best.drop(3).take(7).map { it.name },
+        )
     }
 
     /** Ends the season: the cities stand still, and every phone shows the launch of the Ark and [finale]. */
-    internal fun end(worldId: String, finale: SeasonFinale): Unit = ask {
-        val store = store(worldId)
+    internal fun end(worldId: String, finale: SeasonFinale): Unit = ask { close(store(worldId), finale) }
+
+    private fun close(store: WorldStore, finale: SeasonFinale) {
         if (store.meta.phase == WorldPhase.ENDED) throw Refusal("This season is already over")
         val best = contenders(store).firstOrNull() ?: throw Refusal("Nobody lives in this world yet")
         val now = clock()
         for (some in store.all.toList().chunked(100)) store.commit(some.map { it.copy(city = CityRules.at(it.city, now)) })
-        val stage = best.city.copy(era = Era.CYBERPUNK, raid = null, siege = null, log = emptyList(), report = null, jobs = emptyList())
+        val stage = best.city.copy(era = Era.CYBERPUNK, raid = null, siege = null, log = emptyList(), report = null, jobs = emptyList(), work = null)
         store.commit(emptyList(), newMeta = store.meta.copy(phase = WorldPhase.ENDED, endedMs = now, finale = finale, finaleCity = stage))
         for (a in store.all) push(a.owner, look(store, a))
     }
@@ -636,9 +695,13 @@ class WorldService internal constructor(private val directory: Path?, private va
         val away = now - store.meta.endedMs
         for (some in store.all.toList().chunked(100)) store.commit(some.map { a ->
             val c = a.city
-            a.copy(city = c.copy(updatedMs = maxOf(now, c.updatedMs), raid = null, siege = null, shieldMs = if (c.shieldMs == 0L) 0L else c.shieldMs + away, jobs = c.jobs.map { it.copy(startMs = it.startMs + away, endsMs = it.endsMs + away) }))
+            a.copy(city = c.copy(updatedMs = maxOf(now, c.updatedMs), raid = null, siege = null, shieldMs = if (c.shieldMs == 0L) 0L else c.shieldMs + away, jobs = c.jobs.map { it.copy(startMs = it.startMs + away, endsMs = it.endsMs + away) },
+                work = c.work?.let { it.copy(startMs = it.startMs + away, endsMs = it.endsMs + away) }))
         })
-        store.commit(emptyList(), newMeta = store.meta.copy(phase = WorldPhase.OPEN, endedMs = 0, finale = null, finaleCity = null))
+        // An Ark that has already left would end the season again at once.
+        val left = store.all.any { it.ai == null && it.city.ark >= SeasonRules.ARK_STAGES }
+        val rules = store.meta.rules.let { if (left) it.copy(autoEnd = false) else it }
+        store.commit(emptyList(), newMeta = store.meta.copy(phase = WorldPhase.OPEN, endedMs = 0, finale = null, finaleCity = null, rules = rules))
     }
 
     // ------------------------------------------------------------ archive

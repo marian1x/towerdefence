@@ -65,6 +65,8 @@ data class SiegeEntry(
     /** Kind of the jewel that was stolen from the defender, and of the artifact the attacker won. */
     val stolen: String? = null,
     val prize: String? = null,
+    /** How far the building of the defender's Ark was thrown back. */
+    val delayMs: Long = 0,
 )
 
 /** What the attacker can do during a siege. */
@@ -193,7 +195,7 @@ object SiegeRules {
         }
         sum += city.troops.sumOf { Content.unit(it.defId).power.toDouble() }.toFloat() * 0.6f * ItemRules.armyMult(city.armor)
         sum += 6f * city.keepGem + 25f * city.keepArchers + 35f * city.keepCannons
-        return (sum * city.era.towerDmgMult).toInt()
+        return (sum * city.era.towerDmgMult * SeasonRules.strength(city)).toInt()
     }
 
     /** Peasants who follow a ruler into a siege without pay. */
@@ -203,7 +205,9 @@ object SiegeRules {
     fun army(city: CityState): SiegeArmy {
         val towers = city.structures.filter { it.defId != "wall" && Content.isTower(it.defId) && city.jobAt(it.x, it.y)?.isSite != true }
         val smiths = if (towers.isEmpty()) 1f else towers.sumOf { it.level }.toFloat() / towers.size
-        val might = (1.9f + 0.75f * (city.keepLevel - 1)) * (1f + 0.55f * (smiths - 1f)) * city.era.troopPowerMult * ItemRules.armyMult(city.armor)
+        // Beyond level 5 a Keep only gives room for a few more towers, so the attackers grow slowly as well.
+        val keep = 0.75f * (minOf(city.keepLevel, 5) - 1) + 0.25f * (city.keepLevel - 5).coerceAtLeast(0)
+        val might = (1.9f + keep) * (1f + 0.55f * (smiths - 1f)) * city.era.troopPowerMult * SeasonRules.strength(city) * ItemRules.armyMult(city.armor)
         return SiegeArmy(city.troops.map { it.copy() }, levies(city.keepLevel), might)
     }
 
@@ -213,6 +217,7 @@ object SiegeRules {
         structures = city.structures.filter { city.jobAt(it.x, it.y)?.isSite != true },
         troops = city.troops.map { it.copy(hp = Content.unit(it.defId).hp) }, rules = city.rules,
         armor = city.armor, keepGem = city.keepGem, keepArchers = city.keepArchers, keepCannons = city.keepCannons, keepSkin = city.keepSkin,
+        works = city.works, ark = city.ark,
     )
 
     /** What a siege takes from the store if the Keep falls completely. */
@@ -286,12 +291,16 @@ object SiegeRules {
         val offer = loot(to)
         fun part(promised: Int, there: Int) = (minOf(promised, there).toLong() * damage / 100).toInt()
         val taken = Cost(part(s.loot.gold, offer.gold), part(s.loot.wood, offer.wood), part(s.loot.stone, offer.stone))
-        val coins = if (!won) 0 else (10 + 5 * s.fort.keepLevel) * (if (damage == 100) 2 else 1) * from.rules.raidCoins / 100
+        val event = EventRules.at(from, s.startMs)
+        val games = event == EventKind.WAR_GAMES
+        val coins = if (!won) 0 else (10 + 5 * s.fort.keepLevel) * (if (damage == 100) 2 else 1) * (if (games) 3 else 1) * from.rules.raidCoins / 100
+        val delay = if (won) SeasonRules.setback(to, damage) else 0L
         val thanks = if (won) 0 else 5 * to.keepLevel * to.rules.raidCoins / 100
         val survivors = battle.survivors()
         val lost = from.troops.size - survivors.size
-        val entry = SiegeEntry(s.id, now, s.ref, s.name, attack = true, won = won, damage = damage, loot = taken, coins = coins, soldiersLost = lost, ai = s.ai, stolen = stolen, prize = prize)
-        val home = CityRules.grant(begin(from), taken.gold, taken.wood, taken.stone, coins.toLong())
+        val entry = SiegeEntry(s.id, now, s.ref, s.name, attack = true, won = won, damage = damage, loot = taken, coins = coins, soldiersLost = lost, ai = s.ai, stolen = stolen, prize = prize, delayMs = delay)
+        val scored = EventRules.scored(from, if (!won) 0 else EventRules.SIEGE * (if (games) 2 else 1), s.startMs)
+        val home = CityRules.grant(begin(scored), taken.gold, taken.wood, taken.stone, coins.toLong())
         val attacker = home.copy(
             siege = null, troops = survivors, log = noted(home.log, entry),
             deeds = from.deeds.copy(
@@ -302,10 +311,10 @@ object SiegeRules {
         val rest = CityRules.grant(to, -taken.gold, -taken.wood, -taken.stone, thanks.toLong())
         val calm = to.rules.shieldHours * CityRules.HOUR_MS / (if (won) 1 else 4)
         val defender = rest.copy(
-            shieldMs = maxOf(to.shieldMs, now + calm),
+            shieldMs = maxOf(to.shieldMs, now + calm), work = to.work?.let { it.copy(endsMs = it.endsMs + delay) },
             log = noted(rest.log, SiegeEntry(
                 s.id, now, fromRef, fromName, attack = false, won = won, damage = damage, loot = taken, coins = thanks, soldiersLost = lost,
-                revenge = true, ai = fromAi, stolen = stolen,
+                revenge = true, ai = fromAi, stolen = stolen, delayMs = delay,
             )),
             deeds = to.deeds.copy(defended = to.deeds.defended + (if (won) 0 else 1), sacked = to.deeds.sacked + (if (won) 1 else 0)),
         )

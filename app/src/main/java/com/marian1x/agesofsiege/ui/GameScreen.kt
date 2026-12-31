@@ -190,6 +190,7 @@ fun GameScreen(c: GameController) {
             Overlay.CITY_SIEGES -> CitySiegesDialog(c)
             Overlay.CITY_TREASURY -> TreasuryDialog(c)
             Overlay.CITY_MARKET -> MarketDialog(c)
+            Overlay.CITY_SEASON -> SeasonDialog(c)
             Overlay.NONE -> Unit
         }
         if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro) {
@@ -551,7 +552,7 @@ private fun Hud(c: GameController) {
         // Top-center compact wave banner + boss bar + FTUE tutorial prompt + wave start notice.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             val siege = hud.siege
-            if (c.city?.calm == true) CityBanner(c) else if (siege != null) SiegeBanner(c, siege) else WaveBanner(c, Modifier)
+            if (c.city?.calm == true) CityBanner(c, Modifier.padding(start = 110.dp)) else if (siege != null) SiegeBanner(c, siege) else WaveBanner(c, Modifier)
             if (hud.spoils.isNotEmpty()) SpoilsStrip(hud.spoils, Modifier.padding(top = 3.dp).widthIn(max = 330.dp))
             BossBar(c, Modifier.padding(top = 4.dp))
             hud.tutorialStep?.let { step ->
@@ -590,6 +591,10 @@ private fun Hud(c: GameController) {
             if (city != null) {
                 if (city.calm) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        city.city?.let { now ->
+                            val ready = now.work == null && com.marian1x.agesofsiege.core.SeasonRules.next(now)?.let { com.marian1x.agesofsiege.core.SeasonRules.refusal(now, it) == null } == true
+                            NavButton(if (now.era == Era.CYBERPUNK) "ARK ${now.ark}/5" else now.era.shortLabel.uppercase(), icon = GameIcon.STAR, highlight = ready) { c.openSeason() }
+                        }
                         NavButton("KEEP · LV.${city.city?.keepLevel ?: 1}", icon = GameIcon.CASTLE) { c.openKeep() }
                         NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SHIELD) { hud.overlay = Overlay.ARMY }
                     }
@@ -768,6 +773,9 @@ private fun WaveNoticeBanner(notice: WaveBannerNotice, onDismiss: () -> Unit, mo
 
 enum class ResourceKind { GOLD, WOOD, STONE }
 
+/** 9999, then 12.3k: the stores of the late ages must not push the raid off the screen. */
+internal fun shortNumber(n: Int): String = if (n < 10_000) "$n" else if (n < 100_000) "${n / 1000}.${n % 1000 / 100}k" else "${n / 1000}k"
+
 @Composable
 private fun ResourceChip(kind: ResourceKind, amount: Int, pulse: Int = 0) {
     val bounce = remember { Animatable(1f) }
@@ -778,7 +786,7 @@ private fun ResourceChip(kind: ResourceKind, amount: Int, pulse: Int = 0) {
     }
     Box(contentAlignment = Alignment.CenterStart) {
         Box(Modifier.padding(start = 13.dp).tray(PanelCardBg, 11.dp, rim = PanelBorderSoft).padding(start = 20.dp, end = 11.dp, top = 5.dp, bottom = 5.dp)) {
-            GameText("$amount", color = if (kind == ResourceKind.GOLD) GoldLight else Color.White, fontFamily = GameFont, fontSize = 17.sp)
+            GameText(shortNumber(amount), color = if (kind == ResourceKind.GOLD) GoldLight else Color.White, fontFamily = GameFont, fontSize = 17.sp)
         }
         ResourceIcon(kind, Modifier.size(30.dp).scale(bounce.value))
     }

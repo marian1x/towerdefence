@@ -24,6 +24,8 @@ data class HeroRecord(
     /** Name of the tower with the most kills. */
     val champion: String? = null,
     val championKills: Int = 0,
+    /** The last age, or the stage of the Ark. */
+    val reached: String? = null,
 )
 
 @Serializable
@@ -192,6 +194,7 @@ object SeasonStory {
 
     private fun facts(r: HeroRecord): List<StoryFact> = buildList {
         fun add(label: String, value: Int) { if (value > 0) add(StoryFact(label, number(value))) }
+        r.reached?.let { add(StoryFact("Reached", it)) }
         add("Raids won", r.raidsWon)
         add("Best streak", r.bestStreak)
         add("Raiders stopped", r.kills)

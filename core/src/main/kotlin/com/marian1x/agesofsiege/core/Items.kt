@@ -186,17 +186,23 @@ object ItemRules {
         return Artifact.entries.first { n -= weight(it); n < 0 }
     }
 
+    /** Prizes of an event. A diamond can't be won there. */
+    internal fun anyJewel(roll: () -> Double): Jewel = jewel(roll).let { if (it == Jewel.DIAMOND) Jewel.RUBY else it }
+    internal fun anyArtifact(roll: () -> Double): Artifact = Artifact.entries.let { it[(roll() * it.size).toInt().coerceAtMost(it.size - 1)] }
+
     /**
      * What fallen raiders leave behind. A raid that was won for the first time ([first]) pays far better than a
      * hunt or a lost raid, which can be repeated as often as one likes. [roll] gives numbers from 0 to 1.
      */
-    fun finds(kills: List<Kill>, first: Boolean, luck: Int, roll: () -> Double): List<Find> {
+    fun finds(kills: List<Kill>, first: Boolean, luck: Int, event: EventKind? = null, roll: () -> Double): List<Find> {
         if (luck <= 0) return emptyList()
         val out = ArrayList<Find>()
         for (k in kills) {
-            fun hit(oneIn: Int) = roll() * oneIn * 100 < luck
+            val boss = Content.enemy(k.defId).boss
+            val better = if (event == EventKind.JEWEL_RAIN) 3 else if (event == EventKind.BLOOD_MOON && boss) 4 else 1
+            fun hit(oneIn: Int) = roll() * oneIn * 100 < luck * better
             fun drop(kind: String) { out += Find(kind, k.x.coerceIn(0.6f, BaseGame.WIDTH - 0.6f), k.y.coerceIn(0.6f, BaseGame.HEIGHT - 0.6f)) }
-            if (Content.enemy(k.defId).boss) {
+            if (boss) {
                 if (hit(if (first) WARLORD_JEWEL_ONE_IN else HUNTED_WARLORD_ONE_IN)) drop(jewel(roll).kind)
                 if (hit(if (first) WARLORD_ARTIFACT_ONE_IN else HUNTED_WARLORD_ONE_IN)) drop(artifact(roll) { it.fromWarlord }.kind)
             } else if (hit(if (first) RAIDER_ONE_IN else HUNTED_ONE_IN)) drop(jewel(roll).kind)

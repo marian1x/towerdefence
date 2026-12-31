@@ -23,6 +23,9 @@ import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.MarketRead
 import com.marian1x.agesofsiege.core.MarketRules
 import com.marian1x.agesofsiege.core.MarketView
+import com.marian1x.agesofsiege.core.RulerLine
+import com.marian1x.agesofsiege.core.SeasonRead
+import com.marian1x.agesofsiege.core.SeasonView
 import com.marian1x.agesofsiege.core.SiegeAction
 import com.marian1x.agesofsiege.core.SiegeBattle
 import com.marian1x.agesofsiege.core.SiegeEntry
@@ -61,6 +64,12 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         private set
     /** Offers on the market that wait for this ruler's word. */
     var offers by mutableIntStateOf(0)
+        private set
+    /** The race for the Ark, or null until the server has told. */
+    var season by mutableStateOf<SeasonView?>(null)
+        private set
+    /** Another ruler whose Ark is about to leave. */
+    var launch by mutableStateOf<RulerLine?>(null)
         private set
     private var lastTrade: Trade? = null
     /** The worlds to choose from, or null until the server has listed them. */
@@ -120,6 +129,8 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     val shieldLeft: Long get() = ((city?.shieldMs ?: 0L) - nowMs).coerceAtLeast(0L)
 
     private val pending = LinkedHashMap<String, CityOrder>()
+    /** The event as the server told it last. */
+    private var city0: com.marian1x.agesofsiege.core.EventScore? = null
     private var clockOffset = 0L
     private var retryAt = 0L
     private var siegeId: String? = null
@@ -187,6 +198,8 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         forging = false
         market = null
         offers = 0
+        season = null
+        launch = null
         raid = null
         report = null
         dropSiege()
@@ -264,6 +277,12 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         city = shown
         items = view.items
         offers = view.offers
+        val rival = view.launch
+        if (rival != null && rival.name != launch?.name) c.cityLaunchNear(rival, view.nowMs)
+        launch = rival
+        val old = city0
+        if (!first && old != null && shown.fest.prizes.size > (if (old.week == shown.fest.week) old.prizes.size else 0)) c.cityPrize(shown.fest.prizes.last(), shown.event)
+        city0 = shown.fest
         val trade = view.trade
         if (!first && trade != null && trade != lastTrade) c.cityTraded(trade, order != null)
         lastTrade = trade
@@ -329,7 +348,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         }
         val after = CityRules.at(before, nowMs)
         city = after
-        if (after.jobs != before.jobs) c.showCity(after, announce = true)
+        if (after.jobs != before.jobs || after.work != before.work) c.showCity(after, announce = true)
     }
 
     /** An order for the calm city: checked and shown at once, confirmed by the server a moment later. */
@@ -392,6 +411,15 @@ class CityPlay(private val c: GameController, private val session: PartySession)
 
     fun onMarket(view: MarketView) {
         if (view.worldId == worldId) market = view
+    }
+
+    fun refreshSeason() {
+        val world = worldId ?: return
+        if (session.online) session.sendCity(SeasonRead(world))
+    }
+
+    fun onSeason(view: SeasonView) {
+        if (view.worldId == worldId) season = view
     }
 
     /** What still lies on the battlefield. */

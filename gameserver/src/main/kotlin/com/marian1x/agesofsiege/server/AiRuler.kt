@@ -17,11 +17,13 @@ import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.Jewel
 import com.marian1x.agesofsiege.core.KeepSkin
 import com.marian1x.agesofsiege.core.KeepWork
+import com.marian1x.agesofsiege.core.SeasonRules
 import com.marian1x.agesofsiege.core.SiegeAction
 import com.marian1x.agesofsiege.core.SiegeArmy
 import com.marian1x.agesofsiege.core.SiegeBattle
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.TowerSpecialization
+import com.marian1x.agesofsiege.core.WorldTime
 import kotlinx.serialization.Serializable
 import java.util.Random
 import kotlin.math.hypot
@@ -122,11 +124,13 @@ internal class AiRuler(private val random: Random) {
             val jewel = Jewel.of(item.kind) ?: continue
             place(city, jewel, item, level)?.let(::act)
         }
-        for (work in KeepWork.entries) if (ItemRules.refusal(work, city, items) == null) act(CityOrder.ArmKeep(work))
+        // Coins for the next great work come first.
+        val kept = SeasonRules.next(city)?.coins ?: 0
+        for (work in KeepWork.entries) if (ItemRules.refusal(work, city, items) == null && city.coins - (work.cost(city.weapons(work) + 1)?.coins ?: 0) >= kept) act(CityOrder.ArmKeep(work))
         if (city.keepSkin == null) {
             // Vain, but not reckless.
             items.firstOrNull { KeepSkin.of(it.kind) != null && it.place == ItemPlace.BAG }?.let { act(CityOrder.WearSkin(it.id)) }
-                ?: KeepSkin.entries.firstOrNull { ItemRules.refusal(it, city, items) == null && city.coins >= it.coins * 3 / 2 }?.let { act(CityOrder.GetSkin(it.kind)) }
+                ?: KeepSkin.entries.firstOrNull { ItemRules.refusal(it, city, items) == null && city.coins >= it.coins * 3 / 2 + kept }?.let { act(CityOrder.GetSkin(it.kind)) }
         }
         return a.copy(city = city, items = items)
     }
@@ -167,13 +171,22 @@ internal class AiRuler(private val random: Random) {
                 !Content.tower(it.defId).isSupport && city.jobAt(it.x, it.y) == null
         }?.let { return CityOrder.Specialize(it.x, it.y, if (level == AiLevel.EASY) TowerSpecialization.entries[random.nextInt(3)] else doctrine(it.defId)) }
 
+        // The Ark of a ruler nobody plays never leaves: the last stage is for real players.
+        val step = SeasonRules.next(city)?.takeIf { city.work == null && !(it.ark && it.number == it.of) }
+        if (step != null) {
+            if (SeasonRules.refusal(city, step) == null) return CityOrder.BeginWork
+            val ready = city.keepLevel >= step.keepLevel && city.wave > step.raids && city.coins >= step.coins
+            // Everything else waits until the scholars are paid; a careless ruler thinks of that every third day only.
+            if (ready && (level != AiLevel.EASY || city.updatedMs / WorldTime.DAY_MS % 3 == 0L)) return null
+        }
+
         if (city.jobs.size < city.rules.builders) {
             val missing = missing(city, level)
             for (defId in missing.take(if (level == AiLevel.EASY) 1 else 3)) {
                 val cost = if (Content.isTower(defId)) Content.tower(defId).cost else Content.building(defId).cost
                 if (can(cost)) spot(city, defId, level)?.let { return CityOrder.Build(defId, it.first, it.second) }
             }
-            val keepCost = CityRules.keepCost(city.keepLevel)
+            val keepCost = CityRules.keepCost(city)
             val grown = missing.isEmpty() || buildings.size >= CityRules.maxBuildings(city.keepLevel) - 2
             var saving = false
             if (keepCost != null && city.keepJob == null && grown) {

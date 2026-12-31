@@ -112,9 +112,10 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
 
     /** Shows a city of an online world. The server owns it, so this campaign is never stepped or saved. */
     fun showCity(city: CityState, announce: Boolean) {
-        evolution = EvolutionState(era = city.era, keepLevel = city.keepLevel)
+        evolution = EvolutionState(era = city.era, keepLevel = city.keepLevel, arkStage = city.ark)
         base.sync(city.toSave(), announce)
         applyModifiers()
+        base.applyEvolution(city.era, SeasonRules.strength(city))
         base.upgradeKeep(city.keepLevel, ItemRules.keepHealth(city.keepGem))
         base.equip(city)
     }

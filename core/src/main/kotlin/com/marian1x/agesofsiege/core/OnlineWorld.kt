@@ -48,6 +48,12 @@ data class WorldRules(
     val marketFee: Int = 5,
     /** A new ruler may trade after this many days, so nobody can fill one city from many others. */
     val marketDays: Int = 3,
+    /** Speed of the great works and of the Ark, on top of [buildSpeed]. */
+    val research: Int = 100,
+    /** An event at the end of every week, see [EventRules]. */
+    val events: Boolean = true,
+    /** The season ends by itself when the Ark of a player leaves. */
+    val autoEnd: Boolean = true,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -58,6 +64,7 @@ data class WorldRules(
         sieges, shieldDays.coerceIn(0, 365), shieldHours.coerceIn(0, 720), siegeLoot.coerceIn(0, 50),
         jewels.coerceIn(0, 100_000), theft.coerceIn(0, 100),
         market, marketFee.coerceIn(0, 50), marketDays.coerceIn(0, 365),
+        research.coerceIn(10, 100_000), events, autoEnd,
     )
 }
 
@@ -124,6 +131,7 @@ fun CityState.heroRecord(name: String, worldStartMs: Long): HeroRecord {
         soldiersTrained = maxOf(deeds.soldiersTrained, troops.size), soldiersLost = deeds.soldiersLost,
         wallsLost = deeds.wallsLost, goldLooted = deeds.goldLooted, closestCall = deeds.closestCall,
         champion = best?.let { EvolutionContent.structureName(era, it.defId) }, championKills = best?.kills ?: 0,
+        reached = if (ark > 0) "Ark, stage $ark of ${SeasonRules.ARK_STAGES}" else era.label.takeIf { era != Era.MEDIEVAL },
     )
 }
 

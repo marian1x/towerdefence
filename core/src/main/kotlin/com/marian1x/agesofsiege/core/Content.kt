@@ -618,8 +618,12 @@ object Content {
 
     fun waveHpScale(wave: Int): Float {
         val n = (wave - 1).toFloat()
-        return 1f + 0.14f * n + 0.012f * n * n
+        val crowd = if (wave > BIGGEST_CROWD) wave.toFloat() / BIGGEST_CROWD else 1f
+        return (1f + 0.14f * n + 0.012f * n * n) * crowd
     }
+
+    /** From this wave on no more raiders come, but stronger ones: nobody wants to wait ten minutes for a battle. */
+    private const val BIGGEST_CROWD = 40
 
     fun waveReward(wave: Int) = 25 + 6 * wave
 
@@ -629,10 +633,11 @@ object Content {
     /** Deterministic wave composition. */
     fun waveComposition(wave: Int): List<Pair<String, Int>> {
         val list = mutableListOf<Pair<String, Int>>()
-        list += "raider" to (5 + 2 * wave)
-        if (wave >= 4) list += "outrider" to (wave - 2)
-        if (wave >= 3) list += "brute" to ((wave - 1) / 2)
-        if (wave % 5 == 0) list += "warlord" to (wave / 5)
+        val n = minOf(wave, BIGGEST_CROWD)
+        list += "raider" to (5 + 2 * n)
+        if (wave >= 4) list += "outrider" to (n - 2)
+        if (wave >= 3) list += "brute" to ((n - 1) / 2)
+        if (wave % 5 == 0) list += "warlord" to (n / 5)
         return list
     }
 

@@ -270,6 +270,7 @@ private fun outcome(e: SiegeEntry): String {
     if (e.soldiersLost > 0 && e.attack) parts += "${e.soldiersLost} soldiers fell"
     e.stolen?.let { parts += if (e.attack) "stole a ${ItemRules.label(it)}" else "a ${ItemRules.label(it)} was stolen" }
     e.prize?.let { parts += "won a ${ItemRules.label(it)}" }
+    if (e.delayMs > 0) parts += "the Ark was thrown back by ${duration(e.delayMs)}"
     return parts.joinToString(" · ")
 }
 
@@ -282,6 +283,7 @@ internal fun SiegeReportDialog(play: CityPlay, e: SiegeEntry) {
         if (e.loot.total > 0) ReportLine(GameIcon.STAR, "Your soldiers brought home ${e.loot.gold} gold, ${e.loot.wood} wood and ${e.loot.stone} stone.", GoldLight)
         e.stolen?.let { ReportLine(GameIcon.GEM, "Your soldiers found a loose jewel: a ${ItemRules.label(it)}!", kindColor(it)) }
         e.prize?.let { ReportLine(GameIcon.GEM, "An artifact for you: ${ItemRules.label(it)}!", kindColor(it)) }
+        if (e.delayMs > 0) ReportLine(GameIcon.BOLT, "Their Ark was thrown back by ${duration(e.delayMs)}", GoldLight)
         if (e.soldiersLost > 0) ReportLine(GameIcon.SWORDS, if (e.soldiersLost == 1) "1 soldier fell" else "${e.soldiersLost} soldiers fell", Warm)
         if (!e.won && !e.broken) GameText("Break at least half of a Keep to win. Smoke over the strongest towers helps. So do better towers at home: your smiths arm your soldiers just as well.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(12.dp))

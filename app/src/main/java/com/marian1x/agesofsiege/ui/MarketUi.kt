@@ -267,7 +267,7 @@ private fun Sell(c: GameController, play: CityPlay, city: CityState, m: MarketVi
     }
     Things(mine, listOfNotNull(item?.id)) { all -> chosen = if (item?.id in all) null else mine.first { it.id == all[0] } }
     if (item == null) GameText(
-        "The market keeps ${city.rules.marketFee}% of the coins. Things on the market can still be stolen when your Keep falls.",
+        (if (MarketRules.fee(city, 100) == 0L) "The market takes no fee today. " else "The market keeps ${city.rules.marketFee}% of the coins. ") + "Things on the market can still be stolen when your Keep falls.",
         color = TextDim, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 6.dp),
     )
 }
@@ -296,7 +296,7 @@ private fun SellForm(c: GameController, play: CityPlay, city: CityState, m: Mark
         }
         if (picking) Kinds(item.kind, wants) { wants = it; picking = false }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val fee = MarketRules.fee(city.rules, amount)
+            val fee = MarketRules.fee(city, amount)
             GameText(
                 if (amount == 0L && wants == null) "Without a price, others can only make offers." else "You receive ${coins(amount - fee)} coins" + (if (wants != null) " and a ${ItemRules.label(wants!!)}" else "") + ". Others may also make offers.",
                 color = TextDim, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.weight(1f),

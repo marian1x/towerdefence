@@ -36,6 +36,7 @@ import com.marian1x.agesofsiege.core.CityReport
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Content
+import com.marian1x.agesofsiege.core.EvolutionContent
 import com.marian1x.agesofsiege.core.ForgeSpot
 import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.Jewel
@@ -62,10 +63,10 @@ internal fun duration(ms: Long): String {
     }
 }
 
-private fun nameOf(defId: String) = if (Content.isTower(defId)) Content.tower(defId).name else Content.building(defId).name
+private fun nameOf(city: CityState, defId: String) = EvolutionContent.structureName(city.era, defId)
 
 private fun jobName(city: CityState, job: CityJob): String =
-    if (job.isKeep) "Keep" else city.structures.firstOrNull { it.x == job.x && it.y == job.y }?.let { nameOf(it.defId) } ?: "Building"
+    if (job.isKeep) "Keep" else city.structures.firstOrNull { it.x == job.x && it.y == job.y }?.let { nameOf(city, it.defId) } ?: "Building"
 
 /** Before the city is on screen: connecting, choosing a world, or the reason why there is nothing to show. */
 @Composable
@@ -230,6 +231,12 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
                 }
             }
         }
+        WorkStatus(c, city, play.nowMs)
+        play.launch?.let { rival ->
+            Box(Modifier.width(172.dp).tray(PanelCardBg, 9.dp, rim = Color(0xFFF0ABFC)).clickable { c.openSeason(1) }.padding(horizontal = 9.dp, vertical = 4.dp)) {
+                GameText("${rival.name}'s Ark leaves in ${duration(rival.launchMs - play.nowMs)}", color = Color(0xFFF0ABFC), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2)
+            }
+        }
         if (!play.online) GameText("Reconnecting…", color = Color(0xFFFFB070), fontSize = 12.sp)
     }
 }
@@ -246,7 +253,7 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
     val play = c.city ?: return
     val city = play.city ?: return
     Panel(modifier, accent = Gold.copy(alpha = 0.7f), cornerRadius = 11.dp) {
-        Column(Modifier.widthIn(max = 330.dp).padding(horizontal = 10.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 300.dp).padding(horizontal = 9.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 18.dp)
                 Spacer(Modifier.width(6.dp))
@@ -272,7 +279,7 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
                             .clickable(enabled = ready) { UiSound.click(); c.startCityRaid(hunt = true) }
                             .padding(start = 9.dp, end = 9.dp, top = 3.dp, bottom = 6.dp),
                     ) {
-                        GameText("HUNT +${CityRules.huntCoins(city)}", fontFamily = GameFont, fontSize = 13.sp)
+                        GameText("HUNT", fontFamily = GameFont, fontSize = 13.sp)
                     }
                 }
             }
@@ -281,6 +288,7 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
                 c.hud.preview.joinToString(" · ") { (id, n) -> "${Content.enemy(id).name} ×$n" },
                 color = TextDim, fontSize = 10.sp, textAlign = TextAlign.Center, lineHeight = 13.sp,
             )
+            EventChip(c, city, play.nowMs)
         }
     }
 }
@@ -353,7 +361,7 @@ internal fun CityKeepDialog(c: GameController) {
     val city = play.city ?: return
     val level = city.keepLevel
     GameDialog("The Keep · level $level", width = 440, onClose = { c.hud.overlay = Overlay.NONE }) {
-        val cost = CityRules.keepCost(level)
+        val cost = CityRules.keepCost(city)
         KeepRow("Store of each resource", CityRules.storage(city), CityRules.storage(city, level + 1), cost != null)
         KeepRow("Buildings and towers", CityRules.maxBuildings(level), CityRules.maxBuildings(level + 1), cost != null)
         KeepRow("Walls", CityRules.maxWalls(level), CityRules.maxWalls(level + 1), cost != null)
@@ -366,7 +374,10 @@ internal fun CityKeepDialog(c: GameController) {
                 Spacer(Modifier.height(4.dp))
                 GameBar(progress(job, play.nowMs), Face.Gold, Modifier.fillMaxWidth(), height = 12.dp)
             }
-            cost == null -> GameText("The Keep is at its highest level.", color = GoldLight, fontSize = 14.sp)
+            cost == null -> GameText(
+                if (level >= CityRules.MAX_KEEP) "The Keep is at its highest level." else "Level $level is the limit of the ${city.era.label}. The next age allows two more.",
+                color = GoldLight, fontSize = 14.sp, lineHeight = 18.sp,
+            )
             else -> {
                 val have = city.resources
                 val enough = have.gold >= cost.gold && have.wood >= cost.wood && have.stone >= cost.stone

@@ -69,6 +69,8 @@ object MarketRules {
     const val BOOK = 30
 
     /** What the market keeps of [coins]. */
+    /** The fee at this moment: the Grand Market is free. */
+    fun fee(city: CityState, coins: Long): Long = if (city.event == EventKind.GRAND_MARKET) 0 else fee(city.rules, coins)
     fun fee(rules: WorldRules, coins: Long): Long =
         if (coins <= 0 || rules.marketFee <= 0) 0 else (coins * rules.marketFee / 100).coerceAtLeast(1)
 

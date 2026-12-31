@@ -175,7 +175,7 @@ enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
     BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP, CITY_SIEGES,
-    CITY_TREASURY, CITY_MARKET,
+    CITY_TREASURY, CITY_MARKET, CITY_SEASON,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -1336,10 +1336,31 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     internal fun showCity(state: com.marian1x.agesofsiege.core.CityState, announce: Boolean) {
         if (!showingCity || city?.raid != null || city?.siege != null) return
         keepLook = state.keepSkin
+        val era = campaign.evolution.era
+        val ark = campaign.evolution.arkStage
         campaign.showCity(state, announce)
         cachedPathsKey = ""
         handleEvents(campaign.base.drainEvents())
+        // Another age changes the whole land, another stage of the Ark its launch pad.
+        if (state.era != era || state.ark != ark) {
+            buildWorld()
+            celebrateAge(state, newAge = state.era != era)
+        }
         refreshHud()
+    }
+
+    private fun celebrateAge(state: com.marian1x.agesofsiege.core.CityState, newAge: Boolean) {
+        val k = campaign.base.keep
+        val x = if (newAge) k.cx else ARK_X
+        val z = if (newAge) k.cy else ARK_Z
+        val accent = if (newAge) state.era.accentRgb else 0xD946EF
+        audio.play("victory", 0.9f, minGapMs = 0)
+        fx.burst(x, 1.5f, z, 30, accent, glow = true, speed = 3.2f, up = 3.8f, size = 0.095f, life = 1.3f, glowIntensity = 3.4f)
+        fx.shockwave(x, z, 5.2f, accent, life = 0.74f, y = 0.07f)
+        if (newAge) cam.triggerEraCelebration(k.cx, k.cy)
+        val rgb = 0xFF000000L or accent.toLong()
+        hud.callout = if (newAge) Callout(calloutId++, state.era.label.uppercase(), state.era.tagline, rgb, level = 8)
+        else Callout(calloutId++, "ARK STAGE ${state.ark} OF 5", EvolutionContent.ARK_STAGES.getOrNull(state.ark - 1)?.name.orEmpty() + " is complete", rgb, level = 8)
     }
 
     internal fun cityRefused(reason: String) {
@@ -1537,6 +1558,40 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.selected = null
         hud.overlay = Overlay.CITY_MARKET
         play.refreshMarket()
+    }
+
+    /** The page that the window of the season opens at. */
+    internal var seasonTab = 0
+
+    fun openSeason(tab: Int = 0) {
+        val play = city ?: return
+        if (!play.calm) return
+        seasonTab = tab
+        hud.selected = null
+        hud.overlay = Overlay.CITY_SEASON
+        play.refreshSeason()
+    }
+
+    fun beginWork() {
+        val r = city?.order(CityOrder.BeginWork) ?: return
+        if (r is CommandResult.Rejected) return cityRefused(r.reason)
+        audio.play("upgrade", 0.9f)
+        audio.haptic(30L, 140)
+    }
+
+    /** A prize of the weekly event has arrived. */
+    internal fun cityPrize(prize: String, event: com.marian1x.agesofsiege.core.EventKind?) {
+        audio.play("treasure", 0.9f, minGapMs = 0)
+        audio.haptic(35L, 160)
+        val name = com.marian1x.agesofsiege.ui.prizeName(prize)
+        if (hud.overlay != Overlay.NONE) return toast("Event prize: $name", 0xFFFFD34D)
+        hud.callout = Callout(calloutId++, "EVENT PRIZE!", name + (event?.let { " · ${it.label}" } ?: ""), 0xFFFFD34D, level = 6)
+    }
+
+    /** The whole world hears it when somebody lights the last stage. */
+    internal fun cityLaunchNear(rival: com.marian1x.agesofsiege.core.RulerLine, now: Long) {
+        audio.play("warhorn", 0.8f, minGapMs = 0)
+        toast("The Ark of ${rival.name} leaves in ${com.marian1x.agesofsiege.ui.duration(rival.launchMs - now)}!", 0xFFF0ABFC)
     }
 
     fun marketOrder(order: CityOrder): Boolean {
@@ -2278,7 +2333,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (keepTrim) {
                     for (x in listOf(-0.88f, 0.88f)) for (z in listOf(-0.88f, 0.88f)) push {
                         translate(x, 0f, z)
-                        prism(6, 0.17f, 0.13f, 0.04f, 0.48f + 0.22f * s.level, Palette.STONE, skin?.color ?: if (foeCity) FOE_COLOR else visualEra.accentRgb)
+                        prism(6, 0.17f, 0.13f, 0.04f, 0.48f + 0.22f * s.level.coerceAtMost(5), Palette.STONE, skin?.color ?: if (foeCity) FOE_COLOR else visualEra.accentRgb)
                     }
                 }
                 if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)
@@ -3998,7 +4053,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val stats: String
         when (s.kind) {
             StructureKind.KEEP -> {
-                name = "The Keep"; maxLevel = if (canOpenKeep) EvolutionContent.MAX_KEEP_LEVEL else 1
+                name = "The Keep"; maxLevel = city?.city?.let { com.marian1x.agesofsiege.core.CityRules.maxKeep(it.era) } ?: if (canOpenKeep) EvolutionContent.MAX_KEEP_LEVEL else 1
                 stats = "HP ${game.keepHp}/${game.keepMaxHp}" + if (game.goldOnly) " · ${game.leaks} raiders got in" else " · produces gold, wood, stone"
             }
             StructureKind.TOWER -> {

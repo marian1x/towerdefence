@@ -92,7 +92,19 @@ data class CityState(
     val keepCannons: Int = 0,
     /** Kind of the [KeepSkin] the Keep wears. */
     val keepSkin: String? = null,
+    /** Great works finished in this age, and stages of the Ark, see [SeasonRules]. */
+    val works: Int = 0,
+    val ark: Int = 0,
+    val work: CityWork? = null,
+    /** Number of the highest age that anybody in this world has reached, as last told by the server. */
+    val knowledge: Int = 0,
+    /** When the world opened, for the weekly events; 0 = unknown. */
+    val worldMs: Long = 0,
+    val fest: EventScore = EventScore(),
 ) {
+    /** The event that is on at the moment. */
+    val event: EventKind? get() = EventRules.at(this, updatedMs)
+
     fun weapons(work: KeepWork): Int = when (work) {
         KeepWork.ARCHERS -> keepArchers
         KeepWork.CANNONS -> keepCannons
@@ -133,6 +145,9 @@ sealed class CityOrder {
     data class Recruit(val unitId: String) : CityOrder()
     @Serializable @SerialName("keep")
     data object UpgradeKeep : CityOrder()
+    /** Begins the next great work or stage of the Ark. */
+    @Serializable @SerialName("work")
+    data object BeginWork : CityOrder()
     @Serializable @SerialName("raid")
     data class StartRaid(val raidId: String, val hunt: Boolean = false) : CityOrder()
     @Serializable @SerialName("raidEnd")
@@ -206,7 +221,10 @@ data class CityOutcome(val city: CityState, val error: String? = null, /** The r
  */
 class CityBattle(city: CityState) {
     val hunt: Boolean = city.raid?.hunt == true
-    val wave: Int = if (hunt) (city.wave - 1).coerceAtLeast(1) else city.wave
+    val wave: Int = if (!hunt) city.wave else (city.wave - 1).coerceAtLeast(1).let { last ->
+        // Under the Blood Moon the last wave with a warlord returns.
+        if (last >= 5 && EventRules.at(city, city.raid?.startMs ?: 0L) == EventKind.BLOOD_MOON) last - last % 5 else last
+    }
     val game: BaseGame = CityRules.battlefield(city.copy(wave = wave))
     val commands = ArrayList<RaidCommand>()
     /** Everyone who fell, in order. Only filled by [CityRules.replay]. */
@@ -237,7 +255,7 @@ class CityBattle(city: CityState) {
 
 object CityRules {
     /** Raised whenever a change here (or in the battle engine) would make phone and server disagree. */
-    const val VERSION = 5
+    const val VERSION = 6
     const val HOUR_MS = 3_600_000L
     private const val MINUTE_MS = 60_000L
     /** A raid that never reports back counts as lost after this long. */
@@ -248,16 +266,20 @@ object CityRules {
     const val INCOME_PER_HOUR = 12
     /** Percent of the coins of a first victory that a hunt brings. */
     private const val HUNT_COINS = 25
+    /** A Keep can be raised this far, two levels more with every age. */
+    const val MAX_KEEP = 13
+    private const val FIRST_KEEP = 5
 
     private val buildMinutes = longArrayOf(1, 15, 60, 240, 600)
-    private val keepMinutes = longArrayOf(120, 600, 1800, 4320)
+    private val keepMinutes = longArrayOf(120, 600, 1800, 4320, 4320, 5760, 5760, 7200, 7200, 8640, 8640, 10080)
 
     /** A city founded [now] in a world that opened at [worldStartMs] and plays by [rules]. */
-    fun newCity(seed: Long, now: Long, rules: WorldRules = WorldRules(), worldStartMs: Long = now) = CityState(
+    fun newCity(seed: Long, now: Long, rules: WorldRules = WorldRules(), worldStartMs: Long = now, knowledge: Int = 0) = CityState(
         seed, now, gold = rules.startGold * HOUR_MS, wood = rules.startWood * HOUR_MS, stone = rules.startStone * HOUR_MS,
         coins = rules.startCoins.toLong(), rules = rules,
-        fastKeep = if (isLate(rules, worldStartMs, now)) rules.lateKeep else 0,
-        deeds = CityDeeds(joinedMs = now), shieldMs = now + rules.shieldDays * WorldTime.DAY_MS,
+        // The later the age of the others, the longer the head start.
+        fastKeep = if (isLate(rules, worldStartMs, now)) (rules.lateKeep + 2 * knowledge).coerceAtMost(MAX_KEEP - 2) else 0,
+        deeds = CityDeeds(joinedMs = now), shieldMs = now + rules.shieldDays * WorldTime.DAY_MS, knowledge = knowledge, worldMs = worldStartMs,
     )
 
     /** Whether somebody who arrives [now] gets the head start for latecomers. */
@@ -266,9 +288,13 @@ object CityRules {
 
     // ------------------------------------------------------------------ numbers shown on the phone
 
-    fun storage(city: CityState, keepLevel: Int = city.keepLevel): Int = city.rules.storage * keepLevel * (100 + 5 * city.keepGem) / 100
-    fun maxBuildings(keepLevel: Int): Int = 6 + 4 * keepLevel
-    fun maxWalls(keepLevel: Int): Int = 30 * keepLevel
+    fun storage(city: CityState, keepLevel: Int = city.keepLevel): Int = 
+        (city.rules.storage.toLong() * keepLevel * (100 + 5 * city.keepGem) / 100 * SeasonRules.room(city) / 100).toInt()
+    /** The highest level of the Keep in this age. */
+    fun maxKeep(era: Era): Int = FIRST_KEEP + 2 * era.ordinal
+    // The land around the Keep has an end: later levels give less room.
+    fun maxBuildings(keepLevel: Int): Int = 6 + 4 * minOf(keepLevel, FIRST_KEEP) + 2 * (keepLevel - FIRST_KEEP).coerceAtLeast(0)
+    fun maxWalls(keepLevel: Int): Int = 30 * minOf(keepLevel, FIRST_KEEP) + 10 * (keepLevel - FIRST_KEEP).coerceAtLeast(0)
     fun maxLevel(keepLevel: Int): Int = keepLevel + 1
 
     /** How long the builders of [city] need to bring a [defId] to [level]. */
@@ -276,20 +302,23 @@ object CityRules {
         if (defId == "wall") 0L else workMs(city, buildMinutes[(level - 1).coerceIn(0, buildMinutes.size - 1)])
 
     private fun workMs(city: CityState, minutes: Long): Long {
-        val speed = city.rules.buildSpeed.toLong() * (if (city.hasFastStart) city.rules.lateSpeed else 100)
+        val speed = city.rules.buildSpeed.toLong() * (if (city.hasFastStart) city.rules.lateSpeed else 100) * (if (city.event == EventKind.BUILDERS) 2 else 1)
         return (minutes * MINUTE_MS * 10_000L / speed).coerceAtLeast(1000L)
     }
 
-    fun keepCost(keepLevel: Int): Cost? = EvolutionContent.keepUpgradeCost(keepLevel)?.let { Cost(it.gold * 5, it.wood * 5, it.stone * 5) }
+    /** What the next level of the Keep costs, or null if there is none (in this age). */
+    fun keepCost(city: CityState): Cost? = city.keepLevel.let { if (it >= maxKeep(city.era)) null else Cost(900 * it, 500 * it, 600 * it) }
     /** How long the next Keep level takes. */
     fun keepMs(city: CityState): Long = workMs(city, keepMinutes[(city.keepLevel - 1).coerceIn(0, keepMinutes.size - 1)])
 
     /** Coins for winning the next raid. */
-    fun raidCoins(city: CityState): Int =
-        ((10L + 2 * city.wave) * (if (city.wave % 5 == 0) 2 else 1) * city.rules.raidCoins / 100).toInt()
+    fun raidCoins(city: CityState, event: EventKind? = city.event): Int =
+        ((10L + 2 * city.wave) * (if (city.wave % 5 == 0) 2 else 1) * city.rules.raidCoins / 100 *
+            (if (event == EventKind.CARAVANS) 200 else if (event == EventKind.GRAND_MARKET) 150 else 100) / 100).toInt()
 
     /** Coins for beating the last wave once more. */
-    fun huntCoins(city: CityState): Int = raidCoins(city.copy(wave = (city.wave - 1).coerceAtLeast(1))) * HUNT_COINS / 100
+    fun huntCoins(city: CityState, event: EventKind? = city.event): Int =
+        raidCoins(city.copy(wave = (city.wave - 1).coerceAtLeast(1)), event) * HUNT_COINS / 100
 
     /** Income per hour. Building sites earn nothing yet; a building being upgraded keeps its old income. */
     fun perHour(city: CityState): Cost {
@@ -312,7 +341,7 @@ object CityRules {
 
     /** What becomes of a normal hourly income of [n] under the rules of this world and the head start of [city]. */
     fun earned(city: CityState, n: Int): Int =
-        (n * city.rules.income.toLong() * (if (city.hasFastStart) city.rules.lateSpeed else 100) / 10_000L).toInt()
+        (n * city.rules.income.toLong() * (if (city.hasFastStart) city.rules.lateSpeed else 100) / 10_000L * SeasonRules.income(city) / 100).toInt()
 
     // ------------------------------------------------------------------ time
 
@@ -330,8 +359,13 @@ object CityRules {
             c = lost(accrue(c, maxOf(limit, c.updatedMs)), raid.id)
         }
         while (true) {
-            val job = c.jobs.minByOrNull { it.endsMs } ?: break
-            if (job.endsMs > now) break
+            val job = c.jobs.minByOrNull { it.endsMs }
+            val work = c.work
+            if (work != null && work.endsMs <= now && (job == null || work.endsMs <= job.endsMs)) {
+                c = SeasonRules.finish(accrue(c, maxOf(work.endsMs, c.updatedMs)))
+                continue
+            }
+            if (job == null || job.endsMs > now) break
             c = finish(accrue(c, maxOf(job.endsMs, c.updatedMs)), job)
         }
         return accrue(c, now)
@@ -382,6 +416,7 @@ object CityRules {
             is CityOrder.Sell -> sell(city, order.x, order.y)
             is CityOrder.Recruit -> recruit(city, order.unitId)
             CityOrder.UpgradeKeep -> upgradeKeep(city)
+            CityOrder.BeginWork -> SeasonRules.begin(city)
             is CityOrder.StartRaid -> when {
                 order.raidId.length !in 8..64 -> CityOutcome(city, "Invalid raid")
                 city.structures.none { Content.isTower(it.defId) && it.defId != "wall" && city.jobAt(it.x, it.y)?.isSite != true } ->
@@ -444,8 +479,10 @@ object CityRules {
             else -> null
         }
         if (error != null || cost == null) return CityOutcome(city, error)
+        // Walls are raised at once and could be sold again: no points for them.
+        val points = if (s.defId == "wall") 0 else EventRules.UPGRADE
         return CityOutcome(
-            city.plus(negative(cost)).copy(
+            EventRules.scored(city, points, city.updatedMs).plus(negative(cost)).copy(
                 structures = city.structures.map { if (it.x == x && it.y == y) it.copy(invested = it.invested + cost) else it },
                 jobs = city.jobs + CityJob(x, y, s.level + 1, city.updatedMs, city.updatedMs + buildMs(city, s.defId, s.level + 1)),
                 deeds = city.deeds.copy(upgraded = city.deeds.upgraded + 1),
@@ -454,9 +491,9 @@ object CityRules {
     }
 
     private fun upgradeKeep(city: CityState): CityOutcome {
-        val cost = keepCost(city.keepLevel)
+        val cost = keepCost(city)
         val error = when {
-            cost == null -> "The Keep is at its highest level"
+            cost == null -> if (city.keepLevel >= MAX_KEEP) "The Keep is at its highest level" else "The next age allows a higher Keep"
             city.keepJob != null -> "The Keep is already being upgraded"
             city.jobs.size >= city.rules.builders -> "All builders are busy"
             !affordable(city, cost) -> "Not enough resources"
@@ -464,7 +501,7 @@ object CityRules {
         }
         if (error != null || cost == null) return CityOutcome(city, error)
         val job = CityJob(CityJob.KEEP, CityJob.KEEP, city.keepLevel + 1, city.updatedMs, city.updatedMs + keepMs(city))
-        return CityOutcome(city.plus(negative(cost)).copy(jobs = city.jobs + job, deeds = city.deeds.copy(upgraded = city.deeds.upgraded + 1)))
+        return CityOutcome(EventRules.scored(city, EventRules.UPGRADE, city.updatedMs).plus(negative(cost)).copy(jobs = city.jobs + job, deeds = city.deeds.copy(upgraded = city.deeds.upgraded + 1)))
     }
 
     private fun sell(city: CityState, x: Int, y: Int): CityOutcome {
@@ -532,8 +569,8 @@ object CityRules {
     private fun settleHunt(city: CityState, raid: CityRaid, battle: CityBattle): CityState {
         val fought = battle.game.toSave().structures.associateBy { it.x to it.y }
         val kills = battle.game.stats.kills
-        val coins = if (battle.won) huntCoins(city) else 0
-        return city.copy(
+        val coins = if (battle.won) huntCoins(city, EventRules.at(city, raid.startMs)) else 0
+        return EventRules.scored(city, if (battle.won) EventRules.HUNT else 0, raid.startMs).copy(
             structures = city.structures.map { s -> fought[s.x to s.y]?.let { s.copy(xp = it.xp, kills = it.kills) } ?: s },
             coins = city.coins + coins,
             raid = null,
@@ -561,8 +598,8 @@ object CityRules {
         val kills = battle.game.stats.kills
         if (!battle.won) return lost(scarred, raid.id, soldiersLost, wallsLost, kills, battle.game.tick)
         val gold = battle.game.res.gold.toInt()
-        val coins = raidCoins(city)
-        return scarred.plus(Balance(gold = gold)).copy(
+        val coins = raidCoins(city, EventRules.at(city, raid.startMs))
+        return EventRules.scored(scarred, EventRules.RAID, raid.startMs).plus(Balance(gold = gold)).copy(
             wave = city.wave + 1,
             coins = city.coins + coins,
             raid = null,
@@ -598,6 +635,9 @@ object CityRules {
     /** Everything the builders are working on is done at once. */
     fun finishWork(city: CityState): CityState = city.jobs.sortedBy { it.endsMs }.fold(city) { c, job -> finish(c, job) }
 
+    /** The great work is done at once, or null if there is none. */
+    fun finishStudy(city: CityState): CityState? = if (city.work == null) null else SeasonRules.finish(city)
+
     // ------------------------------------------------------------------ the 3D base
 
     /** The base as the player plans it, building sites included. */
@@ -610,7 +650,7 @@ object CityRules {
         val structures = if (finishedOnly) city.structures.filter { city.jobAt(it.x, it.y)?.isSite != true } else city.structures
         return BaseGame(city.seed).also {
             it.loadFrom(city.toSave(structures))
-            it.applyEvolution(city.era)
+            it.applyEvolution(city.era, SeasonRules.strength(city))
             it.upgradeKeep(city.keepLevel, ItemRules.keepHealth(city.keepGem))
             it.equip(city)
             it.productionMult = 0f
@@ -654,4 +694,6 @@ data class CityView(
     val offers: Int = 0,
     /** The latest line of the trade book. */
     val trade: Trade? = null,
+    /** Another ruler whose Ark is about to leave. */
+    val launch: RulerLine? = null,
 ) : NetMsg()

@@ -102,8 +102,9 @@ class OnlineCityTest {
             fits(b.cost, 1, b.id)
             b.upgradeCosts.forEachIndexed { i, c -> fits(c, i + 1, "${b.id} ${i + 2}") }
         }
-        for (k in 1 until EvolutionContent.MAX_KEEP_LEVEL) fits(CityRules.keepCost(k)!!, k, "Keep ${k + 1}")
-        assertNull(CityRules.keepCost(EvolutionContent.MAX_KEEP_LEVEL))
+        val city = CityRules.newCity(7, 0)
+        for (k in 1 until EvolutionContent.MAX_KEEP_LEVEL) fits(CityRules.keepCost(city.copy(keepLevel = k))!!, k, "Keep ${k + 1}")
+        assertNull(CityRules.keepCost(city.copy(keepLevel = EvolutionContent.MAX_KEEP_LEVEL)))
     }
 
     @Test

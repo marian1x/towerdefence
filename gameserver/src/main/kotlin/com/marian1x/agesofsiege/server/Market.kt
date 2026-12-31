@@ -3,6 +3,7 @@ package com.marian1x.agesofsiege.server
 import com.marian1x.agesofsiege.core.Bid
 import com.marian1x.agesofsiege.core.BidView
 import com.marian1x.agesofsiege.core.CityOrder
+import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
@@ -206,7 +207,7 @@ internal class Market(
         if (purse < 0) throw Refusal(if (byBuyer) "Not enough coins" else "${buyer.name} can't pay that any more")
         val sold = seller.items.first { it.id == at.stall.item }
         val given = parts.map { id -> buyer.items.first { it.id == id } }
-        val fee = MarketRules.fee(store.meta.rules, coins)
+        val fee = MarketRules.fee(CityState(0, now, 0, 0, 0, rules = store.meta.rules, worldMs = store.startMs), coins)
         val line = Trade(now, TradeEnd.SOLD, sold.kind, coins, fee, given.map { it.kind }, buyer.name, buyer.ai != null)
         val from = seller.copy(
             city = seller.city.copy(coins = seller.city.coins + coins - fee), stalls = seller.stalls - at.stall, trades = book(seller, line),

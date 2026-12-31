@@ -11,6 +11,7 @@ import com.marian1x.agesofsiege.core.ItemSource
 import com.marian1x.agesofsiege.core.KeepWork
 import com.marian1x.agesofsiege.core.NoticeKind
 import com.marian1x.agesofsiege.core.SeasonFinale
+import com.marian1x.agesofsiege.core.SeasonRules
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.WorldPhase
 import com.marian1x.agesofsiege.core.WorldRules
@@ -113,6 +114,9 @@ class AdminServer internal constructor(
     val address: Int get() = server?.address?.port ?: port
 
     fun start() {
+        worlds?.ended = { id, finale ->
+            log.add("end", "The Ark of ${finale.heroes.firstOrNull()?.name} left ${finale.world} after ${finale.days} days: the season is over", worldId = id)
+        }
         val s = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 50)
         s.executor = Executors.newFixedThreadPool(4) { Thread(it, "admin-page").apply { isDaemon = true } }
         s.createContext("/") { x -> x.use { handle(it) } }
@@ -376,6 +380,7 @@ class AdminServer internal constructor(
                 val p = known[a.owner]
                 put("id", p?.id ?: a.owner.takeIf { a.ai != null }); put("ai", a.ai?.level?.name); put("name", p?.shownName ?: a.name); put("hidden", a.hidden); put("suspicious", a.suspicious)
                 put("keep", c.keepLevel); put("era", c.era.label); put("wave", c.wave); put("coins", c.coins)
+                put("works", c.works); put("ark", c.ark); put("progress", SeasonRules.progress(c))
                 put("buildings", c.structures.count { it.defId != "wall" }); put("soldiers", c.troops.size)
                 put("raidsWon", c.heroRaidsWon()); put("raidsLost", c.deeds.raidsLost); put("kills", c.deeds.kills)
                 put("daysActive", c.deeds.daysActive); put("joinedMs", c.deeds.joinedMs)
@@ -458,6 +463,8 @@ class AdminServer internal constructor(
                 val c = a.city
                 put("gold", c.resources.gold); put("wood", c.resources.wood); put("stone", c.resources.stone); put("coins", c.coins)
                 put("keep", c.keepLevel); put("era", c.era.name); put("wave", c.wave)
+                put("works", c.works); put("ark", c.ark); put("workEnds", c.work?.endsMs); put("work", if (c.work == null) null else SeasonRules.next(c)?.name)
+                put("event", c.event?.label); put("points", c.fest.points)
                 put("storage", CityRules.storage(c)); put("income", json.encodeToJsonElement(CityRules.perHour(c)))
                 put("raidSince", c.raid?.startMs); put("deeds", json.encodeToJsonElement(c.deeds))
                 put("siegeSince", c.siege?.startMs); put("siegeOf", c.siege?.name); put("shieldMs", c.shieldMs); put("strength", SiegeRules.strength(c))
@@ -484,7 +491,7 @@ class AdminServer internal constructor(
             })
             put("log", logEntries(log.latest(40, id)))
             put("eras", each(Era.entries) { put("id", it.name); put("label", it.label) })
-            put("maxKeep", EvolutionContent.MAX_KEEP_LEVEL)
+            put("maxKeep", CityRules.MAX_KEEP); put("maxWorks", SeasonRules.WORKS - 1); put("maxArk", SeasonRules.ARK_STAGES)
             put("kinds", each(ItemRules.kinds) { put("id", it); put("label", ItemRules.label(it)) })
         }
     }
@@ -579,6 +586,7 @@ class AdminServer internal constructor(
             "city/structure" -> structure(r)
             "city/item" -> item(r)
             "city/finish" -> changeCity(r, "finish", "finished all building work of", calm = true) { it.copy(city = CityRules.finishWork(it.city)) }
+            "city/finishwork" -> changeCity(r, "finish", "finished the great work of", calm = true) { it.copy(city = CityRules.finishStudy(it.city) ?: throw Refusal("No great work is going on")) }
             "city/endraid" -> changeCity(r, "endraid", "ended the raid of", calm = false) {
                 if (it.city.raid == null) throw Refusal("There is no raid")
                 it.copy(city = it.city.copy(raid = null))
@@ -758,22 +766,27 @@ class AdminServer internal constructor(
 
     private fun setCity(r: Request) {
         val era = r.text("era").takeIf { it.isNotEmpty() }?.let { e -> Era.entries.firstOrNull { it.name == e } ?: throw Refusal("Unknown age") }
-        val keep = r.int("keep")?.also { if (it !in 1..EvolutionContent.MAX_KEEP_LEVEL) throw Refusal("The Keep has levels 1 to ${EvolutionContent.MAX_KEEP_LEVEL}") }
+        val keep = r.int("keep")?.also { if (it !in 1..CityRules.MAX_KEEP) throw Refusal("The Keep has levels 1 to ${CityRules.MAX_KEEP}") }
         val wave = r.int("wave")?.also { if (it !in 1..10_000) throw Refusal("Raids go from 1 to 10,000") }
         fun amount(key: String) = r.long(key)?.also { if (it !in 0..100_000_000) throw Refusal("\"$key\" is out of range") }
         val gold = amount("gold"); val wood = amount("wood"); val stone = amount("stone"); val coins = amount("coins")
         fun step(key: String, max: Int) = r.int(key)?.also { if (it !in 0..max) throw Refusal("\"$key\" goes from 0 to $max") }
         val armor = step("armor", ItemRules.MAX_STEP); val gem = step("keepGem", ItemRules.MAX_STEP)
+        val works = step("works", SeasonRules.WORKS - 1); val ark = step("ark", SeasonRules.ARK_STAGES)
         val archers = step("keepArchers", KeepWork.MAX); val cannons = step("keepCannons", KeepWork.MAX)
-        val detail = listOf("army jewels" to armor, "Keep jewels" to gem, "Keep archers" to archers, "Keep cannons" to cannons, "gold" to gold, "wood" to wood, "stone" to stone, "coins" to coins, "Keep" to keep, "next raid" to wave, "age" to era?.label)
+        val detail = listOf("army jewels" to armor, "Keep jewels" to gem, "Keep archers" to archers, "Keep cannons" to cannons, "gold" to gold, "wood" to wood, "stone" to stone, "coins" to coins, "Keep" to keep, "next raid" to wave, "age" to era?.label, "great works" to works, "Ark stages" to ark)
             .filter { it.second != null }.joinToString(", ") { "${it.first} ${it.second}" }
         if (detail.isEmpty()) throw Refusal("Nothing was changed")
-        changeCity(r, "edit", "changed the city of", calm = listOf(keep, wave, era, armor, gem, archers, cannons).any { it != null }, detail = detail) { a ->
+        changeCity(r, "edit", "changed the city of", calm = listOf(keep, wave, era, armor, gem, archers, cannons, works, ark).any { it != null }, detail = detail) { a ->
             val c = a.city
             a.copy(city = c.copy(
                 gold = gold?.let { it * CityRules.HOUR_MS } ?: c.gold, wood = wood?.let { it * CityRules.HOUR_MS } ?: c.wood,
                 stone = stone?.let { it * CityRules.HOUR_MS } ?: c.stone, coins = coins ?: c.coins,
                 keepLevel = keep ?: c.keepLevel, wave = wave ?: c.wave, era = era ?: c.era,
+                // Works belong to their age, and the Ark to the last one.
+                works = if ((era ?: c.era) == Era.CYBERPUNK) 0 else works ?: if (era != null && era != c.era) 0 else c.works,
+                ark = if ((era ?: c.era) != Era.CYBERPUNK) 0 else ark ?: c.ark,
+                work = c.work.takeIf { era == null && works == null && ark == null },
                 armor = armor ?: c.armor, keepGem = gem ?: c.keepGem, keepArchers = archers ?: c.keepArchers, keepCannons = cannons ?: c.keepCannons,
                 // Work on a Keep whose level was just decided would only confuse it.
                 jobs = if (keep == null || keep == c.keepLevel) c.jobs else c.jobs.filter { !it.isKeep },
@@ -847,6 +860,7 @@ class AdminServer internal constructor(
             a.copy(city = before.copy(
                 updatedMs = a.city.updatedMs, raid = null, siege = null, rules = a.city.rules,
                 jobs = before.jobs.map { it.copy(startMs = it.startMs + shift, endsMs = it.endsMs + shift) },
+                work = before.work?.let { it.copy(startMs = it.startMs + shift, endsMs = it.endsMs + shift) },
             ))
         }
         log.add("undo", "Took back: ${e.text}", e.playerId, e.worldId, undoOf = e.id)
