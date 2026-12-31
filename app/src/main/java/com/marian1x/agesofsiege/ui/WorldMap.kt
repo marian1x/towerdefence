@@ -292,6 +292,12 @@ private fun RivalStatus(c: GameController) {
         else -> {
             GameText("${r.name} · ${r.era.shortLabel}", color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
             GameText("Capital defense ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
+            val f = r.frontier
+            if (r.contact) GameText(
+                if (r.arkLaunched) "Their Ark has left the galaxy" else if (f.ark > 0) "Orbital Ark: stage ${f.ark}/5" else f.goal.label,
+                color = if (f.ark > 0) Color(0xFFF0ABFC) else Color(0xFFFFC59A), fontSize = 12.sp,
+            )
+            if (f.ark > 0 && !r.arkLaunched) GameText("Every time you storm the capital, a stage falls.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
             val knownBases = camp.world.pois.count { it.id in r.frontier.bases && camp.world.isExplored(it.x, it.y) }
             GameText("Discovered rival bases: $knownBases", color = TextDim, fontSize = 12.sp)
             val raid = r.frontier.raid

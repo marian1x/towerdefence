@@ -4,9 +4,21 @@ import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 @Serializable
 enum class RivalMission { SCOUT, CONQUER, RAID }
+
+/** What the rival lord is putting the gold into. */
+@Serializable
+enum class RivalGoal(val label: String) {
+    WORKSHOPS("Building workshops and mines"),
+    WALLS("Strengthening the walls"),
+    ARMY("Gathering an army"),
+    LAND("Settling new land"),
+    SCHOLARS("Saving for the next age"),
+    ARK("Building an Orbital Ark"),
+}
 
 @Serializable
 data class RivalMarch(
@@ -28,7 +40,6 @@ data class RivalMarch(
 @Serializable
 data class RivalFrontier(
     var age: Era? = null,
-    var research: Float = 0f,
     val explored: MutableSet<Int> = linkedSetOf(),
     val captured: MutableSet<Int> = linkedSetOf(),
     /** The key is the captured camp's or ruins' existing POI ID. */
@@ -37,6 +48,20 @@ data class RivalFrontier(
     var raid: RivalMarch? = null,
     var decisionTimer: Float = 0f,
     var seekContactTimer: Float = 0f,
+    /** Workshops and mines at the capital: what the income comes from. */
+    var workshops: Int = 0,
+    /** Finished stages of the rival's own Orbital Ark. */
+    var ark: Int = 0,
+    var goal: RivalGoal = RivalGoal.WORKSHOPS,
+    /** Decisions taken so far; makes the small mistakes of an easy rival repeatable. */
+    var turns: Int = 0,
+    /** Seconds until another outpost of the player is attacked. */
+    var retakeTimer: Float = 0f,
+    /** Raids in a row that did the player's Keep no harm. */
+    var harmless: Int = 0,
+    /** The wave the last raid joined and the Keep's health at that moment. */
+    var raidWave: Int = 0,
+    var raidKeepHp: Int = 0,
 ) {
     fun snapshot() = copy(
         explored = LinkedHashSet(explored), captured = LinkedHashSet(captured), bases = LinkedHashMap(bases),
@@ -44,8 +69,41 @@ data class RivalFrontier(
     )
 }
 
+/**
+ * The rival lord plays by the player's rules: gold comes in, and every few seconds one thing is chosen to spend it on.
+ * The [Difficulty] decides how fast the gold flows, how often the rival thinks, how many mistakes it makes and which
+ * of the tricks in [Mind] it knows.
+ */
 internal object RivalStrategy {
     private const val BASE_PRICE = 150f
+    private val AGE_PRICE = floatArrayOf(0f, 260f, 520f, 1150f, 2300f)
+    private val ARK_PRICE = floatArrayOf(4200f, 5600f, 7200f, 9200f, 12000f)
+
+    private class Mind(
+        val thinkSeconds: Float,
+        /** Size of the errors when choices are weighed. */
+        val error: Float,
+        /** Watches the player's army and builds walls against it. */
+        val watches: Boolean,
+        /** How much faster a raid is prepared while the player's soldiers are away or the Keep is damaged. */
+        val opportunity: Float,
+        /** Seconds between attacks on the player's outposts, 0 = never. */
+        val retakeSeconds: Float,
+        /** Sends more soldiers when the last raids did no harm. */
+        val learns: Boolean,
+        /** Seconds without contact before scouts look for the player. */
+        val seekSeconds: Float,
+    )
+
+    private fun mind(d: Difficulty) = when (d) {
+        Difficulty.EASY -> Mind(18f, 0.45f, watches = false, opportunity = 1f, retakeSeconds = 0f, learns = false, seekSeconds = 390f)
+        Difficulty.NORMAL -> Mind(12f, 0.15f, watches = true, opportunity = 1.6f, retakeSeconds = 480f, learns = false, seekSeconds = 390f)
+        Difficulty.HARD -> Mind(7f, 0f, watches = true, opportunity = 2.5f, retakeSeconds = 270f, learns = true, seekSeconds = 330f)
+    }
+
+    /** Gold per second at Standard pace. */
+    internal fun income(r: Rival, growth: Float): Float =
+        growth * r.era.productionMult * (0.34f + 0.17f * r.frontier.workshops + 0.11f * r.frontier.bases.values.sum() + 0.03f * r.frontier.captured.size)
 
     fun step(camp: Campaign, dt: Float) {
         val r = camp.rival
@@ -55,26 +113,18 @@ internal object RivalStrategy {
             return
         }
         val world = camp.world
+        val mind = mind(camp.settings.difficulty)
         val growth = camp.settings.difficulty.rivalGrowth
-        val bases = f.bases.values.sum()
         val progress = growth * dt
-        r.defense += (0.055f + 0.008f * bases) * progress
-        r.army += (0.18f + 0.025f * bases) * progress
-        r.gold += (0.32f + 0.10f * bases) * progress
-        r.era.next()?.let { next ->
-            f.research += progress * (1f + 0.08f * bases)
-            if (f.research >= 220f + 125f * r.era.index) {
-                f.research = 0f
-                f.age = next
-                r.defense = max(r.defense, EvolutionContent.rivalEraDefenseFloor(next))
-                r.army += 15f + 12f * next.index
-                if (r.contact) camp.report("${r.name} has reached the ${next.label}.", false)
-            }
-        }
+        r.gold += income(r, growth) * dt
+        // Volunteers and repairs, however the gold is spent.
+        if (r.army < armyWish(r)) r.army += 0.05f * progress
+        if (r.defense < wallLimit(r)) r.defense += 0.02f * progress
         world.rivalPoi().power = r.defense
 
         if (f.explored.isEmpty()) reveal(world, f, world.rivalHome.first, world.rivalHome.second, 4)
         f.seekContactTimer += progress
+        f.retakeTimer = (f.retakeTimer - dt).coerceAtLeast(0f)
         f.expedition?.let { mission ->
             if (advance(world, f, mission, dt)) {
                 if (mission.mission == RivalMission.CONQUER) capture(camp, mission)
@@ -84,6 +134,7 @@ internal object RivalStrategy {
         if (!r.contact && world.idx(world.home.first, world.home.second) in f.explored) {
             r.contact = true
             r.raidTimer = Campaign.RIVAL_RAID_INTERVAL * 0.58f
+            f.retakeTimer = mind.retakeSeconds
             world.reveal(world.rivalHome.first, world.rivalHome.second, 2)
             camp.report("${r.name}'s scouts reached your lands. Watch for raiding parties.", false)
         }
@@ -92,18 +143,120 @@ internal object RivalStrategy {
                 camp.base.pendingRivalUnits = (camp.base.pendingRivalUnits + raid.units).coerceAtMost(26)
                 camp.report("The raid from ${raid.origin} will join the next wave.", false)
                 f.raid = null
+                f.raidWave = camp.base.wave
+                f.raidKeepHp = camp.base.keepHp
             }
         }
-        if (r.contact) {
-            r.raidTimer -= progress
-            if (r.raidTimer <= 0f && f.raid == null && r.army >= 30f) launchRaid(camp)
+        if (mind.learns && f.raidWave > 0 && camp.base.wave > f.raidWave + 1) {
+            f.harmless = if (camp.base.keepHp < f.raidKeepHp) 0 else f.harmless + 1
+            f.raidWave = 0
         }
-        if (f.expedition != null) return
+        if (r.contact) {
+            val haste = (if (exposed(camp)) mind.opportunity else 1f) * (if (r.arkLaunched) 0.5f else 1f)
+            r.raidTimer -= progress * haste
+            if (r.raidTimer <= 0f && f.raid == null && r.army >= 30f * (1f + 0.35f * min(f.harmless, 3))) launchRaid(camp)
+        }
         f.decisionTimer -= dt
         if (f.decisionTimer > 0) return
-        f.decisionTimer = 12f
-        plan(camp)
+        f.decisionTimer = mind.thinkSeconds
+        f.turns++
+        spend(camp, mind)
+        if (f.expedition == null) f.expedition = explore(camp, mind)
     }
+
+    // ------------------------------------------------------------------ what the rival knows
+
+    /** Strength of all soldiers of the player, at home and on the way. */
+    private fun playerPower(camp: Campaign, away: Boolean): Float {
+        val troops = if (away) camp.expeditions.asSequence().flatMap { it.troops } else null
+        val sum = troops?.sumOf { Content.troopPower(it).toDouble() }
+            ?: camp.base.troops.sumOf { Content.troopPower(it.toData()).toDouble() }
+        return sum.toFloat() * camp.evolution.era.troopPowerMult * camp.evolution.colonyTroopPowerMult
+    }
+
+    /** The moment a clever lord waits for: the army is out in the world, or the Keep is badly damaged. */
+    private fun exposed(camp: Campaign): Boolean {
+        if (camp.base.keepHp * 2 < camp.base.keepMaxHp) return true
+        val away = playerPower(camp, away = true)
+        return away > 0f && away >= playerPower(camp, away = false) * 0.5f
+    }
+
+    // ------------------------------------------------------------------ how the gold is spent
+
+    private fun armyWish(r: Rival) = 80f + 85f * r.era.index
+    private fun wallLimit(r: Rival) = EvolutionContent.rivalEraDefenseFloor(r.era) * 1.5f
+
+    private class Choice(val goal: RivalGoal, val worth: Float, val price: Float, val buy: () -> Unit)
+
+    private fun spend(camp: Campaign, mind: Mind) {
+        val r = camp.rival
+        val f = r.frontier
+        val age = r.era
+        val choices = ArrayList<Choice>()
+        fun add(goal: RivalGoal, worth: Float, price: Float, buy: () -> Unit) {
+            choices += Choice(goal, worth + mind.error * noise(camp.seed, f.turns / 4, goal.ordinal), price, buy)
+        }
+
+        val halls = 2 + 2 * age.index
+        if (f.workshops < halls) add(RivalGoal.WORKSHOPS, 0.95f, 55f * 1.42f.pow(f.workshops)) { f.workshops++ }
+
+        // Walls as high as the age asks for, or as the player's army does.
+        val asked = EvolutionContent.rivalEraDefenseFloor(age) * 1.12f
+        val threat = if (mind.watches && r.contact) (playerPower(camp, away = false) + playerPower(camp, away = true)) * 1.2f else 0f
+        val walls = max(asked, threat).coerceAtMost(wallLimit(r))
+        if (r.defense < walls) {
+            add(RivalGoal.WALLS, 0.7f + 1.6f * (1f - r.defense / walls), 30f + 22f * age.index) { r.defense = min(walls, r.defense + 10f + 5f * age.index) }
+        }
+        val army = armyWish(r) * (1f + 0.25f * min(f.harmless, 3))
+        if (r.army < army) add(RivalGoal.ARMY, 0.6f + 0.8f * (1f - r.army / army), 26f + 16f * age.index) { r.army += 12f + 5f * age.index }
+
+        landChoice(camp)?.let { (price, buy) -> add(RivalGoal.LAND, 0.85f, price, buy) }
+        val next = age.next()
+        if (next != null) {
+            add(RivalGoal.SCHOLARS, 0.72f, AGE_PRICE[next.index]) {
+                f.age = next
+                r.defense = max(r.defense, EvolutionContent.rivalEraDefenseFloor(next))
+                r.army += 15f + 12f * next.index
+                if (r.contact) camp.report("${r.name} has reached the ${next.label}.", false)
+            }
+        } else if (!r.arkLaunched) {
+            // Being behind in the race makes the Ark more important than anything but the walls.
+            val behind = mind.watches && camp.evolution.arkStage > f.ark
+            add(RivalGoal.ARK, if (behind) 1f else 0.72f, ARK_PRICE[f.ark]) {
+                f.ark++
+                if (r.arkLaunched) camp.report("The Orbital Ark of ${r.name} has left the galaxy before yours! Your own can still follow.", false)
+                else camp.report("${r.name} finished stage ${f.ark}/5 of an Orbital Ark. Storm the capital to throw it back.", false)
+            }
+        }
+
+        val best = choices.maxByOrNull { it.worth } ?: return
+        f.goal = best.goal
+        if (r.gold < best.price) return
+        r.gold -= best.price
+        best.buy()
+    }
+
+    private fun landChoice(camp: Campaign): Pair<Float, () -> Unit>? {
+        val w = camp.world
+        val r = camp.rival
+        val f = r.frontier
+        if (f.bases.size < EvolutionContent.maxColoniesFor(r.era)) {
+            val site = w.pois.filter { it.id in f.captured && it.id !in f.bases }.minByOrNull { w.distanceFromHome(it.x, it.y) }
+            if (site != null) return BASE_PRICE + 65f * f.bases.size to {
+                f.bases[site.id] = 1
+                if (w.isExplored(site.x, site.y)) camp.report("${r.name} founded ${camp.rivalBaseName(site.id)}.", false)
+            }
+        }
+        val upgrade = f.bases.minByOrNull { it.value } ?: return null
+        if (upgrade.value > r.era.index) return null
+        return BASE_PRICE * (upgrade.value + 1) to { f.bases[upgrade.key] = upgrade.value + 1 }
+    }
+
+    /** -1 to 1, the same for the same game and moment. */
+    private fun noise(seed: Long, turn: Int, salt: Int): Float =
+        Rng(seed * 31 + turn * 7919L + salt * 104_729L).let { it.nextFloat(); it.nextFloat() } * 2f - 1f
+
+    // ------------------------------------------------------------------ the world
 
     private fun advance(world: World, frontier: RivalFrontier, march: RivalMarch, dt: Float): Boolean {
         val previous = march.cell
@@ -121,45 +274,37 @@ internal object RivalStrategy {
         }
     }
 
-    private fun plan(camp: Campaign) {
+    private fun explore(camp: Campaign, mind: Mind): RivalMarch? {
         val w = camp.world
         val r = camp.rival
         val f = r.frontier
-        val age = r.era
         val home = w.idx(w.rivalHome.first, w.rivalHome.second)
         val origins = listOf(home) + w.pois.filter { it.id in f.bases }.map { w.idx(it.x, it.y) }
 
-        if (!r.contact && f.seekContactTimer >= 390f) {
-            f.expedition = march(w, origins, w.idx(w.home.first, w.home.second), RivalMission.SCOUT, r.name)
-            return
+        if (!r.contact && f.seekContactTimer >= mind.seekSeconds) {
+            return march(w, origins, w.idx(w.home.first, w.home.second), RivalMission.SCOUT, r.name)
         }
 
-        val limit = EvolutionContent.maxColoniesFor(age)
+        val power = r.army * r.era.troopPowerMult
+        if (mind.retakeSeconds > 0f && r.contact && f.retakeTimer <= 0f && power >= camp.outpostDefense * 1.4f) {
+            val target = w.pois.filter { playerOutpost(camp, it) && w.idx(it.x, it.y) in f.explored }
+                .minByOrNull { poi -> origins.minOf { distance(it, w.idx(poi.x, poi.y)) } }
+            if (target != null) {
+                f.retakeTimer = mind.retakeSeconds
+                march(w, origins, w.idx(target.x, target.y), RivalMission.CONQUER, r.name, target.id)?.let {
+                    camp.report("${r.name} is marching on your outpost at the ${target.kind.label.lowercase()}.", false)
+                    return it
+                }
+            }
+        }
+
         val candidate = w.pois.asSequence().filter {
             (it.kind == PoiKind.CAMP || it.kind == PoiKind.RUINS) &&
-                !it.cleared && w.idx(it.x, it.y) in f.explored && it.power * 1.15f <= r.army * age.troopPowerMult &&
+                !it.cleared && w.idx(it.x, it.y) in f.explored && it.power * 1.15f <= power &&
                 (r.contact || w.distanceFromHome(it.x, it.y) >= 15f)
         }.sortedBy { it.power }.firstOrNull()
         if (candidate != null) {
-            f.expedition = march(w, origins, w.idx(candidate.x, candidate.y), RivalMission.CONQUER, r.name, candidate.id)
-            if (f.expedition != null) return
-        }
-
-        if (f.bases.size < limit && r.gold >= BASE_PRICE + 65f * f.bases.size) {
-            val site = w.pois.filter { it.id in f.captured && it.id !in f.bases }
-                .minByOrNull { w.distanceFromHome(it.x, it.y) }
-            if (site != null) {
-                r.gold -= BASE_PRICE + 65f * f.bases.size
-                f.bases[site.id] = 1
-                if (w.isExplored(site.x, site.y)) camp.report("${r.name} founded ${camp.rivalBaseName(site.id)}.", false)
-                return
-            }
-        }
-        val upgrade = f.bases.minByOrNull { it.value }
-        if (upgrade != null && upgrade.value < age.index + 1 && r.gold >= BASE_PRICE * (upgrade.value + 1)) {
-            r.gold -= BASE_PRICE * (upgrade.value + 1)
-            f.bases[upgrade.key] = upgrade.value + 1
-            return
+            march(w, origins, w.idx(candidate.x, candidate.y), RivalMission.CONQUER, r.name, candidate.id)?.let { return it }
         }
 
         // Use the capital's connected land so isolated islands never stall scouting.
@@ -167,14 +312,27 @@ internal object RivalStrategy {
             target !in f.explored && (r.contact || w.distanceFromHome(target % World.W, target / World.W) >= 12f)
         }.minWithOrNull(compareBy<Int> { target -> origins.minOf { distance(it, target) } }
             .thenBy { distance(it, home) }.thenBy { it })
-        f.expedition = unknown?.let { march(w, origins, it, RivalMission.SCOUT, r.name) }
+        return unknown?.let { march(w, origins, it, RivalMission.SCOUT, r.name) }
     }
+
+    /** A place the player has cleared and holds without a city of their own on it. */
+    private fun playerOutpost(camp: Campaign, poi: Poi): Boolean =
+        (poi.kind == PoiKind.CAMP || poi.kind == PoiKind.RUINS) && poi.cleared && !camp.rivalControls(poi.id) && camp.colonyAt(poi.x, poi.y) == null
 
     private fun capture(camp: Campaign, expedition: RivalMarch) {
         val poi = camp.world.pois.firstOrNull { it.id == expedition.targetPoi } ?: return
-        if (poi.cleared) return // A player can arrive before the rival.
         val rival = camp.rival
         val power = rival.army * rival.era.troopPowerMult
+        if (poi.cleared) {
+            // Either the player was faster, or this is an attack on an outpost.
+            if (!playerOutpost(camp, poi) || mind(camp.settings.difficulty).retakeSeconds == 0f || !rival.contact) return
+            val guard = camp.outpostDefense
+            rival.army = (rival.army - guard * 0.4f / rival.era.troopPowerMult).coerceAtLeast(0f)
+            if (power < guard) return camp.report("Your outpost held out against ${rival.name}.", true)
+            rival.frontier.captured += poi.id
+            camp.applyModifiers()
+            return camp.report("${rival.name} took your outpost at the ${poi.kind.label.lowercase()}. Send troops to win it back.", false)
+        }
         if (power < poi.power) {
             rival.army *= 0.85f
             return
@@ -194,7 +352,8 @@ internal object RivalStrategy {
         val origins = w.pois.asSequence().filter { it.id in f.bases }
             .map { w.idx(it.x, it.y) to camp.rivalBaseName(it.id) }.toList()
             .ifEmpty { listOf(w.idx(w.rivalHome.first, w.rivalHome.second) to "${r.name}'s capital") }
-        val units = (r.army / 24f + r.era.index).toInt().coerceIn(3, 10 + 3 * r.era.index)
+        val most = 10 + 3 * r.era.index
+        val units = ((r.army / 24f + r.era.index) * (1f + 0.25f * min(f.harmless, 3))).toInt().coerceIn(3, most)
         for ((origin, name) in origins.sortedBy { distance(it.first, destination) }) {
             val raid = march(w, listOf(origin), destination, RivalMission.RAID, name, units = units) ?: continue
             r.army = (r.army - units * 12f).coerceAtLeast(0f)

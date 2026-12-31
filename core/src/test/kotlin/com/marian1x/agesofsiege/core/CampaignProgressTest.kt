@@ -61,7 +61,7 @@ class CampaignProgressTest {
     fun rivalExploresConquersAndRaidsWithoutPlayerChangingEra() {
         val camp = Campaign(123L, CampaignSettings())
         var forwardRaid: RivalMarch? = null
-        repeat(2100) {
+        repeat(4500) {
             RivalStrategy.step(camp, 1f)
             if (camp.rival.frontier.raid?.origin in camp.rival.frontier.bases.keys.map(camp::rivalBaseName)) {
                 forwardRaid = camp.rival.frontier.raid

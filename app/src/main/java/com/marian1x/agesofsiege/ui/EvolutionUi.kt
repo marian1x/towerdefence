@@ -266,6 +266,14 @@ fun EvolutionDialog(c: GameController) {
                         .background(Brush.horizontalGradient(listOf(Color(0xFF38BDF8), arkColor, GoldLight))),
                 )
             }
+            val rival = camp.rival
+            if (camp.mp == null && rival.contact && !rival.vassal && rival.frontier.ark > 0) {
+                Spacer(Modifier.height(5.dp))
+                GameText(
+                    if (rival.arkLaunched) "${rival.name} left the galaxy before you." else "${rival.name}: stage ${rival.frontier.ark}/${arkStages.size}. Storm the capital to throw them back.",
+                    color = Color(0xFFFFA18F), fontSize = 11.sp, lineHeight = 14.sp,
+                )
+            }
             Spacer(Modifier.height(8.dp))
 
             if (evo.arkLaunched) {

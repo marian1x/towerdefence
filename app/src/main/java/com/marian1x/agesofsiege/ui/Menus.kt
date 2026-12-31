@@ -383,6 +383,14 @@ fun NewGamePanel(c: GameController) {
         )
         SectionLabel("Difficulty")
         ChipRow(Difficulty.entries.map { it.label }, difficulty.ordinal) { difficulty = Difficulty.entries[it] }
+        GameText(
+            when (difficulty) {
+                Difficulty.EASY -> "The rival thinks slowly, makes mistakes and leaves your outposts alone."
+                Difficulty.NORMAL -> "The rival watches your army, raids when it is away and wants your outposts."
+                Difficulty.HARD -> "The rival plays like a good player: no mistakes, raids at the worst moment, learns from every defeat and races you to the Ark."
+            },
+            color = TextDim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp),
+        )
         SectionLabel("Game pace")
         ChipRow(Pace.entries.map { it.label }, pace.ordinal) { pace = Pace.entries[it] }
         GameText(

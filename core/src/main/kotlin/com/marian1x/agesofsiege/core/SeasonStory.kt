@@ -142,7 +142,7 @@ object SeasonStory {
                     rival.defeats > 0 -> "The capital was stormed ${count(rival.defeats, "time")} and never gave in. ${rival.name} had the broken gate hung in the great hall, as a reminder and, some say, as a compliment."
                     else -> "They never settled it. Scouts were sent, letters were burned, armies were counted twice. Neither of them ever found the moment that felt right."
                 },
-                "When the Ark rose, ${rival.name} was standing on a hill with the whole court, wearing the good coat. The court cheered. ${rival.name} only said that next time it would be closer.",
+                if (rival.arkLaunched) "${rival.name} had left first. The other Ark was already a small light among the others when yours rose after it, and for a while the two flew side by side. Nobody has ever agreed on who waved." else "When the Ark rose, ${rival.name} was standing on a hill with the whole court, wearing the good coat. The court cheered. ${rival.name} only said that next time it would be closer.",
             ),
             listOfNotNull(
                 StoryFact("Army", number(rival.army.toInt())), StoryFact("Defense", number(rival.defense.toInt())),

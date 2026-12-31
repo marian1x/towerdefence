@@ -45,6 +45,7 @@ data class Rival(
     val frontier: RivalFrontier = RivalFrontier(),
 ) {
     val era: Era get() = frontier.age ?: EvolutionContent.rivalEraFor(defense)
+    val arkLaunched: Boolean get() = frontier.ark >= EvolutionContent.ARK_STAGES.size
 }
 
 @Serializable
@@ -133,7 +134,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         applyModifiers()
     }
 
-    private fun applyModifiers() {
+    internal fun applyModifiers() {
         val clearedCamps = world.pois.count { it.kind == PoiKind.CAMP && it.cleared && !rivalControls(it.id) }
         evolution.outposts = world.pois.count {
             (it.kind == PoiKind.CAMP || it.kind == PoiKind.RUINS) && it.cleared && !rivalControls(it.id)
@@ -326,6 +327,8 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
                     rival.defense *= 0.6f
                     rival.army *= 0.5f
                     rival.defeats++
+                    val wreck = rival.frontier.ark > 0 && !rival.arkLaunched
+                    if (wreck) rival.frontier.ark--
                     e.loot = e.loot + Cost(plunder.toInt(), 40, 40)
                     if (rival.defeats >= 3 && !rival.vassal) {
                         rival.vassal = true
@@ -334,7 +337,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
                         base.pendingRivalUnits = 0
                         report("${rival.name} bends the knee and becomes your vassal! Tribute will flow to you.", true)
                     } else {
-                        report("You stormed ${rival.name}'s capital (victory ${rival.defeats}/3)! Lost $lost soldiers.", true)
+                        report("You stormed ${rival.name}'s capital (victory ${rival.defeats}/3)! Lost $lost soldiers.${if (wreck) " A stage of their Ark is in ruins." else ""}", true)
                     }
                 } else {
                     report("The assault on ${rival.name}'s capital failed. Lost $lost soldiers.", false)
@@ -367,6 +370,9 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         }
         return won to (before - troops.size)
     }
+
+    /** The guard that a conquered camp or ruin of the player has against the rival. */
+    val outpostDefense: Float get() = 45f + 40f * evolution.era.index
 
     fun rivalControls(poiId: Int): Boolean = mp == null && poiId in rival.frontier.captured
 
@@ -581,6 +587,8 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         expeditions += s.expeditions
         rival = s.rival.copy(frontier = s.rival.frontier.snapshot())
         rival.frontier.age = rival.era
+        // Saves from before the rival had workshops: as many as its age usually has.
+        if (rival.frontier.turns == 0 && rival.frontier.workshops == 0) rival.frontier.workshops = 2 * rival.era.index
         base.pendingRivalUnits = s.pendingRivalUnits
         worldTime = s.worldTime
         nextId = s.nextId
