@@ -109,7 +109,6 @@ fun GameScreen(c: GameController) {
     val hud = c.hud
     BackHandler(enabled = hud.screen != Screen.MENU || hud.overlay != Overlay.NONE) {
         when {
-            hud.overlay == Overlay.ARCADE -> c.backFromArcade()
             hud.overlay == Overlay.ARMORY -> c.closeArmory()
             hud.overlay == Overlay.CARDS -> c.collectCards()
             hud.overlay == Overlay.LOADOUT -> c.closeLoadout()
@@ -161,7 +160,7 @@ fun GameScreen(c: GameController) {
                     }
                 }
                 Screen.WORLD -> WorldMapScreen(c)
-                Screen.MENU -> if (c.arcade.run == null) MainMenu(c)
+                Screen.MENU -> MainMenu(c)
                 Screen.CAMPAIGN -> CampaignMapScreen(c)
             }
         }
@@ -181,7 +180,6 @@ fun GameScreen(c: GameController) {
             Overlay.LEADERBOARD -> LeaderboardDialog(c)
             Overlay.BESTIARY -> BestiaryDialog(hud.bestiaryEnemyId ?: "raider") { hud.overlay = Overlay.NONE }
             Overlay.EVOLUTION -> EvolutionDialog(c)
-            Overlay.ARCADE -> ArcadeScreen(c)
             Overlay.ARMORY -> ArmoryDialog(c)
             Overlay.CARDS -> CardReveal(c)
             Overlay.LOADOUT -> LoadoutDialog(c)

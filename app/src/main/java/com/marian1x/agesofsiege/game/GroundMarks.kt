@@ -7,17 +7,46 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Marks on the ground that make the battlefield read better: soft contact shadows under every raider and
- * soldier, and scorch marks that linger after explosions and fade away. Everything is pooled.
+ * Marks on the ground that make the battlefield read better: soft contact shadows under every raider, soldier
+ * and building, and scorch marks that linger after explosions and fade away. Everything is pooled.
  */
 internal class GroundMarks(private val r3d: Renderer3D) {
     private val shadowMesh = r3d.upload(MeshBuilder().apply { softDisc(this) })
     private val splatMesh = r3d.upload(MeshBuilder().apply { splat(this) })
-    private val shadowMi = r3d.litInstance(0x000000, r3d.decalMaterial, 0.45f)
+    private val shadowMi = r3d.litInstance(0x000000, r3d.decalMaterial, 0.68f)
 
-    private val shadows = ArrayList<Int>()
-    private val shadowInScene = ArrayList<Boolean>()
-    private var used = 0
+    /** Blobs of one shape, shown for the frames in which they are asked for. */
+    private inner class Pool(val mesh: com.marian1x.agesofsiege.engine.Mesh, val mi: com.google.android.filament.MaterialInstance) {
+        private val entities = ArrayList<Int>()
+        private val shown = ArrayList<Boolean>()
+        private var used = 0
+
+        fun begin() {
+            used = 0
+        }
+
+        fun put(x: Float, z: Float, size: Float) {
+            if (used == entities.size) {
+                entities += r3d.createRenderable(mesh, mi, shadows = false).also { r3d.setPriority(it, 2) }
+                shown += false
+            }
+            if (!shown[used]) {
+                r3d.scene.addEntity(entities[used])
+                shown[used] = true
+            }
+            r3d.setTransform(entities[used++], x, 0f, z, scale = size, sy = 1f)
+        }
+
+        fun end() {
+            for (i in used until entities.size) if (shown[i]) {
+                r3d.scene.remove(entities[i])
+                shown[i] = false
+            }
+        }
+    }
+
+    private val units = Pool(shadowMesh, shadowMi)
+    private val buildings = Pool(r3d.upload(MeshBuilder().apply { softBlock(this) }), r3d.litInstance(0x0A0A14, r3d.decalMaterial, 0.8f))
 
     private class Scorch(val entity: Int, val mi: com.google.android.filament.MaterialInstance) {
         var life = 0f
@@ -30,36 +59,22 @@ internal class GroundMarks(private val r3d: Renderer3D) {
     private var nextScorch = 0
     private val rnd = Random(7)
 
-    /** Call once per frame before [shadow]. */
+    /** Call once per frame before [shadow] and [footprint]. */
     fun beginShadows() {
-        used = 0
+        units.begin()
+        buildings.begin()
     }
 
     /** A soft dark blob under a unit at ([x], [z]) with [radius] (smaller and lighter for fliers). */
-    fun shadow(x: Float, z: Float, radius: Float) {
-        if (used == shadows.size) {
-            val e = r3d.createRenderable(shadowMesh, shadowMi, shadows = false)
-            r3d.setPriority(e, 2)
-            shadows += e
-            shadowInScene += false
-        }
-        val e = shadows[used]
-        if (!shadowInScene[used]) {
-            r3d.scene.addEntity(e)
-            shadowInScene[used] = true
-        }
-        r3d.setTransform(e, x, 0f, z, scale = radius, sy = 1f)
-        used++
-    }
+    fun shadow(x: Float, z: Float, radius: Float) = units.put(x, z, radius)
+
+    /** Soft shade around the foot of a building [size] tiles wide. */
+    fun footprint(x: Float, z: Float, size: Float) = buildings.put(x, z, size / 2f)
 
     /** Hides the shadows not used this frame. */
     fun endShadows() {
-        for (i in used until shadows.size) {
-            if (shadowInScene[i]) {
-                r3d.scene.remove(shadows[i])
-                shadowInScene[i] = false
-            }
-        }
+        units.end()
+        buildings.end()
     }
 
     /** A burn mark at an explosion ([radius] in tiles); it fades out over [seconds]. */
@@ -99,10 +114,8 @@ internal class GroundMarks(private val r3d: Renderer3D) {
     }
 
     fun clear() {
-        for (i in shadows.indices) if (shadowInScene[i]) {
-            r3d.scene.remove(shadows[i])
-            shadowInScene[i] = false
-        }
+        beginShadows()
+        endShadows()
         for (s in scorches) if (s.inScene) {
             r3d.scene.remove(s.entity)
             s.inScene = false
@@ -125,6 +138,30 @@ internal class GroundMarks(private val r3d: Renderer3D) {
                 b.triUp(c0 * 0.55f, Y, s0 * 0.55f, c1 * 0.55f, Y, s1 * 0.55f, c1, Y, s1, 0xE0E0E0, 0xE0E0E0, 0x000000)
                 b.triUp(c0 * 0.55f, Y, s0 * 0.55f, c1, Y, s1, c0, Y, s0, 0xE0E0E0, 0x000000, 0x000000)
             }
+        }
+
+        /** A rounded square, dark up to the edge of the tile and fading outside it. */
+        private fun softBlock(b: MeshBuilder) {
+            val n = 32
+            fun p(i: Int, r: Float): Pair<Float, Float> {
+                val a = (i + 0.5f) * 6.2832f / n
+                val c = cos(a); val s = sin(a)
+                // Superellipse: between a circle and the square footprint.
+                val k = r / Math.pow((c * c * c * c + s * s * s * s).toDouble(), 0.25).toFloat()
+                return c * k to s * k
+            }
+            fun band(r0: Float, r1: Float, c0: Int, c1: Int) {
+                for (i in 0 until n) {
+                    val (ax, az) = p(i, r0); val (bx, bz) = p(i + 1, r0)
+                    val (cx, cz) = p(i, r1); val (dx, dz) = p(i + 1, r1)
+                    b.triUp(ax, Y, az, bx, Y, bz, dx, Y, dz, c0, c0, c1)
+                    b.triUp(ax, Y, az, dx, Y, dz, cx, Y, cz, c0, c1, c1)
+                }
+            }
+            band(0.001f, 0.86f, 0xFFFFFF, 0xFFFFFF)
+            band(0.86f, 1.08f, 0xFFFFFF, 0xB4B4B4)
+            band(1.08f, 1.3f, 0xB4B4B4, 0x484848)
+            band(1.3f, 1.62f, 0x484848, 0x000000)
         }
 
         /** A ragged burn splat with darker center. */

@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.marian1x.agesofsiege.core.Ability
-import com.marian1x.agesofsiege.core.ArcadeMode
 import com.marian1x.agesofsiege.core.ArmorySkin
 import com.marian1x.agesofsiege.core.ArmorySlot
 import com.marian1x.agesofsiege.core.ArmoryUpgrade
@@ -174,7 +173,7 @@ data class MapCelebration(
 enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
-    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARCADE, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP, CITY_SIEGES,
+    BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP, CITY_SIEGES,
     CITY_TREASURY, CITY_MARKET, CITY_SEASON,
 }
 
@@ -346,11 +345,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val meshBounds = HashMap<String, FloatArray>()
     private val ringMeshCached by lazy { mesh("ring") { Models.ringMesh(this) } }
     private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, mesh("puff") { Models.puff(this) }, mesh("spark") { Models.spark(this) }, ringMeshCached)
-    internal val arcade = ArcadeStage(r3d, fx, audio) { round ->
-        val record = profile.recordArcade(round.mode, round.score, today())
-        if (record.newBest || record.glory > 0) saveProfile()
-        ArcadeResult(round.score, round.bestChain, round.boostCount, record.best, record.newBest, record.glory)
-    }
     private val arsenalFx = ArsenalFx(r3d, models, fx)
     private val lighting = LightingController(r3d)
     private val cam = CameraController(r3d)
@@ -1138,7 +1132,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     /** Letters wait until nothing else is going on. */
-    val canReadLetters: Boolean get() = launch == null && !inMatch && (battle == null || battle?.finished == true) && city?.raid == null && city?.siege == null && arcade.run == null
+    val canReadLetters: Boolean get() = launch == null && !inMatch && (battle == null || battle?.finished == true) && city?.raid == null && city?.siege == null
 
     fun letterRead(letter: com.marian1x.agesofsiege.core.Notice) {
         letters.remove(letter)
@@ -2179,16 +2173,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         refreshHud()
     }
 
-    fun startArcade(mode: ArcadeMode) {
-        if (hud.screen != Screen.MENU || hud.overlay != Overlay.ARCADE || inMatch || battle != null) return
-        cam.syncView(Screen.MENU, campaign, null)
-        arcade.start(mode)
-    }
-
-    fun backFromArcade() {
-        if (arcade.run != null) arcade.stop() else hud.overlay = Overlay.NONE
-    }
-
     fun toMainMenu() {
         save()
         hud.overlay = Overlay.NONE
@@ -2643,13 +2627,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
         mp?.tick(dt)
         party?.tick(dt)
-        if (hud.overlay == Overlay.ARCADE && arcade.run != null) {
-            audio.music.intensity = 0f
-            audio.music.danger = 0f
-            arcade.finishFrame(dt, prefs.cameraShake)
-            r3d.render(frameTimeNanos)
-            return
-        }
         launch?.let {
             launchFrame(it, dt)
             r3d.render(frameTimeNanos)
@@ -2727,6 +2704,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         syncStructures(simDt, dt)
         syncDrops(dt)
         marks.beginShadows()
+        for (s in game.structures.values) marks.footprint(s.cx, s.cy, max(s.w, s.h).toFloat())
         syncEnemies(alpha, simDt)
         syncTroops(alpha, simDt)
         marks.endShadows()

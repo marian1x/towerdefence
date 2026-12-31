@@ -272,9 +272,6 @@ fun MainMenu(c: GameController) {
                 HomeAction("Play with Friends", R.drawable.ic_unit_knight, Face.Blue, Modifier.weight(1.25f), subtitle = "Co-op, Race & Realm") {
                     c.hud.overlay = Overlay.MULTIPLAYER
                 }
-                HomeAction("Arcade", R.drawable.ic_build_catapult, Face.Blue, Modifier.weight(1f), subtitle = "Three short games") {
-                    c.hud.overlay = Overlay.ARCADE
-                }
             }
             Spacer(Modifier.height(7.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {

@@ -71,7 +71,6 @@ Ages of Siege aims to serve all playstyles — from a 5-minute offline tram ride
 Designed for commutes (train/tram), flights (no internet), or relaxing 1–3 minute breaks:
 - **Campaign Battles** (5–10 min tactical TD levels across biomes & chapters)
 - **Daily Challenge & Endless Mode**
-- **Time-Killer Arcade Mini-Games (planned — Evo Phase 3):** Low-friction, high-satisfaction 1–3 minute modes that don't burn brain cells and always feel rewarding to finish (e.g., *Artillery Barrage* tap-to-blast wave crusher, *Gold Rush* goblin/chest smasher, *Turbo Merge* rapid power-up rampage) playable 100% offline.
 
 ### Pillar 2 — Offline Evolution Mode (vs AI, Pauses When Closed)
 Full multi-era empire & city evolution against smart AI lords and NPC realms, **100% playable offline**:
@@ -168,6 +167,7 @@ Etapa 4 (Play Store packaging & monetization) is intentionally deferred until de
 ### Etapa 2.6 — Living Battlefield (approved 2026-12-05, pushed per package)
 | Task | Details | Status |
 |---|---|---|
+| 2.6.8 Even light | Sun and sky light turn with the camera, so no building has a dark side; no cast shadows, soft contact shade under buildings and units instead (`Renderer3D.turnLight`, `GroundMarks.footprint`) | ✅ |
 | 2.6.1 Living battlefield | `engine/TerrainArt.kt`: transparent ground detail shader (patches, dry spots, worn road edges, flower/leaf/ember speckles), one merged mesh of wind-swept grass tufts, flowers, reeds and fallen leaves (`foliage` material), pebbles, snowdrifts, glowing embers and glossy cracked ice per chapter. Low quality halves the density | ✅ build-24 |
 | 2.6.2 Readable units | `game/GroundMarks.kt`: soft contact shadows under raiders and soldiers (`decal` material), white hit flash, marching dust (snow on frozen maps), fading scorch marks after explosions and volleys; rippling banners at the Keep (`cloth` material) | ✅ build-25 |
 | 2.6.4 Painted mainland | Battles drop the island: `engine/PaintedGround.kt` paints the whole floor in one shader (grass sweeps and clumps, organic dirt roads from a blurred road mask with dark rims, lighter centers and pebbles, wet mud around ponds, a trodden Keep courtyard, darker forest floor, cloud shadows, glowing road rims in the Ashen Marches). Roads leave every gate and run off the map. `TerrainArt.forest` frames the field with stylized forest per chapter (round canopies, autumn colors, snowy pines, burnt trees) and props at its edge (haystacks, log piles, barrels, rocks). Offline Evolution keeps its island | ✅ |

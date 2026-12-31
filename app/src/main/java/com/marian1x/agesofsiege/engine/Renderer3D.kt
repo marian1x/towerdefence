@@ -49,7 +49,7 @@ class Renderer3D(context: Context) {
     val engine: Engine
     val renderer: Renderer
     val scene: Scene
-    /** Second scene for the zoomed-out 3D realm (same sky, its own sun with far-reaching shadows). */
+    /** Second scene for the zoomed-out 3D realm (same sky, its own sun). */
     val realmScene: Scene
     var showingRealm = false
         private set
@@ -88,6 +88,7 @@ class Renderer3D(context: Context) {
 
     companion object {
         const val MAX_POINT_LIGHTS = 4
+        private val REALM_SUN = floatArrayOf(0.5f, -0.9f, -0.45f)
     }
 
     var width = 1
@@ -148,22 +149,15 @@ class Renderer3D(context: Context) {
         realmScene.skybox = scene.skybox
         realmScene.indirectLight = scene.indirectLight
 
-        // Warm sun with clean single-cascade 2048px soft shadows (avoids cascade seam flicker on mobile GPUs).
+        // Warm sun that turns with the camera ([turnLight]), so nothing has a dark side. It casts no shadows, which
+        // would wander over the ground with it: soft contact shade is painted under everything instead.
         sunEntity = EntityManager.get().create()
         LightManager.Builder(LightManager.Type.SUN)
             .color(1.0f, 0.92f, 0.80f)
             .intensity(120_000f)
             .direction(0.45f, -1f, -0.55f)
             .sunAngularRadius(1.6f)
-            .castShadows(true)
-            .shadowOptions(LightManager.ShadowOptions().apply {
-                mapSize = 2048
-                shadowCascades = 1
-                stable = false
-                constantBias = 0.002f
-                normalBias = 0.6f
-                shadowFar = 70f
-            })
+            .castShadows(false)
             .build(engine, sunEntity)
         scene.addEntity(sunEntity)
 
@@ -204,15 +198,7 @@ class Renderer3D(context: Context) {
             .intensity(115_000f)
             .direction(0.5f, -0.9f, -0.45f)
             .sunAngularRadius(1.9f)
-            .castShadows(true)
-            .shadowOptions(LightManager.ShadowOptions().apply {
-                mapSize = 2048
-                shadowCascades = 2
-                stable = false
-                constantBias = 0.004f
-                normalBias = 0.8f
-                shadowFar = 140f
-            })
+            .castShadows(false)
             .build(engine, realmSunEntity)
         realmScene.addEntity(realmSunEntity)
 
@@ -649,7 +635,7 @@ class Renderer3D(context: Context) {
         val sun = lm.getInstance(sunEntity)
         lm.setColor(sun, look.sun[0], look.sun[1], look.sun[2])
         lm.setIntensity(sun, look.sunIntensity)
-        lm.setDirection(sun, look.sunDir[0], look.sunDir[1], look.sunDir[2])
+        turnLight()
         scene.indirectLight?.intensity = look.ibl
         camera.setExposure(look.exposure, 1f / 125f, 100f)
         view.colorGrading = ColorGrading.Builder()
@@ -661,6 +647,23 @@ class Renderer3D(context: Context) {
             .build(engine)
         view.bloomOptions = view.bloomOptions.apply { strength = look.bloom }
         applyFog(look)
+    }
+
+    private val skyTurn = FloatArray(9)
+
+    /** Turns sun and sky light with the camera: every side of a building looks the same when it faces the player. */
+    private fun turnLight() {
+        val yaw = Math.toRadians(camYawDeg.toDouble()).toFloat()
+        val c = cos(yaw); val s = sin(yaw)
+        val lm = engine.lightManager
+        val d = if (showingRealm) REALM_SUN else currentLook.sunDir
+        lm.setDirection(lm.getInstance(if (showingRealm) realmSunEntity else sunEntity), d[0] * c + d[2] * s, d[1], d[2] * c - d[0] * s)
+        // Column-major rotation around Y; both scenes share the sky light.
+        val m = skyTurn
+        m[0] = c; m[1] = 0f; m[2] = -s
+        m[3] = 0f; m[4] = 1f; m[5] = 0f
+        m[6] = s; m[7] = 0f; m[8] = c
+        scene.indirectLight?.setRotation(m)
     }
 
     /**
@@ -883,6 +886,7 @@ class Renderer3D(context: Context) {
         )
         val aspect = width.toDouble() / height.coerceAtLeast(1)
         camera.setProjection(fovDeg, aspect, 1.0, 320.0, Camera.Fov.VERTICAL)
+        turnLight()
         if (!showingRealm) {
             val lm = engine.lightManager
             lm.setPosition(lm.getInstance(anchorPointLight), camTargetX, 1.0f, camTargetZ)
