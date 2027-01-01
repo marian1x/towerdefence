@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.AgesOfSiege" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/window_sky</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowSplashScreenBackground">#26307A</item>
+    </style>
+</resources>
