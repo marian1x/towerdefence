@@ -341,18 +341,16 @@ internal fun EventChip(c: GameController, city: CityState, now: Long) {
 internal fun WorkStatus(c: GameController, city: CityState, now: Long) {
     val step = SeasonRules.next(city) ?: return
     val work = city.work
-    val ready = work == null && SeasonRules.refusal(city, step) == null
-    if (work == null && !ready) return
+    // What could begin shows on the button of the age.
+    if (work == null) return
     Column(
         Modifier.width(172.dp).tray(PanelCardBg, 9.dp, rim = if (step.ark) ArkColor else Gold).clickable { UiSound.click(); c.openSeason(0) }.padding(horizontal = 9.dp, vertical = 4.dp),
     ) {
-        if (work == null) GameText("Ready: ${step.name}", color = Success, fontSize = 11.sp, maxLines = 1) else {
-            Row {
-                GameText(step.name, fontSize = 11.sp, maxLines = 1, color = if (step.ark) ArkColor else Color.White, modifier = Modifier.weight(1f))
-                GameText(duration(work.endsMs - now), color = GoldLight, fontSize = 11.sp)
-            }
-            Spacer(Modifier.height(2.dp))
-            GameBar(done(work, now), Face.Gold, Modifier.fillMaxWidth(), height = 7.dp)
+        Row {
+            GameText(step.name, fontSize = 11.sp, maxLines = 1, color = if (step.ark) ArkColor else Color.White, modifier = Modifier.weight(1f))
+            GameText(duration(work.endsMs - now), color = GoldLight, fontSize = 11.sp)
         }
+        Spacer(Modifier.height(2.dp))
+        GameBar(done(work, now), Face.Gold, Modifier.fillMaxWidth(), height = 7.dp)
     }
 }

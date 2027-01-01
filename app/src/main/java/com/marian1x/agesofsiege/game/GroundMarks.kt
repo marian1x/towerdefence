@@ -13,7 +13,6 @@ import kotlin.random.Random
 internal class GroundMarks(private val r3d: Renderer3D) {
     private val shadowMesh = r3d.upload(MeshBuilder().apply { softDisc(this) })
     private val splatMesh = r3d.upload(MeshBuilder().apply { splat(this) })
-    private val shadowMi = r3d.litInstance(0x000000, r3d.decalMaterial, 0.68f)
 
     /** Blobs of one shape, shown for the frames in which they are asked for. */
     private inner class Pool(val mesh: com.marian1x.agesofsiege.engine.Mesh, val mi: com.google.android.filament.MaterialInstance) {
@@ -45,7 +44,9 @@ internal class GroundMarks(private val r3d: Renderer3D) {
         }
     }
 
-    private val units = Pool(shadowMesh, shadowMi)
+    /** Friend and foe stand on shadows of a different color: blue and red, dark enough to stay shadows. */
+    private val friends = Pool(shadowMesh, r3d.litInstance(0x0A2A78, r3d.decalMaterial, 0.72f))
+    private val foes = Pool(shadowMesh, r3d.litInstance(0x86100A, r3d.decalMaterial, 0.74f))
     private val buildings = Pool(r3d.upload(MeshBuilder().apply { softBlock(this) }), r3d.litInstance(0x0A0A14, r3d.decalMaterial, 0.8f))
 
     private class Scorch(val entity: Int, val mi: com.google.android.filament.MaterialInstance) {
@@ -61,19 +62,21 @@ internal class GroundMarks(private val r3d: Renderer3D) {
 
     /** Call once per frame before [shadow] and [footprint]. */
     fun beginShadows() {
-        units.begin()
+        friends.begin()
+        foes.begin()
         buildings.begin()
     }
 
-    /** A soft dark blob under a unit at ([x], [z]) with [radius] (smaller and lighter for fliers). */
-    fun shadow(x: Float, z: Float, radius: Float) = units.put(x, z, radius)
+    /** A soft dark blob under a unit at ([x], [z]) with [radius] (smaller for fliers), who fights for the player or against. */
+    fun shadow(x: Float, z: Float, radius: Float, friend: Boolean) = (if (friend) friends else foes).put(x, z, radius * 1.12f)
 
     /** Soft shade around the foot of a building [size] tiles wide; it lies below the pavement the building may stand on. */
     fun footprint(x: Float, z: Float, size: Float) = buildings.put(x, z, size / 2f, 0.014f - Y)
 
     /** Hides the shadows not used this frame. */
     fun endShadows() {
-        units.end()
+        friends.end()
+        foes.end()
         buildings.end()
     }
 

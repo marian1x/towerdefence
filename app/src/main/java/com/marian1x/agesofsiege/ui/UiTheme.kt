@@ -9,10 +9,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate as turned
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextLayoutResult
@@ -139,7 +142,7 @@ internal fun GameText(
 enum class GameIcon {
     STAR, STAR_OUTLINE, LOCK, TROPHY, SWORDS, SHIELD, CROWN, FLAME, SNOWFLAKE, WINGS,
     PLAY, PAUSE, MENU, CLOSE, BACK, GEAR, SCROLL, CALENDAR, USERS, COMPASS,
-    ROTATE_LEFT, ROTATE_RIGHT, SKULL, GLORY, CHECK, CHEVRON_RIGHT, BOLT, CASTLE, GEM, CHAT,
+    ROTATE_LEFT, ROTATE_RIGHT, SKULL, GLORY, CHECK, CHEVRON_RIGHT, BOLT, CASTLE, GEM, CHAT, HAMMER, FOLD,
 }
 
 @Composable
@@ -427,6 +430,24 @@ internal fun DrawScope.drawGameIcon(icon: GameIcon, color: Color) {
             }
             drawPath(p, color, style = Stroke(stroke * 1.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
+        GameIcon.HAMMER -> turned(-40f, Offset(cx, cy)) {
+            drawRoundRect(color, Offset(cx - r * 0.15f, cy - r * 0.3f), Size(r * 0.3f, r * 1.3f), CornerRadius(r * 0.12f))
+            drawRoundRect(color, Offset(cx - r * 0.72f, cy - r * 0.92f), Size(r * 1.2f, r * 0.62f), CornerRadius(r * 0.14f))
+            drawPath(Path().apply {
+                moveTo(cx + r * 0.42f, cy - r * 0.92f)
+                lineTo(cx + r * 0.98f, cy - r * 0.5f)
+                lineTo(cx + r * 0.42f, cy - r * 0.32f)
+                close()
+            }, color)
+        }
+        GameIcon.FOLD -> {
+            val p = Path().apply {
+                moveTo(cx - r * 0.7f, cy - r * 0.3f)
+                lineTo(cx, cy + r * 0.42f)
+                lineTo(cx + r * 0.7f, cy - r * 0.3f)
+            }
+            drawPath(p, color, style = Stroke(stroke * 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
         GameIcon.BOLT -> {
             val p = Path().apply {
                 moveTo(cx + r * 0.12f, cy - r * 0.9f)
@@ -670,6 +691,28 @@ internal fun RoundButton(
         } else {
             GameText(label, color = Color.White, fontFamily = GameFont, fontSize = 15.sp)
         }
+    }
+}
+
+/** A picture button with its name below, for the row at the foot of the screen. */
+@Composable
+internal fun TileButton(icon: GameIcon, label: String, face: Face = Face.Panel, size: Dp = 44.dp, badge: String? = null, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, tween(80), label = "tileScale")
+    Column(
+        Modifier.scale(scale).clickable(interactionSource = interaction, indication = null, onClickLabel = label) { UiSound.click(); onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.padding(horizontal = 2.dp)) {
+            Box(Modifier.size(size).raised(face, size * 0.28f, 3.dp, pressed).padding(bottom = 3.dp), contentAlignment = Alignment.Center) {
+                VectorIcon(icon, color = Color.White, size = size * 0.56f)
+            }
+            if (badge != null) Box(Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-4).dp).raised(Face.Red, 8.dp, 0.dp).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                GameText(badge, fontFamily = GameFont, fontSize = 10.sp)
+            }
+        }
+        GameText(label, fontFamily = GameFont, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false)
     }
 }
 

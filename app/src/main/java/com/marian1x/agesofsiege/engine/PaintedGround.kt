@@ -540,7 +540,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             vec2 beyond = max(materialParams.field.xy - p, p - materialParams.field.zw);
                             float outside = smoothstep(-0.2, 2.6, max(beyond.x, beyond.y));
                             grass = mix(grass, materialParams.forest.rgb, outside * 0.8);
-                            grass *= 1.0 + ((fine.r - 0.5) * 1.35 + (mid.r - 0.5) * 0.35) * strokes;
+                            grass *= 1.0 + ((fine.r - 0.5) * 0.8 + (mid.r - 0.5) * 0.3) * strokes;
                             // A plaza of big slabs, one to a tile, crossed by service channels with a line of running light.
                             float aaP = max(fwidth(p.x) + fwidth(p.y), 0.004) * 0.6;
                             highp vec2 cell = floor(p);
@@ -571,7 +571,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             // Packed dirt: worn lighter toward the middle, brushed and pebbled.
                             float worn = smoothstep(0.08, 0.42, roadIn + (mid.g - 0.5) * 0.35);
                             vec3 dirt = mix(materialParams.road.rgb, materialParams.roadLight.rgb, worn);
-                            dirt *= 1.0 + (fine.g - 0.5) * 0.7;
+                            dirt *= 1.0 + (fine.g - 0.5) * 0.45;
                             dirt *= 1.0 - smoothstep(0.52, 0.72, 1.0 - broad.g) * 0.12;
                             // Streets: asphalt with painted edges and a dashed line down the middle.
                             vec3 street = mix(materialParams.road.rgb, materialParams.roadLight.rgb, 0.35 + 0.5 * (fine.g - 0.5) + 0.4 * broad.g);

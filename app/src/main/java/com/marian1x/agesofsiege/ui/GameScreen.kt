@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -372,6 +373,13 @@ private fun Hud(c: GameController) {
     var hudWidth by remember { mutableIntStateOf(0) }
     var chipsWidth by remember { mutableIntStateOf(0) }
     var bannerWidth by remember { mutableIntStateOf(0) }
+    // The build cards are folded away in a calm city and open in a battle.
+    var dock by remember(hud.inBattle) { mutableStateOf(hud.inBattle) }
+    val dockOpen = dock || hud.tutorialStep == TutorialStep.SELECT_ARCHER
+    val maySay = c.city?.watch == null && hud.siege == null && c.city?.raid == null
+    BackHandler(enabled = dock && !hud.inBattle && hud.overlay == Overlay.NONE) {
+        if (hud.mode is InputMode.Build) c.selectBuild(null) else dock = false
+    }
     Box(Modifier.fillMaxSize().stillPadding().padding(6.dp).onSizeChanged { hudWidth = it.width }) {
         if (hud.intro) {
             Panel(Modifier.align(Alignment.Center), accent = Gold, cornerRadius = 16.dp) {
@@ -431,6 +439,7 @@ private fun Hud(c: GameController) {
         // Top-right compact controls.
         Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                CameraControls(c)
                 if (!c.inMatch && c.city?.calm != true && c.city?.watch == null) {
                     RoundButton(
                         icon = if (hud.paused) GameIcon.PLAY else GameIcon.PAUSE,
@@ -443,43 +452,6 @@ private fun Hud(c: GameController) {
                 }
                 if (c.city?.calm == true) ChatButton(c, 36.dp)
                 RoundButton(icon = GameIcon.MENU, onClick = { hud.overlay = Overlay.PAUSE }, actionLabel = "Menu", size = 36.dp)
-            }
-            Spacer(Modifier.height(4.dp))
-            CameraControls(c)
-            Spacer(Modifier.height(5.dp))
-            val city = c.city
-            if (city != null) {
-                if (city.calm) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        city.city?.let { now ->
-                            val ready = now.work == null && com.marian1x.agesofsiege.core.SeasonRules.next(now)?.let { com.marian1x.agesofsiege.core.SeasonRules.refusal(now, it) == null } == true
-                            NavButton(if (now.era == Era.CYBERPUNK) "ARK ${now.ark}/5" else now.era.shortLabel.uppercase(), icon = GameIcon.STAR, highlight = ready) { c.openSeason() }
-                        }
-                        NavButton("KEEP · LV.${city.city?.keepLevel ?: 1}", icon = GameIcon.CASTLE) { c.openKeep() }
-                        NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SHIELD) { hud.overlay = Overlay.ARMY }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        NavButton("TREASURY", icon = GameIcon.GEM) { c.openTreasury() }
-                        if (city.city?.rules?.market == true) NavButton(if (city.offers > 0) "MARKET (${city.offers})" else "MARKET", icon = GameIcon.CROWN, highlight = city.offers > 0) { c.openMarket() }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        NavButton("MAP", icon = GameIcon.COMPASS, highlight = city.incoming.isNotEmpty()) { c.openRealm() }
-                        if (city.city?.rules?.sieges == true) NavButton("ATTACK", icon = GameIcon.SWORDS) { c.openSieges() }
-                        if ((city.city?.rules?.allianceSize ?: 0) > 0) AllianceButton(c, city)
-                    }
-                }
-            } else if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val evoReady = c.campaign.canAdvanceEra().first || c.campaign.canBuildArkStage().first
-                NavButton(
-                    if (hud.era == Era.CYBERPUNK) "KEEP · ARK ${hud.arkStage}/5" else "KEEP · LV.${c.campaign.evolution.keepLevel}",
-                    icon = GameIcon.CASTLE,
-                    highlight = evoReady,
-                ) { c.openKeep() }
-                NavButton("ARMY ${hud.armyTotal}/${hud.armyCap}", icon = GameIcon.SWORDS) { hud.overlay = Overlay.ARMY }
-                NavButton(
-                    if (hud.expeditionCount > 0) "REALM •${hud.expeditionCount}" else "REALM",
-                    icon = GameIcon.COMPASS,
-                ) { c.openRealm() }
             }
             if (updateWaiting) {
                 Spacer(Modifier.height(4.dp))
@@ -535,7 +507,8 @@ private fun Hud(c: GameController) {
                     }
                 }
             } else {
-                if (mode !is InputMode.Normal) {
+                if (mode is InputMode.Build && !hud.inBattle) PlacingCard(c, mode.defId)
+                else if (mode !is InputMode.Normal) {
                     val statLine = (mode as? InputMode.Build)?.let { buildStatSummary(it.defId) }
                     val text = when (mode) {
                         is InputMode.Build -> if (mode.defId == "wall") "Tap tiles for Wall" else "Tap tile: ${nameOf(mode.defId)}" + (statLine?.let { " · $it" } ?: "")
@@ -559,10 +532,17 @@ private fun Hud(c: GameController) {
                     }
                 }
                 val siege = hud.siege
-                if (c.city?.watch != null) MenuButton("LEAVE", icon = GameIcon.BACK, onClick = c::leaveWatch) else if (siege != null) SiegeBar(c, siege) else if (c.city?.raid == null) BuildBar(c, Modifier)
+                if (c.city?.watch != null) MenuButton("LEAVE", icon = GameIcon.BACK, onClick = c::leaveWatch) else if (siege != null) SiegeBar(c, siege)
+                else if (maySay && (hud.inBattle || mode !is InputMode.Build)) {
+                    if (dockOpen) BuildBar(c, Modifier) { dock = false }
+                    else TileButton(GameIcon.HAMMER, "BUILD", Face.Gold, size = 56.dp) { dock = true }
+                }
             }
         }
-        AbilityBar(c, Modifier.align(Alignment.BottomEnd))
+        Row(Modifier.align(Alignment.BottomEnd), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            if (!hud.inBattle && !dockOpen && hud.mode is InputMode.Normal && hud.selected == null && hud.squadSel == null) PlaceTiles(c)
+            AbilityBar(c)
+        }
         AnimatedVisibility(
             visible = hud.selected != null || hud.squadSel != null,
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -573,6 +553,54 @@ private fun Hud(c: GameController) {
             val picked = hud.selected
             if (picked != null) SelectionPanel(c, picked) else if (squad != null) SquadPanel(c, squad)
         }
+    }
+}
+
+/** Where a ruler can go from the base: one row of pictures at the foot of the screen. */
+@Composable
+private fun PlaceTiles(c: GameController) {
+    val hud = c.hud
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+        val play = c.city
+        if (play == null) {
+            val evoReady = c.campaign.canAdvanceEra().first || c.campaign.canBuildArkStage().first
+            TileButton(
+                GameIcon.CASTLE, if (hud.era == Era.CYBERPUNK) "ARK ${hud.arkStage}/5" else "KEEP ${c.campaign.evolution.keepLevel}",
+                if (evoReady) Face.Gold else Face.Panel,
+            ) { c.openKeep() }
+            TileButton(GameIcon.SHIELD, "${hud.armyTotal}/${hud.armyCap}") { hud.overlay = Overlay.ARMY }
+            TileButton(GameIcon.COMPASS, "REALM", Face.Blue, badge = hud.expeditionCount.takeIf { it > 0 }?.toString()) { c.openRealm() }
+            return@Row
+        }
+        val now = play.city ?: return@Row
+        if (!play.calm) return@Row
+        val ready = now.work == null && com.marian1x.agesofsiege.core.SeasonRules.next(now)?.let { com.marian1x.agesofsiege.core.SeasonRules.refusal(now, it) == null } == true
+        TileButton(GameIcon.STAR, if (now.era == Era.CYBERPUNK) "ARK ${now.ark}/5" else "AGE", if (ready) Face.Gold else Face.Panel) { c.openSeason() }
+        TileButton(GameIcon.CASTLE, "KEEP ${now.keepLevel}") { c.openKeep() }
+        TileButton(GameIcon.SHIELD, "${hud.armyTotal}/${hud.armyCap}") { hud.overlay = Overlay.ARMY }
+        TileButton(GameIcon.GEM, "JEWELS") { c.openTreasury() }
+        if (now.rules.market) TileButton(GameIcon.CROWN, "MARKET", badge = play.offers.takeIf { it > 0 }?.toString()) { c.openMarket() }
+        if (now.rules.allianceSize > 0) TileButton(GameIcon.USERS, play.talk.tag.ifEmpty { "ALLIES" }, badge = play.talk.calls.takeIf { it > 0 }?.toString()) { c.openAlliance() }
+        if (now.rules.sieges) TileButton(GameIcon.SWORDS, "ATTACK") { c.openSieges() }
+        TileButton(GameIcon.COMPASS, "MAP", Face.Blue, size = 54.dp, badge = play.incoming.size.takeIf { it > 0 }?.toString()) { c.openRealm() }
+    }
+}
+
+/** What is about to be built, while the cards make room for the city. */
+@Composable
+private fun PlacingCard(c: GameController, defId: String) {
+    val era = c.hud.era
+    Row(
+        Modifier.tray(Color(0xF0262A63), 13.dp, rim = Gold.copy(alpha = 0.7f)).padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(Modifier.size(46.dp).tray(Color(0xFF58B7F2), 9.dp, rim = Color(0xFFA5E2FF)), contentAlignment = Alignment.Center) { BuildIcon(defId, era, Modifier.size(44.dp)) }
+        Column {
+            GameText(nameOf(defId, era), fontFamily = GameFont, fontSize = 14.sp, color = GoldLight, maxLines = 1)
+            buildStatSummary(defId)?.let { GameText(it, color = Color.White, fontSize = 10.sp, maxLines = 1) }
+            GameText(if (defId == "wall") "Tap the tiles for the wall" else "Tap the ground where it should stand", color = TextDim, fontSize = 11.sp, maxLines = 1)
+        }
+        RoundButton(icon = GameIcon.CLOSE, onClick = { c.selectBuild(null); c.hud.mode = InputMode.Normal }, actionLabel = "Cancel", size = 32.dp, face = Face.Red)
     }
 }
 
@@ -830,10 +858,10 @@ private fun TutorialBanner(step: TutorialStep, onSkip: () -> Unit, modifier: Mod
 
 @Composable
 internal fun CameraControls(c: GameController) {
+    c.frame.intValue // two fingers turn the view too
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        RoundButton(icon = GameIcon.ROTATE_LEFT, onClick = { c.onRotate(clockwiseDegrees = -45f) }, actionLabel = "Rotate view left", size = 32.dp)
-        RoundButton("N", onClick = c::resetCameraRotation, highlight = !c.cameraRotated, actionLabel = "Reset view to north", size = 32.dp)
-        RoundButton(icon = GameIcon.ROTATE_RIGHT, onClick = { c.onRotate(clockwiseDegrees = 45f) }, actionLabel = "Rotate view right", size = 32.dp)
+        if (c.cameraRotated) RoundButton("N", onClick = c::resetCameraRotation, highlight = true, actionLabel = "Reset view to north", size = 36.dp)
+        RoundButton(icon = GameIcon.ROTATE_RIGHT, onClick = { c.onRotate(clockwiseDegrees = 45f) }, actionLabel = "Rotate view", size = 36.dp)
     }
 }
 
@@ -841,7 +869,7 @@ private val defenseCards = Content.towers.map { it.id }
 private val townCards = listOf("barracks", "house", "lumber", "quarry")
 
 @Composable
-private fun BuildBar(c: GameController, modifier: Modifier) {
+private fun BuildBar(c: GameController, modifier: Modifier, onFold: () -> Unit) {
     val hud = c.hud
     var town by remember { mutableStateOf(false) }
     if (hud.inBattle) town = false
@@ -859,7 +887,10 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
                 if (!town && hud.mode is InputMode.Build) c.selectBuild(null)
                 town = true
             }
-        }
+            Box(Modifier.width(64.dp).raised(Face.Blue, 10.dp, 3.dp).clickable { UiSound.click(); onFold() }.padding(top = 4.dp, bottom = 7.dp), contentAlignment = Alignment.Center) {
+                VectorIcon(GameIcon.FOLD, size = 16.dp)
+            }
+        } else RoundButton(icon = GameIcon.FOLD, onClick = onFold, actionLabel = "Fold the cards away", size = 32.dp)
         val cards = if (town) townCards else if (hud.inBattle) hud.towers else hud.towers.ifEmpty { defenseCards }
         val squads = if (town) emptyList() else hud.troops
         val count = cards.size + squads.size
@@ -877,7 +908,8 @@ private fun BuildBar(c: GameController, modifier: Modifier) {
             BoxWithConstraints(Modifier.weight(1f, fill = false)) {
             // Slightly narrower cards when that shows all of them without scrolling.
             val fit = (maxWidth - 2.dp - 4.dp * (count - 1)) / count.coerceAtLeast(1)
-            val cardWidth = if (fit >= 64.dp) minOf(fit, 86.dp) else 86.dp
+            val widest = if (hud.inBattle) 66.dp else 86.dp
+            val cardWidth = if (fit >= (if (hud.inBattle) 52.dp else 64.dp)) minOf(fit, widest) else widest
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(end = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -935,6 +967,7 @@ private fun BuildCard(
         ).value
     } else 1f
     val lines = if (era == Era.MEDIEVAL) 1 else 2
+    val compact = width < 70.dp
     Column(
         Modifier
             .scale(pulseScale)
@@ -952,7 +985,8 @@ private fun BuildCard(
             BuildIcon(id, era, Modifier.size(45.dp).alpha(if (affordable) 1f else 0.6f))
         }
         Spacer(Modifier.height(2.dp))
-        GameText(
+        // In a battle the picture is enough; the name is in the hint once the card is chosen.
+        if (!compact) GameText(
             nameOf(id, era),
             color = if (affordable || selected) Color.White else TextDim,
             fontSize = cardNameSize(width),
@@ -963,7 +997,8 @@ private fun BuildCard(
             maxLines = lines,
             overflow = TextOverflow.Ellipsis,
         )
-        CostRow(cost, affordable, fontSize = 12)
+        // All cards are equally tall, whether the price needs one line or two.
+        Box(Modifier.heightIn(min = if (compact) 0.dp else 31.dp), contentAlignment = Alignment.Center) { CostRow(cost, affordable, fontSize = 12) }
     }
 }
 
@@ -1194,7 +1229,7 @@ internal fun ActionButton(
         modifier
             .raised(if (enabled) face else Face.Grey, 11.dp, 3.5.dp)
             .clickable(enabled = enabled) { UiSound.click(); onClick() }
-            .padding(top = 5.dp, bottom = 9.dp),
+            .padding(start = 5.dp, end = 5.dp, top = 5.dp, bottom = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         GameText(label, color = if (enabled) Color.White else TextDim, fontFamily = GameFont, fontSize = 14.sp)

@@ -78,6 +78,14 @@ class Renderer3D(context: Context) {
     lateinit var clothMaterial: Material
     /** Ground decals (contact shadows, scorch marks): color from the tint, opacity = tint alpha x vertex red. */
     lateinit var decalMaterial: Material
+    /** Soft clouds of smoke, dust and fire. */
+    lateinit var vaporMaterial: Material
+    /** How bright the day is, for everything that is not lit by the sun itself: 1 at noon, less at night. */
+    val daylight: Float
+        get() {
+            val e = 16f / currentLook.exposure
+            return ((0.72f * currentLook.sunIntensity / 88_000f + 0.28f * currentLook.ibl / 25_000f) * e * e).coerceIn(0.3f, 1.05f)
+        }
     /** Shared instance for static scenery (white tint, no flash). */
     val defaultLit: MaterialInstance
 
@@ -133,6 +141,7 @@ class Renderer3D(context: Context) {
         buildFoliageMaterial()
         buildClothMaterial()
         buildDecalMaterial()
+        buildVaporMaterial()
         markerLayer = MarkerLayer(this)
         MaterialBuilder.shutdown()
         defaultLit = litInstance(0xFFFFFF)
@@ -477,6 +486,51 @@ class Renderer3D(context: Context) {
                         prepareMaterial(material);
                         float a = materialParams.tint.a * getColor().r;
                         material.baseColor = vec4(materialParams.tint.rgb * a, a);
+                    }
+                    """.trimIndent()
+                )
+        )
+    }
+
+    /**
+     * Smoke, dust and fire: a soft lumpy cloud on a square that faces the camera (see [setBillboard]).
+     * "seed" gives every cloud a shape of its own and lets it churn, "heat" 1 = it burns instead of being lit by the day.
+     */
+    private fun buildVaporMaterial() {
+        vaporMaterial = compile(
+            MaterialBuilder()
+                .name("vapor")
+                .variable(MaterialBuilder.Variable.CUSTOM0, "at")
+                .require(MaterialBuilder.VertexAttribute.COLOR)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "seed")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "heat")
+                .shading(MaterialBuilder.Shading.UNLIT)
+                .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
+                .doubleSided(true)
+                .depthWrite(false)
+                .materialVertex(
+                    """
+                    void materialVertex(inout MaterialVertexInputs material) {
+                        material.at = getPosition();
+                    }
+                    """.trimIndent()
+                )
+                .material(
+                    """
+                    void material(inout MaterialInputs material) {
+                        prepareMaterial(material);
+                        vec2 q = variable_at.xy;
+                        float s = materialParams.seed;
+                        float heat = materialParams.heat;
+                        float lumps = sin(q.x * 4.7 + s) * sin(q.y * 4.1 + s * 1.7) + 0.5 * sin(q.x * 8.3 - s * 1.3 + q.y * 3.0) * sin(q.y * 9.1 + s * 0.7);
+                        float edge = 0.8 + 0.13 * lumps;
+                        float r = length(q);
+                        float a = (1.0 - smoothstep(edge - mix(0.42, 0.3, heat), edge, r)) * materialParams.tint.a;
+                        vec3 smoke = materialParams.tint.rgb * (0.82 + 0.26 * q.y - 0.1 * q.x + 0.1 * lumps);
+                        vec3 fire = mix(materialParams.tint.rgb, vec3(1.0, 0.95, 0.8), smoothstep(0.7, 0.05, r / edge) * 0.75) * (1.0 + materialParams.flash);
+                        material.baseColor = vec4(mix(smoke, fire, heat) * a, a);
                     }
                     """.trimIndent()
                 )
@@ -832,6 +886,18 @@ class Renderer3D(context: Context) {
         m[8] = s * cp * scale; m[9] = -sp * scale; m[10] = c * cp * scale; m[11] = 0f
         m[12] = x; m[13] = y; m[14] = z; m[15] = 1f
         tm.setTransform(inst, m)
+    }
+
+    /** A square that faces the camera, pulled [toward] it so that the ground doesn't cut it. */
+    fun setBillboard(e: Int, x: Float, y: Float, z: Float, size: Float, toward: Float) {
+        val b = if (basisValid) basisBuf else basis()
+        val f = b[1]; val r = b[2]; val u = b[3]
+        val m = tmpMat
+        m[0] = r[0] * size; m[1] = r[1] * size; m[2] = r[2] * size; m[3] = 0f
+        m[4] = u[0] * size; m[5] = u[1] * size; m[6] = u[2] * size; m[7] = 0f
+        m[8] = -f[0] * size; m[9] = -f[1] * size; m[10] = -f[2] * size; m[11] = 0f
+        m[12] = x - f[0] * toward; m[13] = y - f[1] * toward; m[14] = z - f[2] * toward; m[15] = 1f
+        engine.transformManager.let { it.setTransform(it.getInstance(e), m) }
     }
 
     /** Turns [e] around the axis that looks at the south (the sails of a windmill). */

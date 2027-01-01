@@ -329,6 +329,13 @@ object Models {
         }
     }
 
+    /** The square that smoke and fire are painted on. */
+    fun vapor(b: MeshBuilder) = with(b) {
+        val c = Palette.WHITE
+        triUp(-1f, -1f, 0f, 1f, -1f, 0f, 1f, 1f, 0f, c, c, c)
+        triUp(-1f, -1f, 0f, 1f, 1f, 0f, -1f, 1f, 0f, c, c, c)
+    }
+
     fun spark(b: MeshBuilder) = with(b) { ico(0.58f, Palette.WHITE, 0) }
 
     fun cube(b: MeshBuilder) = with(b) {

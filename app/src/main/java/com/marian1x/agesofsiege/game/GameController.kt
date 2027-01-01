@@ -359,7 +359,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val meshCache = HashMap<String, Mesh>()
     private val meshBounds = HashMap<String, FloatArray>()
     private val ringMeshCached by lazy { mesh("ring") { Models.ringMesh(this) } }
-    private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, mesh("puff") { Models.puff(this) }, mesh("spark") { Models.spark(this) }, ringMeshCached)
+    private val fx = Fx(r3d, mesh("cube") { Models.cube(this) }, mesh("vapor") { Models.vapor(this) }, mesh("spark") { Models.spark(this) }, ringMeshCached)
     private val arsenalFx = ArsenalFx(r3d, models, fx)
     private val lighting = LightingController(r3d)
     private val cam = CameraController(r3d)
@@ -446,9 +446,34 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         var z = 0f
     }
 
-    private class Corpse(val model: Model, val x: Float, val z: Float, val yaw: Float, val scale: Float) {
+    private class Corpse(val model: Model, var x: Float, var z: Float, var yaw: Float, val scale: Float) {
         var t = 0f
+        /** Thrown into the air by an explosion. */
+        var y = 0f
+        var vx = 0f
+        var vy = 0f
+        var vz = 0f
     }
+
+    /** A building that is falling down: it leans over and sinks into its own dust. */
+    private class Ruin(val visual: StructureVisual, val x: Float, val z: Float) {
+        var t = 0f
+        val lean = (if (Random.nextBoolean()) 1f else -1f) * (0.35f + Random.nextFloat() * 0.3f)
+    }
+
+    private val ruins = ArrayList<Ruin>()
+
+    /** Explosions of this step (x, z, reach): whoever dies in them is thrown. */
+    private val blasts = ArrayList<FloatArray>()
+
+    /** Seconds since the Keep began to fall; below zero while it stands. */
+    private var keepFall = -1f
+    private var keepBlastAt = 0f
+
+    /** What happens once the last moment of a battle has been seen, and when. */
+    private var afterBattle: (() -> Unit)? = null
+    private var afterBattleIn = 0f
+    private var shakeClock = 0f
 
     private val structureVisuals = HashMap<Int, StructureVisual>()
     private val enemyVisuals = HashMap<Int, EnemyVisual>()
@@ -1049,7 +1074,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         record?.achievements?.forEach { toast("🏆 ${it.name} (+${it.glory} Glory)", 0xFFFFD34D) }
         if (!won && record?.achievements?.isNotEmpty() == true) audio.play("achievement", 0.8f, minGapMs = 0)
         hud.mode = InputMode.Normal
-        hud.overlay = Overlay.RESULTS
+        if (!won) fallKeep()
+        afterBattleIn = if (won) 0.9f else KEEP_FALL
+        afterBattle = { hud.overlay = Overlay.RESULTS }
     }
 
     fun playerName(): String = profile.name.ifBlank { hud.settings.lordName.takeIf { it != "Lord of the Keep" } ?: "Commander" }
@@ -2788,6 +2815,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun clearVisuals() {
         foeCity = false
+        ruins.forEach { releaseStructureVisual(it.visual) }
+        ruins.clear()
+        blasts.clear()
+        keepFall = -1f
+        afterBattle = null
         villagers.clear()
         structureVisuals.values.forEach(::releaseStructureVisual)
         structureVisuals.clear()
@@ -2863,7 +2895,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
         }
         val watched = city?.watch
-        if (watched != null && watched.done && city?.watchOver == false) city?.watchFinished()
+        if (watched != null && watched.done && city?.watchOver == false && keepFall !in 0f..KEEP_FALL) city?.watchFinished()
         if (simulating && b != null && co != null) {
             stepCoop(b, co, dt)
         } else if (watched != null) {
@@ -2884,7 +2916,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     break
                 }
                 if (siege?.over == true) {
-                    city?.endSiege()
+                    if (keepFall < 0f) city?.endSiege() else {
+                        // The army watches the Keep come down before it goes home.
+                        afterBattleIn = KEEP_FALL
+                        afterBattle = { city?.endSiege() }
+                    }
                     break
                 }
             }
@@ -2897,7 +2933,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val alpha = ((co?.acc ?: acc) / BaseGame.DT).coerceIn(0f, 1f)
         // A calm online city has no battle running, but its people and flags still move.
         val living = simulating || (city?.calm == true && hud.screen == Screen.GAME)
-        val simDt = if (!living) 0f else dt * timeScale
+        // The last moment of a battle plays on, slowly, before the results.
+        val aftermath = afterBattle != null || keepFall in 0f..KEEP_FALL + 1f
+        if (afterBattle != null && hud.screen == Screen.GAME) {
+            afterBattleIn -= dt
+            if (afterBattleIn <= 0f) {
+                val then = afterBattle
+                afterBattle = null
+                then?.invoke()
+            }
+        }
+        val simDt = if (living) dt * timeScale else if (aftermath) dt * 0.35f else 0f
         conductMusic(dt)
         cam.syncView(hud.screen, realmHome, hud.realmSel)
         if (hud.screen == Screen.GAME) {
@@ -2923,6 +2969,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         villagers.update(game, if (b != null) 0f else simDt, shownEra)
         chimneySmoke(simDt)
         syncStructures(simDt, dt)
+        syncRuins(if (living) simDt else if (aftermath) dt else 0f)
         syncDrops(dt)
         marks.beginShadows()
         for (s in game.structures.values) marks.footprint(s.cx, s.cy, max(s.w, s.h).toFloat())
@@ -2952,6 +2999,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
         val fxDt = when {
             living -> simDt
+            aftermath -> dt
             b != null && b.intro > 0f -> dt
             else -> 0f
         }
@@ -3084,11 +3132,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     private fun applyShake(dt: Float) {
         if (shake <= 0f) return
-        shake = max(0f, shake - dt * 2.5f)
+        shake = max(0f, shake - dt * 2.6f)
+        shakeClock += dt
     }
 
+    /** Hard at first, gone at once. */
     private fun shakeOffset(): Float =
-        if (shake > 0f && prefs.cameraShake) sin(game.time * 90f) * shake * 0.12f else 0f
+        if (shake > 0f && prefs.cameraShake) sin(shakeClock * 74f) * shake * (0.08f + 0.14f * min(shake, 1f)) else 0f
 
     private fun syncTroops(alpha: Float, dt: Float) {
         val era = if (battle == null) campaign.evolution.era else Era.MEDIEVAL
@@ -3132,7 +3182,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 v.model.root, v.x - sin(v.yaw) * back, lift, v.z - cos(v.yaw) * back, yaw = v.yaw,
                 scale = v.scale * (1f + 0.1f * (t.might - 1f)), pitch = if (v.vehicle) -0.07f * kick else 0f,
             )
-            marks.shadow(v.x, v.z, if (v.vehicle) 0.5f else 0.3f)
+            marks.shadow(v.x, v.z, if (v.vehicle) 0.5f else 0.3f, friend = !foeCity)
             if (v.vehicle) continue
             when {
                 guns && !t.moving -> v.model.animate("idle", v.animTime)
@@ -3210,6 +3260,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 v.detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy, sy = lift) }
                 v.extra?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy, sy = lift) }
             }
+            if (s.kind == StructureKind.KEEP && keepFall >= 0f) {
+                poseFallingKeep(s, v, realDt)
+                continue
+            }
             if (s.kind == StructureKind.TOWER && s.towerDef.trap && v.rise <= 0f) {
                 // Spikes rest half sunk, shoot up when they strike and slide back.
                 val out = when {
@@ -3281,6 +3335,95 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
     }
 
+    /** The Keep of a lost battle, or of a ruler who has just been beaten, comes down (the beasts only lie down). */
+    private fun fallKeep() {
+        if (keepFall >= 0f || beast != null) return
+        keepFall = 0f
+        keepBlastAt = 0f
+        shake = max(shake, 0.9f)
+        audio.play("big_die", 0.9f, minGapMs = 0)
+        audio.haptic(260, 230)
+    }
+
+    private fun poseFallingKeep(s: Structure, v: StructureVisual, dt: Float) {
+        val before = keepFall
+        keepFall += dt
+        val top = KeepArt.towerTop(s.level)
+        val k = (keepFall / (KEEP_FALL * 0.8f)).coerceIn(0f, 1f)
+        // Explosions run through it, faster and faster, then it goes down all at once.
+        if (keepFall >= keepBlastAt && k < 0.9f) {
+            keepBlastAt = keepFall + 0.34f - 0.2f * k
+            val x = s.cx + (Random.nextFloat() - 0.5f) * 1.7f
+            val z = s.cy + (Random.nextFloat() - 0.5f) * 1.7f + 0.5f
+            explode(x, z, 0.85f, y = top * (0.25f + Random.nextFloat() * 0.5f) * (1f - k), scorch = false)
+            fx.rubble(x, top * 0.5f * (1f - k), z, 6, Palette.STONE_LIGHT, 2.4f, 2.6f, 0.13f, 4f, spread = 0.6f)
+            hear("boom", x, z, 0.7f, rate = 0.85f + Random.nextFloat() * 0.3f, minGapMs = 60)
+            shake = max(shake, 0.5f)
+        }
+        if (before < KEEP_FALL * 0.5f && keepFall >= KEEP_FALL * 0.5f) {
+            hear("wall_smash", s.cx, s.cy, 1f, minGapMs = 0)
+            fx.dustRing(s.cx, s.cy, 2.1f, dustColor, 20, 0.62f, 2.1f)
+            fx.burst(s.cx, 0.5f, s.cy, 16, dustColor, speed = 1.5f, up = 1.9f, size = 0.72f, life = 2.5f, gravity = 0.3f, grow = true)
+            fx.rubble(s.cx, 0.8f, s.cy, 30, Palette.STONE_LIGHT, 2.2f, 2.2f, 0.17f, 7f, spread = 1.8f)
+            marks.scorch(s.cx, s.cy, 2.1f, seconds = 14f)
+            shake = max(shake, 1f)
+        }
+        val down = k * k * k
+        val tremble = (1f - k) * 0.03f * sin(keepFall * 70f)
+        val y = -down * (models.bounds(baseModelName(s))?.get(4) ?: (top * 1.6f)) * 1.04f
+        val lean = 0.16f * down
+        for (p in listOfNotNull(v.base, v.detail, v.extra)) r3d.setTransform(p.root, s.cx + tremble, y, s.cy, pitch = lean)
+        for (p in v.guards) r3d.setTransform(p.root, s.cx, -50f, s.cy, scale = 0f)
+    }
+
+    private fun syncRuins(dt: Float) {
+        val it = ruins.iterator()
+        while (it.hasNext()) {
+            val r = it.next()
+            r.t += dt
+            val k = (r.t / 0.75f).coerceIn(0f, 1f)
+            val v = r.visual
+            for (p in listOfNotNull(v.base, v.detail, v.extra)) {
+                r3d.setTransform(p.root, r.x + (1f - k) * 0.03f * sin(r.t * 80f), -k * k * 1.1f, r.z, pitch = r.lean * k * k)
+            }
+            if (k >= 1f) {
+                releaseStructureVisual(v)
+                it.remove()
+            }
+        }
+    }
+
+    /** The colors of fire: the last age burns magenta. */
+    private val blastColor get() = if (shownEra == Era.CYBERPUNK) 0xE85CFF else 0xFF9A35
+
+    private fun explode(x: Float, z: Float, radius: Float, y: Float = 0f, scorch: Boolean = true, fire: Int = blastColor, earth: Int = Palette.DIRT_DARK) {
+        fx.explosion(x, y, z, radius, fire, earth, dustColor)
+        if (scorch) {
+            blasts += floatArrayOf(x, z, radius)
+            marks.scorch(x, z, radius * 0.8f, seconds = 9f)
+        }
+        val c = fire
+        flashLight(x, y + 0.9f, z, (c shr 16 and 0xff) / 255f, (c shr 8 and 0xff) / 255f, (c and 0xff) / 255f, 0.22f, 105_000f, 4.2f + radius)
+    }
+
+    /** Fire and smoke at the mouth of a gun (everything that shoots after the age of bows). */
+    private fun muzzle(s: Structure, hy: Float, big: Boolean) {
+        val dx = sin(s.aim)
+        val dz = cos(s.aim)
+        val reach = if (big) 0.6f else 0.42f
+        val x = s.cx + dx * reach
+        val z = s.cy + dz * reach
+        val y = hy + if (big) 0.3f else 0.26f
+        val tech = shownEra == Era.CYBERPUNK
+        val color = if (tech) 0x6FD8FF else 0xFFC24A
+        fx.flare(x, y, z, if (big) 0.26f else 0.13f, color, if (big) 0.13f else 0.08f, dx * 1.4f, 0.1f, dz * 1.4f)
+        if (big) fx.flare(x + dx * 0.16f, y, z + dz * 0.16f, 0.17f, color, 0.1f, dx * 2.6f, 0.1f, dz * 2.6f)
+        if (!tech && fx.freeCount(false) > 35) {
+            fx.burst(x, y, z, if (big) 4 else 1, 0xC9C4BE, speed = if (big) 0.7f else 0.25f, up = 0.5f, size = if (big) 0.15f else 0.08f, life = if (big) 0.9f else 0.55f, gravity = -0.25f, grow = true)
+        }
+        if (big) flashLight(x, y + 0.3f, z, 1f, 0.75f, 0.4f, 0.12f, 60_000f, 4.4f)
+    }
+
     private fun syncEnemies(alpha: Float, dt: Float) {
         val g = game
         val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
@@ -3348,6 +3491,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             marks.shadow(
                 v.x + (if (big) sin(v.yaw) * 0.3f else 0f), v.z + (if (big) cos(v.yaw) * 0.3f else 0f),
                 if (big) 0.62f else if (e.def.flying) 0.22f * e.def.scale else 0.3f * e.def.scale,
+                // (In a siege those who march are one's own.)
+                friend = foeCity,
             )
             if (simulating && !frozen && !e.def.flying && !e.engaged && fx.freeCount(false) > 45 && Random.nextFloat() < dt * 2.6f * e.def.speed) {
                 fx.burst(v.x, 0.06f, v.z, 1, dustColor, speed = 0.3f, up = 0.45f, size = 0.07f, life = 0.55f, gravity = -0.25f, grow = true)
@@ -3401,7 +3546,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             if (id !in alive) {
                 if (id in diedIds) {
                     if (v.flashing || v.frozen) models.setTint(v.model, v.tr, v.tg, v.tb)
-                    corpses += Corpse(v.model, v.x, v.z, v.yaw, enemyVisualScale(v.def))
+                    val body = Corpse(v.model, v.x, v.z, v.yaw, enemyVisualScale(v.def))
+                    // Whoever stood in an explosion is thrown away from it; the heavy ones less far.
+                    if (!v.def.boss) blasts.firstOrNull { kotlin.math.hypot(it[0] - v.x, it[1] - v.z) < it[2] + 0.2f }?.let {
+                        val a = atan2(v.x - it[0], v.z - it[1]) + (Random.nextFloat() - 0.5f) * 0.8f
+                        val push = (1.1f + Random.nextFloat() * 0.9f) / (0.5f + body.scale)
+                        body.vx = sin(a) * push
+                        body.vz = cos(a) * push
+                        body.vy = 2.6f + Random.nextFloat() * 1.2f
+                        body.yaw = a + 3.1416f
+                    }
+                    corpses += body
                 } else {
                     models.setTint(v.model, 1f, 1f, 1f)
                     models.release(v.model)
@@ -3410,6 +3565,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 it.remove()
             }
         }
+        blasts.clear()
     }
 
     /** Fallen raiders play their death animation, then sink into the ground. */
@@ -3420,7 +3576,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             c.t += dt
             val die = c.model.duration("die").coerceAtLeast(0.5f)
             val sink = ((c.t - die - 0.4f) / 0.6f).coerceIn(0f, 1f)
-            r3d.setTransform(c.model.root, c.x, -sink * 0.6f * c.scale, c.z, yaw = c.yaw, scale = c.scale)
+            var tumble = 0f
+            if (c.vy != 0f) {
+                c.vy -= 10.5f * dt
+                c.x += c.vx * dt; c.z += c.vz * dt; c.y += c.vy * dt
+                if (c.y <= 0f) {
+                    c.y = 0f
+                    c.vy = 0f
+                    fx.burst(c.x, 0.06f, c.z, 4, dustColor, speed = 0.9f, up = 0.5f, size = 0.1f, life = 0.5f, grow = true)
+                }
+                tumble = -c.y * 0.7f
+            }
+            r3d.setTransform(c.model.root, c.x, c.y - sink * 0.6f * c.scale, c.z, yaw = c.yaw, scale = c.scale, pitch = tumble)
             c.model.animate("die", c.t, loop = false)
             if (sink >= 1f) {
                 models.setTint(c.model, 1f, 1f, 1f)
@@ -3802,8 +3969,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.WallSmashed -> {
                 hear("wall_smash", ev.x, ev.y, 0.9f, minGapMs = 0)
-                shake = max(shake, 0.45f)
-                fx.burst(ev.x, 0.4f, ev.y, 18, Palette.STONE_LIGHT, speed = 3f, up = 3f, size = 0.09f, life = 0.9f)
+                shake = max(shake, 0.5f)
+                structureVisuals.remove(ev.structureId)?.let { ruins += Ruin(it, ev.x, ev.y) }
+                fx.rubble(ev.x, 0.5f, ev.y, 20, Palette.STONE_LIGHT, 2.8f, 3.4f, 0.13f, 3.2f, spread = 0.5f)
+                fx.dustRing(ev.x, ev.y, 1f, dustColor, 10, 0.34f, 1.1f)
+                fx.burst(ev.x, 0.3f, ev.y, 4, dustColor, speed = 0.5f, up = 1f, size = 0.32f, life = 1.3f, gravity = 0.1f, grow = true)
                 fx.shockwave(ev.x, ev.y, 1.5f, Palette.STONE_LIGHT, life = 0.38f)
             }
             is GameEvent.Split -> {
@@ -3864,7 +4034,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     "bombard" -> {
                         val mx = s.cx + dx * 0.62f
                         val mz = s.cy + dz * 0.62f
-                        fx.burst(mx, hy + 0.32f, mz, 8, 0xFFC24A, glow = true, speed = 2.2f, up = 0.8f, size = 0.09f, life = 0.16f, glowIntensity = 3.4f)
+                        fx.flare(mx, hy + 0.32f, mz, 0.34f, 0xFFB040, 0.16f, dx * 1.5f, 0.2f, dz * 1.5f)
+                        fx.flare(mx + dx * 0.2f, hy + 0.34f, mz + dz * 0.2f, 0.22f, 0xFFB040, 0.13f, dx * 3.4f, 0.2f, dz * 3.4f)
+                        fx.burst(mx, hy + 0.32f, mz, 5, 0xFFC24A, glow = true, speed = 2.2f, up = 0.8f, size = 0.07f, life = 0.2f, glowIntensity = 3.4f)
                         fx.burst(mx, hy + 0.32f, mz, 7, 0xBDB8B4, speed = 1.1f, up = 0.7f, size = 0.14f, life = 0.9f, gravity = -0.3f, grow = true)
                         flashLight(mx, hy + 0.6f, mz, 1f, 0.75f, 0.4f, 0.14f, 60_000f, 4.6f)
                         shake = max(shake, 0.12f)
@@ -3882,38 +4054,57 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     "frost" -> TowerArt.ICE
                     else -> null
                 }
-                if (color != null) fx.burst(s.cx, hy + 0.3f, s.cy, 5, color, speed = 1f, up = 1f, size = 0.06f)
+                if (shownEra != Era.MEDIEVAL && (ev.visual == "archer" || ev.visual == "repeater" || ev.visual == "ballista" || ev.visual == "catapult")) {
+                    muzzle(s, hy, big = ev.visual == "catapult" || ev.visual == "ballista")
+                } else if (color != null) fx.burst(s.cx, hy + 0.3f, s.cy, 5, color, speed = 1f, up = 1f, size = 0.06f)
             }
             is GameEvent.Hit -> {
                 if (ev.visual == "spikes") {
                     fx.burst(ev.x, 0.2f, ev.y, 5, 0xE8EEF6, glow = true, speed = 1.6f, up = 2.2f, size = 0.035f, life = 0.25f, glowIntensity = 1.8f)
                     fx.burst(ev.x, 0.1f, ev.y, 5, dustColor, speed = 1.2f, up = 0.9f, size = 0.07f, life = 0.45f, grow = true)
                 } else if (ev.visual == "dragon") {
-                    fx.burst(ev.x, 0.2f, ev.y, 20, TowerArt.FIRE, glow = true, speed = 2.8f, up = 2.6f, size = 0.12f, life = 0.5f, glowIntensity = 3.6f)
+                    explode(ev.x, ev.y, ev.splash, fire = TowerArt.FIRE)
                     fx.burst(ev.x, 0.3f, ev.y, 8, 0xFFE07A, glow = true, speed = 1.4f, up = 3.4f, size = 0.08f, life = 0.45f, glowIntensity = 3.8f)
-                    fx.burst(ev.x, 0.3f, ev.y, 5, 0x4A3A3A, speed = 0.8f, up = 1.2f, size = 0.18f, life = 1f, gravity = -0.3f, grow = true)
-                    fx.shockwave(ev.x, ev.y, ev.splash, TowerArt.FIRE, life = 0.4f, y = 0.068f)
-                    marks.scorch(ev.x, ev.y, ev.splash * 0.75f, seconds = 6f)
-                    flashLight(ev.x, 0.9f, ev.y, 1f, 0.5f, 0.15f, 0.25f, 80_000f, 5f)
+                    fx.shockwave(ev.x, ev.y, ev.splash, TowerArt.FIRE, life = 0.3f, y = 0.068f)
                 } else if (ev.visual == "bombard") {
-                    fx.burst(ev.x, 0.15f, ev.y, 20, Palette.DIRT_DARK, speed = 3.6f, up = 4.4f, size = 0.1f, life = 0.9f)
-                    fx.burst(ev.x, 0.25f, ev.y, 12, 0xFFB347, glow = true, speed = 3f, up = 2f, size = 0.11f, life = 0.28f, glowIntensity = 3.4f)
-                    fx.burst(ev.x, 0.3f, ev.y, 6, 0x8A8480, speed = 0.9f, up = 1.1f, size = 0.2f, life = 1.1f, gravity = -0.3f, grow = true)
-                    fx.shockwave(ev.x, ev.y, ev.splash, 0xFFC27A, life = 0.34f, y = 0.068f)
-                    marks.scorch(ev.x, ev.y, ev.splash * 0.75f, seconds = 9f)
-                    flashLight(ev.x, 0.9f, ev.y, 1f, 0.78f, 0.45f, 0.2f, 90_000f, 5f)
-                    shake = max(shake, 0.32f)
+                    explode(ev.x, ev.y, ev.splash)
+                    fx.shockwave(ev.x, ev.y, ev.splash * 1.1f, 0xFFE2B0, life = 0.24f, y = 0.068f)
+                    shake = max(shake, 0.34f)
                 } else if (ev.visual == "frost") {
                     fx.burst(ev.x, 0.15f, ev.y, 17, TowerArt.ICE, glow = true, speed = 2.1f, up = 1.9f, size = 0.07f, life = 0.55f, glowIntensity = 2.5f)
                     fx.shockwave(ev.x, ev.y, max(0.85f, ev.splash), TowerArt.ICE, life = 0.36f, y = 0.068f)
                 } else if (ev.splash > 0f) {
-                    val smoke = if (ev.visual == "brazier") 0x694155 else Palette.DIRT_DARK
-                    fx.burst(ev.x, 0.15f, ev.y, 14, smoke, speed = 3f, up = 3.5f, size = 0.09f, life = 0.8f)
-                    fx.burst(ev.x, 0.25f, ev.y, 10, 0xFFA640, glow = true, speed = 2.5f, up = 2f, size = 0.1f, life = 0.35f, glowIntensity = 3f)
-                    fx.shockwave(ev.x, ev.y, ev.splash, if (ev.visual == "brazier") TowerArt.FIRE else 0xFFA640, life = 0.38f, y = 0.068f)
-                    marks.scorch(ev.x, ev.y, ev.splash * 0.7f, seconds = if (ev.visual == "brazier") 5f else 8f)
+                    when {
+                        ev.visual == "brazier" -> {
+                            repeat(3) {
+                                fx.flare(
+                                    ev.x + (Random.nextFloat() - 0.5f) * 0.4f, 0.2f, ev.y + (Random.nextFloat() - 0.5f) * 0.4f, 0.26f, TowerArt.FIRE, 0.34f,
+                                    (Random.nextFloat() - 0.5f) * 1.6f, 1.2f, (Random.nextFloat() - 0.5f) * 1.6f,
+                                )
+                            }
+                            fx.burst(ev.x, 0.25f, ev.y, 8, 0xFFA640, glow = true, speed = 2.2f, up = 2.4f, size = 0.06f, life = 0.4f, glowIntensity = 3f)
+                            fx.burst(ev.x, 0.35f, ev.y, 2, 0x5A4A4A, speed = 0.3f, up = 0.9f, size = 0.2f, life = 1f, gravity = -0.25f, grow = true)
+                            marks.scorch(ev.x, ev.y, ev.splash * 0.7f, seconds = 5f)
+                        }
+                        // A boulder doesn't burn: it breaks, and the ground jumps.
+                        shownEra == Era.MEDIEVAL -> {
+                            blasts += floatArrayOf(ev.x, ev.y, ev.splash)
+                            fx.rubble(ev.x, 0.2f, ev.y, 9, Palette.STONE_LIGHT, 2.8f, 4f, 0.1f, 1.5f)
+                            fx.rubble(ev.x, 0.15f, ev.y, 8, Palette.DIRT_DARK, 2.4f, 4.6f, 0.08f, 1f)
+                            fx.dustRing(ev.x, ev.y, ev.splash, dustColor, 10, 0.2f, 0.9f)
+                            fx.burst(ev.x, 0.25f, ev.y, 4, dustColor, speed = 0.5f, up = 1.6f, size = 0.26f, life = 0.9f, gravity = 0.4f, grow = true)
+                            marks.scorch(ev.x, ev.y, ev.splash * 0.7f, seconds = 8f, darkness = 0.42f)
+                        }
+                        else -> explode(ev.x, ev.y, ev.splash)
+                    }
+                    fx.shockwave(ev.x, ev.y, ev.splash, if (ev.visual == "brazier") TowerArt.FIRE else if (shownEra == Era.MEDIEVAL) 0xE8D6B8 else 0xFFE2B0, life = 0.28f, y = 0.068f)
                     if (ev.visual == "catapult") shake = max(shake, 0.25f)
                 } else {
+                    // Shells and rockets burst even when they hit only one.
+                    if (ev.visual == "ballista" && shownEra != Era.MEDIEVAL) {
+                        fx.flare(ev.x, 0.4f, ev.y, 0.3f, blastColor, 0.2f)
+                        fx.burst(ev.x, 0.4f, ev.y, 3, 0x7A726E, speed = 0.5f, up = 0.7f, size = 0.16f, life = 0.8f, gravity = -0.2f, grow = true)
+                    }
                     fx.burst(ev.x, 0.35f, ev.y, 4, 0xFFE2A0, glow = true, speed = 1.8f, up = 1.5f, size = 0.04f, life = 0.25f, glowIntensity = 2f)
                 }
                 if (ev.damage > 0 && ev.splash == 0f && prefs.damageNumbers) floatingTexts += FloatingText(ev.x, 0.8f, ev.y, ev.damage.toString(), 0xFFFFFFFF.toInt())
@@ -3924,6 +4115,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                     fx.burst(ev.x, 0.4f, ev.y, 9, 0x9AA0AE, speed = 1.1f, up = 1.6f, size = 0.09f, life = 0.7f, grow = true)
                     continue
                 }
+                if (fx.freeCount(false) > 30) fx.burst(ev.x, 0.12f, ev.y, 3, dustColor, speed = 0.8f, up = 0.6f, size = 0.12f, life = 0.6f, grow = true)
                 fx.burst(ev.x, 0.4f, ev.y, 5 + ev.bounty.coerceAtMost(12), Palette.GOLD, glow = true, speed = 1.2f, up = 4.5f, size = 0.06f, life = 0.7f, glowIntensity = 2.5f)
                 countKill(ev)
                 if (Content.enemy(ev.defId).treasure) {
@@ -3998,6 +4190,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.RaidLost -> {
                 if (city?.siege != null) {
+                    fallKeep()
                     toast(if (beast != null) "It can't take any more! A perfect blow!" else "The Keep has fallen!", 0xFF7CFC9A)
                     shake = 0.8f
                 } else toast(if (city != null) "The Keep fell!" else "The Keep fell! Raiders looted 20% of your resources.", 0xFFFF5A4A)
@@ -4961,6 +5154,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         const val MULTI_KILL_WINDOW = 1.0f
         const val UNIT_VISUAL_SCALE = 0.8f
         const val TROOP_SCALE = 0.72f
+        /** Seconds the Keep takes to come down. */
+        const val KEEP_FALL = 2.1f
         const val FOE_COLOR = 0xD8403A
         /** Dedicated coastal launchpad position behind the Keep for The Orbital Ark megastructure. */
         const val ARK_X = 27.4f

@@ -177,22 +177,20 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
         val store = CityRules.storage(city)
         val have = city.resources
         val full = maxOf(have.gold, have.wood, have.stone) >= store
-        Row(
-            Modifier.tray(PanelCardBg, 9.dp, rim = if (full) Color(0xFFFFB070) else PanelBorderSoft).padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GameText(
-                if (full) "Store full: $store of each" else "+${income.gold}  +${income.wood}  +${income.stone} per hour · holds $store",
-                color = if (full) Color(0xFFFFB070) else TextDim, fontSize = 10.sp,
-            )
+        var more by remember { mutableStateOf(false) }
+        // One line says it all; a tap tells the rest.
+        Row(Modifier.clickable { UiSound.click(); more = !more }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StateChip(GameIcon.CROWN, "${city.coins}", GoldLight)
+            val free = (city.rules.builders - city.jobs.size).coerceAtLeast(0)
+            StateChip(GameIcon.HAMMER, "$free/${city.rules.builders}", if (free > 0) Success else TextDim)
+            if (play.shieldLeft > 0) StateChip(GameIcon.SHIELD, duration(play.shieldLeft), Color(0xFF7ED8FF))
+            if (full) StateChip(GameIcon.LOCK, "FULL", Color(0xFFFFB070))
         }
-        Row(
-            Modifier.tray(PanelCardBg, 9.dp, rim = PanelBorderSoft).padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            VectorIcon(GameIcon.CROWN, color = GoldLight, size = 14.dp)
-            Spacer(Modifier.width(5.dp))
-            GameText("${city.coins} coins", fontFamily = GameFont, color = GoldLight, fontSize = 13.sp)
+        if (more) Column(Modifier.widthIn(max = 250.dp).tray(PanelCardBg, 9.dp, rim = PanelBorderSoft).padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            GameText("Income per hour: ${income.gold} gold, ${income.wood} wood, ${income.stone} stone", color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
+            GameText(if (full) "Your store is full: it holds $store of each." else "Your store holds $store of each.", color = if (full) Color(0xFFFFB070) else TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+            GameText("${city.coins} coins for the market", color = GoldLight, fontSize = 11.sp)
+            if (play.shieldLeft > 0) GameText("Nobody can attack you while the shield is up.", color = Color(0xFF7ED8FF), fontSize = 11.sp, lineHeight = 14.sp)
         }
         val finds = play.finds
         if (finds.isNotEmpty()) Row(
@@ -204,31 +202,19 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
             GameText(if (finds.size == 1) "Something glitters on the battlefield" else "${finds.size} finds on the battlefield", color = Color.White, fontSize = 11.sp)
         }
         ArmyChips(c, play)
-        if (play.shieldLeft > 0) Row(
-            Modifier.tray(PanelCardBg, 9.dp, rim = Color(0xFF7ED8FF)).padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            VectorIcon(GameIcon.SHIELD, color = Color(0xFF7ED8FF), size = 13.dp)
-            Spacer(Modifier.width(5.dp))
-            GameText("Shield for ${duration(play.shieldLeft)}", color = Color(0xFF7ED8FF), fontSize = 11.sp)
-        }
         if (city.hasFastStart) Box(Modifier.tray(PanelCardBg, 9.dp, rim = Success).padding(horizontal = 9.dp, vertical = 4.dp)) {
             GameText("Head start: ${times(city.rules.lateSpeed)} faster until Keep level ${city.fastKeep}", color = Success, fontSize = 11.sp)
         }
-        for (i in 0 until city.rules.builders) {
-            val job = city.jobs.sortedBy { it.endsMs }.getOrNull(i)
-            Column(Modifier.width(172.dp).tray(PanelCardBg, 9.dp, rim = PanelBorderSoft).padding(horizontal = 9.dp, vertical = 4.dp)) {
-                if (job == null) GameText("Builder ${i + 1} is free", color = Success, fontSize = 11.sp) else {
-                    Row {
-                        GameText(
-                            jobName(city, job) + if (job.isSite) "" else " ${GameController.roman(job.level)}",
-                            color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1,
-                        )
-                        GameText(duration(job.endsMs - play.nowMs), color = GoldLight, fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    GameBar(progress(job, play.nowMs), Face.Gold, Modifier.fillMaxWidth(), height = 7.dp)
-                }
+        for (job in city.jobs.sortedBy { it.endsMs }) Column(Modifier.width(172.dp).tray(PanelCardBg, 9.dp, rim = PanelBorderSoft).padding(horizontal = 9.dp, vertical = 4.dp)) {
+            Row {
+                GameText(
+                    jobName(city, job) + if (job.isSite) "" else " ${GameController.roman(job.level)}",
+                    color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1,
+                )
+                GameText(duration(job.endsMs - play.nowMs), color = GoldLight, fontSize = 11.sp)
             }
+            Spacer(Modifier.height(2.dp))
+            GameBar(progress(job, play.nowMs), Face.Gold, Modifier.fillMaxWidth(), height = 7.dp)
         }
         WorkStatus(c, city, play.nowMs)
         play.launch?.let { rival ->
@@ -237,6 +223,15 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
             }
         }
         if (!play.online) GameText("Reconnecting…", color = Color(0xFFFFB070), fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun StateChip(icon: GameIcon, text: String, color: Color) {
+    Row(Modifier.tray(PanelCardBg, 9.dp, rim = color.copy(alpha = 0.55f)).padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        VectorIcon(icon, color = color, size = 14.dp)
+        Spacer(Modifier.width(4.dp))
+        GameText(text, fontFamily = GameFont, color = color, fontSize = 12.sp, maxLines = 1)
     }
 }
 
@@ -253,7 +248,8 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
     val city = play.city ?: return
     Panel(modifier, accent = Gold.copy(alpha = 0.7f), cornerRadius = 11.dp) {
         Column(Modifier.widthIn(max = 300.dp).padding(horizontal = 9.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            var foes by remember { mutableStateOf(false) }
+            Row(Modifier.clickable { UiSound.click(); foes = !foes }, verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.SWORDS, color = GoldLight, size = 18.dp)
                 Spacer(Modifier.width(6.dp))
                 GameText("RAID ${city.wave}", fontFamily = GameFont, fontSize = 17.sp)
@@ -282,8 +278,8 @@ internal fun CityBanner(c: GameController, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            Spacer(Modifier.height(3.dp))
-            GameText(
+            // Who comes: a tap on the raid tells it.
+            if (foes) GameText(
                 c.hud.preview.joinToString(" · ") { (id, n) -> "${Content.enemy(id).name} ×$n" },
                 color = TextDim, fontSize = 10.sp, textAlign = TextAlign.Center, lineHeight = 13.sp,
             )
