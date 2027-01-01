@@ -1,5 +1,6 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.Burning
 import com.marian1x.agesofsiege.core.CityState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -38,6 +39,13 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
         val finds: Int = 0,
         val forged: Int = 0,
         val broken: Int = 0,
+        /** Jewels that players burned, by what for, those that were fused out of three, and battles in which charges were spent on help. */
+        val blessed: Int = 0,
+        val charged: Int = 0,
+        val fused: Int = 0,
+        val fueled: Int = 0,
+        val lured: Int = 0,
+        val charms: Int = 0,
         /** Deals on the market with a player in them, the coins that were paid, and what the market kept. */
         val trades: Int = 0,
         val tradeCoins: Long = 0,
@@ -112,6 +120,20 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
 
     @Synchronized
     fun forged(held: Boolean) = count { it.copy(forged = it.forged + 1, broken = it.broken + if (held) 0 else 1) }
+
+    @Synchronized
+    fun burned(what: Burning) = count {
+        when (what) {
+            Burning.BLESSED -> it.copy(blessed = it.blessed + 1)
+            Burning.CHARGED -> it.copy(charged = it.charged + 1)
+            Burning.FUSED -> it.copy(fused = it.fused + 1)
+            Burning.FUELED -> it.copy(fueled = it.fueled + 1)
+            Burning.LURED -> it.copy(lured = it.lured + 1)
+        }
+    }
+
+    @Synchronized
+    fun charmed() = count { it.copy(charms = it.charms + 1) }
 
     @Synchronized
     fun trade(coins: Long, fee: Long) = count { it.copy(trades = it.trades + 1, tradeCoins = it.tradeCoins + coins, tradeFees = it.tradeFees + fee) }

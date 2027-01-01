@@ -29,6 +29,9 @@ import com.marian1x.agesofsiege.core.TargetPriority
 import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.core.CampaignSave
 import com.marian1x.agesofsiege.core.CampaignSettings
+import com.marian1x.agesofsiege.core.Burning
+import com.marian1x.agesofsiege.core.BurnRules
+import com.marian1x.agesofsiege.core.Charm
 import com.marian1x.agesofsiege.core.Command
 import com.marian1x.agesofsiege.core.ColonyFocus
 import com.marian1x.agesofsiege.core.CommandResult
@@ -215,10 +218,14 @@ class Prefs(context: Context) {
 /** What the attacker sees of a siege. */
 data class SiegeInfo(
     val damage: Int, val seconds: Int, val left: List<Pair<String, Int>>, val fighting: Int, val smokeSeconds: Int, val started: Boolean,
+    /** Knights can be called with the charges of the Keep; they have been called. */
+    val knights: Boolean, val called: Boolean,
 )
 
 /** Observable state for the Compose HUD. */
 class HudState {
+    /** Help that a raid can get for charges of the Keep, and why it can't at the moment. */
+    var charms by mutableStateOf<List<Pair<Charm, String?>>>(emptyList())
     /** The siege this ruler is fighting, or null. */
     var siege by mutableStateOf<SiegeInfo?>(null)
     var gold by mutableIntStateOf(0)
@@ -1641,6 +1648,23 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         audio.play("toggle", 0.5f)
     }
 
+    /** Knights hurry to the siege, for charges of the Keep. */
+    fun callKnights() {
+        val r = city?.callKnights() ?: return
+        if (r is CommandResult.Rejected) return cityRefused(r.reason)
+        audio.play("warhorn", 0.9f, minGapMs = 0)
+        audio.haptic(45L, 180)
+        toast("The knights are here. Send them in!", 0xFFFFD34D)
+        refreshHud()
+    }
+
+    /** The same and the mending of the walls in a raid. */
+    fun useCharm(charm: Charm) {
+        val r = city?.act(Command.UseCharm(charm)) ?: return
+        if (r is CommandResult.Rejected) cityRefused(r.reason)
+        refreshHud()
+    }
+
     fun leaveSiege() {
         hud.overlay = Overlay.NONE
         withCurtain("The way home", "The army returns", hold = true) { city?.endSiege() ?: releaseCurtain() }
@@ -1677,6 +1701,72 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val item = city?.items?.filter { it.kind == kind && (it.place == ItemPlace.BAG || it.place == ItemPlace.VAULT) }
             ?.minByOrNull { it.place != ItemPlace.BAG } ?: return
         if (itemOrder(CityOrder.Forge(item.id, spot, x, y))) audio.play("specialize", 0.7f)
+    }
+
+    /** Burns a jewel of this [kind] for [what], those that could be stolen first. */
+    fun burnJewel(kind: String, what: Burning) {
+        val play = city ?: return
+        val now = play.city ?: return
+        val jewel = Jewel.of(kind) ?: return
+        val item = play.items.filter { it.kind == kind && (it.place == ItemPlace.BAG || it.place == ItemPlace.VAULT) }.minByOrNull { it.place != ItemPlace.BAG } ?: return
+        val rgb = jewel.rgb
+        when (what) {
+            Burning.BLESSED -> {
+                if (!itemOrder(CityOrder.Bless(item.id))) return
+                hud.overlay = Overlay.NONE
+                audio.play("nova", 0.9f, minGapMs = 0)
+                audio.haptic(45L, 200)
+                celebrateKeep(rgb)
+                val spells = BurnRules.blessings(jewel)
+                val hours = BurnRules.blessMs(jewel, now.rules) / com.marian1x.agesofsiege.core.CityRules.HOUR_MS
+                hud.callout = Callout(
+                    calloutId++, (spells.singleOrNull()?.label ?: "All blessings").uppercase(), (spells.singleOrNull()?.text ?: "Everything at once") + " for $hours hours",
+                    0xFF000000 or rgb.toLong(), level = 7,
+                )
+            }
+            Burning.CHARGED -> if (itemOrder(CityOrder.Charge(item.id))) audio.play("zap", 0.8f, minGapMs = 0)
+            Burning.FUELED -> if (itemOrder(CityOrder.Fuel(item.id))) audio.play("launch", 0.7f, minGapMs = 0)
+            Burning.LURED -> if (itemOrder(CityOrder.Lure(item.id))) audio.play("fire", 0.8f, minGapMs = 0)
+            Burning.FUSED -> Unit
+        }
+    }
+
+    /** Three jewels become one [kind]. */
+    fun fuseJewels(kind: Jewel) {
+        if (itemOrder(CityOrder.Fuse(kind.kind))) audio.play("specialize", 0.7f)
+    }
+
+    internal fun cityFused(kind: Jewel) {
+        hud.overlay = Overlay.NONE
+        audio.play("rank_up", 1f, minGapMs = 0)
+        audio.haptic(45L, 200)
+        celebrateKeep(kind.rgb)
+        hud.callout = Callout(calloutId++, kind.label.uppercase() + "!", "Three jewels have become one", 0xFF000000 or kind.rgb.toLong(), level = 7)
+    }
+
+    /** The beast has smelled the burning jewel. */
+    internal fun cityLured(jewel: Jewel?) {
+        hud.overlay = Overlay.NONE
+        audio.play("roar", 1f, minGapMs = 0)
+        audio.haptic(90L, 220)
+        val beast = jewel?.let { BurnRules.beast(it).label } ?: "great beast"
+        hud.callout = Callout(calloutId++, "THE ${beast.uppercase()} COMES!", "It waits in the lair of your province", 0xFFFF9A3C, level = 8)
+    }
+
+    private var blessTimer = 0f
+
+    /** Sparks in the colours of the blessings rise around the Keep. */
+    private fun blessSparks(dt: Float) {
+        val now = city?.city ?: return
+        if (now.blessings.isEmpty() || !showingCity || foeCity) return
+        blessTimer -= dt
+        if (blessTimer > 0f) return
+        blessTimer = 0.16f
+        val kind = now.blessings.filter { now.blessed(it.kind) }.randomOrNull()?.kind ?: return
+        if (fx.freeCount(true) < 70) return
+        val turn = Random.nextFloat() * 6.283f
+        val k = game.keep
+        fx.drift(k.cx + 1.9f * cos(turn), 0.1f, k.cy + 1.7f * sin(turn), kind.rgb, true, 0.03f, 1.1f, 0f, 0.11f, 2.6f, 2.6f)
     }
 
     fun protectJewel(itemId: Long, on: Boolean) {
@@ -2968,6 +3058,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         } else if (hud.screen == Screen.GAME && battle == null && city == null) realm.prepare(campaign)
         villagers.update(game, if (b != null) 0f else simDt, shownEra)
         chimneySmoke(simDt)
+        blessSparks(simDt)
         syncStructures(simDt, dt)
         syncRuins(if (living) simDt else if (aftermath) dt else 0f)
         syncDrops(dt)
@@ -3987,6 +4078,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 fx.burst(ev.x, 0.2f, ev.y, 18, 0x2A1C12, speed = 2f, up = 2f, size = 0.08f, life = 0.7f)
                 fx.shockwave(ev.x, ev.y, 1.7f, 0x5A4030, life = 0.42f)
             }
+            is GameEvent.CharmUsed -> {
+                val color = if (ev.charm == Charm.MEND) 0x5CF29A else 0xFFD34D
+                a.play(if (ev.charm == Charm.MEND) "heal" else "warhorn", 1f, minGapMs = 0)
+                a.haptic(45L, 180)
+                fx.shockwave(ev.x, ev.y, 3.4f, color, life = 0.7f)
+                fx.burst(ev.x, 1f, ev.y, 36, color, glow = true, speed = 2.4f, up = 4f, size = 0.08f, life = 1f, glowIntensity = 3f)
+                hud.callout = Callout(calloutId++, if (ev.charm == Charm.MEND) "THE WALLS STAND AGAIN!" else "THE KNIGHTS ARE HERE!", if (ev.charm == Charm.MEND) "The Keep has regained a third of its life" else "They stay until the battle is over", 0xFF000000 or color.toLong(), level = 6)
+            }
             is GameEvent.MilitiaArrived -> {
                 hear("squad", ev.x, ev.y, 0.75f, minGapMs = 0)
                 fx.ring(ev.x, 0.15f, ev.y, 20, 0x9FE3FF)
@@ -4407,8 +4506,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             SiegeInfo(
                 s.damage, s.timeLeft / 30, s.kinds.map { it to s.left(it) }, s.marched - g.fallenInvaders.size,
                 (s.smokeReady - g.tick + 29).coerceAtLeast(0) / 30, s.started,
+                knights = s.army.knights > 0 && s.army.charges >= BurnRules.CHARM_COST, called = s.called,
             )
         }
+        hud.charms = city?.raid?.takeIf { r -> r.spent > 0 || r.refusal(Charm.CALL) == null }?.let { r -> Charm.entries.map { it to r.refusal(it) } }.orEmpty()
         hud.leaks = g.leaks
         hud.intro = b != null && b.intro > 0f
         if (b != null) {

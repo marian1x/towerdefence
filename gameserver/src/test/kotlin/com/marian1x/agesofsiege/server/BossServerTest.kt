@@ -3,11 +3,14 @@ package com.marian1x.agesofsiege.server
 import com.marian1x.agesofsiege.core.AllianceOrder
 import com.marian1x.agesofsiege.core.BossKind
 import com.marian1x.agesofsiege.core.Bosses
+import com.marian1x.agesofsiege.core.BurnRules
 import com.marian1x.agesofsiege.core.ChatNew
 import com.marian1x.agesofsiege.core.ChatRoom
 import com.marian1x.agesofsiege.core.CityDo
 import com.marian1x.agesofsiege.core.CityOrder
 import com.marian1x.agesofsiege.core.CityView
+import com.marian1x.agesofsiege.core.Item
+import com.marian1x.agesofsiege.core.ItemSource
 import com.marian1x.agesofsiege.core.MapBoss
 import com.marian1x.agesofsiege.core.PoiKind
 import com.marian1x.agesofsiege.core.SavedStructure
@@ -104,6 +107,36 @@ class BossServerTest {
         assertTrue(ann.items.size + second.items.size >= 1)
         assertTrue("the lair is empty", boss("ann").backMs > clock)
         assertNotNull(order("bob", CityOrder.OpenSiege("siege-late-1", Bosses.ref(0))).error)
+    }
+
+    @Test
+    fun aBurnedJewelLuresABeast() {
+        ruler("ann"); ruler("bob")
+        fun give(vararg kinds: String) = worlds.edit("1", "ann", calm = true) { a -> a.copy(items = kinds.map { Item(worlds.itemId(), it, ItemSource.EVENT, clock) }) }
+        fun jewel(kind: String) = worlds.answer("ann", "ann", null, "1").items.first { it.kind == kind }.id
+        // The beast that is there from the beginning, if any, leaves first.
+        give("ruby", "ruby", "diamond", "scale")
+        clock += 30 * WorldTime.DAY_MS
+        worlds.sendBeast("1", 0, BossKind.TROLL, 3)
+        assertNotNull("one at a time", order("ann", CityOrder.Lure(jewel("ruby"))).error)
+        goThere("ann"); goThere("bob"); strike("ann"); strike("bob")
+        assertTrue(boss("ann").backMs > clock)
+        give("ruby", "ruby", "diamond", "scale")
+        assertNotNull("they still smell the blood", order("ann", CityOrder.Lure(jewel("ruby"))).error)
+        clock += BurnRules.LURE_PAUSE_MS
+        assertNotNull("no dragon for two rulers", order("ann", CityOrder.Lure(jewel("diamond"))).error)
+        assertNotNull("an artifact is no bait", order("ann", CityOrder.Lure(jewel("scale"))).error)
+        assertEquals("nothing was burned for nothing", 4, worlds.answer("ann", "ann", null, "1").items.size)
+
+        val request = CityDo("order-lure-long", CityOrder.Lure(jewel("ruby")), "1")
+        val out = worlds.answer("ann", "ann", request)
+        assertNull(out.error, out.error)
+        assertEquals(1, out.items.count { it.kind == "ruby" })
+        assertEquals("a request that came twice burns one jewel", out.items, worlds.answer("ann", "ann", request).items)
+        val here = boss("bob")
+        assertEquals(BossKind.TROLL, here.kind)
+        assertEquals("as strong as the Keep of who called it", 9, here.level)
+        assertTrue(news.last(), "ann has burned a jewel" in news.last())
     }
 
     @Test

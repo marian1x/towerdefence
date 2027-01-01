@@ -66,6 +66,7 @@ import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.Achievements
 import com.marian1x.agesofsiege.core.Armor
 import com.marian1x.agesofsiege.core.CampaignStory
+import com.marian1x.agesofsiege.core.Charm
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.DailyChallenge
 import com.marian1x.agesofsiege.core.EnemyDef
@@ -1283,6 +1284,14 @@ internal fun RacePanel(c: GameController, modifier: Modifier = Modifier) {
 internal fun AbilityBar(c: GameController, modifier: Modifier = Modifier) {
     val hud = c.hud
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+        // Help that an online city pays for with charges of its Keep.
+        for ((charm, refusal) in hud.charms) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(46.dp).raised(if (refusal == null) Face.Blue else Face.Grey, 23.dp, 3.dp).clickable { c.useCharm(charm) }, contentAlignment = Alignment.Center) {
+                VectorIcon(if (charm == Charm.MEND) GameIcon.HAMMER else GameIcon.SHIELD, color = if (refusal == null) Color.White else TextDim, size = 24.dp, modifier = Modifier.padding(bottom = 3.dp))
+            }
+            Spacer(Modifier.height(1.dp))
+            GameText(if (charm == Charm.MEND) "MEND" else "KNIGHTS", color = if (refusal == null) GoldLight else TextDim, fontFamily = GameFont, fontSize = 10.sp)
+        }
         for (a in hud.abilities) {
             val ready = (hud.abilityReady[a] ?: 1f).coerceIn(0f, 1f)
             val secs = hud.abilitySeconds[a] ?: 0

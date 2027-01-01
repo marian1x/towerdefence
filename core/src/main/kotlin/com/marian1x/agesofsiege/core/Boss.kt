@@ -67,7 +67,7 @@ object Bosses {
             BossKind.DRAGON -> listOf("brazier", "ballista", "brazier") to listOf("knight", "bowman")
         }
         return Wilds.hideout(towers, 2 + keep * 2, List(2 + keep) { guards[it % guards.size] }, level, seed)
-            .copy(keepCannons = 1 + kind.ordinal, keepArchers = if (kind == BossKind.DRAGON) 2 else 0, keepSkin = kind.skin, keepGem = 10 + 5 * minOf(keep, 7) / 2)
+            .copy(charges = 1, keepCannons = 1 + kind.ordinal, keepArchers = if (kind == BossKind.DRAGON) 2 else 0, keepSkin = kind.skin, keepGem = 10 + 5 * minOf(keep, 7) / 2)
     }
 
     /** What a ruler gets whose army took [blow] of 100 points, in percent of the whole share: everybody who dared gets a part. */

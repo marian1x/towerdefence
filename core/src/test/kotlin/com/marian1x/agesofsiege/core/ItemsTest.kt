@@ -81,11 +81,11 @@ class ItemsTest {
         val roll = { rng.nextFloat().toDouble() }
         val raiders = List(3000) { Kill("raider", 5f, 5f) }
         val first = (1..200).sumOf { ItemRules.finds(raiders, true, 100, roll = roll).size }
-        assertTrue("about one in 3000, found $first in 200 times 3000", first in 150..250)
+        assertTrue("about one in 1500, found $first in 200 times 3000", first in 320..480)
         val hunted = (1..200).sumOf { ItemRules.finds(raiders, false, 100, roll = roll).size }
-        assertTrue("$hunted", hunted in 40..100)
+        assertTrue("$hunted", hunted in 90..180)
         val lords = ItemRules.finds(List(3000) { Kill("warlord", -1f, 40f) }, true, 100, roll = roll)
-        assertTrue("${lords.size}", lords.size in 450..650)
+        assertTrue("${lords.size}", lords.size in 750..950)
         assertTrue("they lie on the map", lords.all { it.x in 0f..26f && it.y in 0f..16f })
         assertTrue(lords.any { Artifact.of(it.kind) != null } && lords.any { Jewel.of(it.kind) != null })
         assertTrue("diamonds are the rarest", lords.count { it.kind == "diamond" } < lords.count { it.kind == "ruby" })
@@ -141,7 +141,7 @@ class ItemsTest {
     @Test
     fun theKeepDefendsItself() {
         val bare = city(1).copy(keepLevel = 3, wave = 3, raid = CityRaid("raid-0001", now))
-        val armed = bare.copy(keepArchers = 3, keepCannons = 3)
+        val armed = bare.copy(keepArchers = 3, keepCannons = 3, charges = 10)
         val a = raid(bare)
         val b = raid(armed)
         assertTrue("${a.game.keepHp} and ${b.game.keepHp}", b.game.keepHp > a.game.keepHp)

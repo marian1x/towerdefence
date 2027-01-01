@@ -2,6 +2,8 @@ package com.marian1x.agesofsiege.server
 
 import com.marian1x.agesofsiege.core.Ability
 import com.marian1x.agesofsiege.core.BaseGame
+import com.marian1x.agesofsiege.core.BurnRules
+import com.marian1x.agesofsiege.core.Charm
 import com.marian1x.agesofsiege.core.CityBattle
 import com.marian1x.agesofsiege.core.CityOrder
 import com.marian1x.agesofsiege.core.CityOutcome
@@ -122,7 +124,8 @@ internal class AiRuler(private val random: Random) {
         for (item in items.filter { it.place == ItemPlace.GROUND }) act(CityOrder.PickUp(item.id))
         for (item in items.filter { it.place == ItemPlace.BAG || it.place == ItemPlace.VAULT }) {
             val jewel = Jewel.of(item.kind) ?: continue
-            place(city, jewel, item, level)?.let(::act)
+            // The Ark comes first; what fits nowhere is burned where it helps.
+            (if (BurnRules.fuelWanted(city) > 0) CityOrder.Fuel(item.id) else place(city, jewel, item, level) ?: burn(city, jewel, item))?.let(::act)
         }
         // Coins for the next great work come first.
         val kept = SeasonRules.next(city)?.coins ?: 0
@@ -135,11 +138,18 @@ internal class AiRuler(private val random: Random) {
         return a.copy(city = city, items = items)
     }
 
+    /** Some of the jewels without a use are kept for the market. */
+    private fun burn(city: CityState, jewel: Jewel, item: Item): CityOrder? = when {
+        city.rules.charges > 0 && city.charges < 5 && city.keepArchers + city.keepCannons > 0 -> CityOrder.Charge(item.id)
+        random.nextInt(3) == 0 && BurnRules.blessings(jewel).none { city.blessedUntil(it) > city.updatedMs } -> CityOrder.Bless(item.id)
+        else -> null
+    }
+
     private fun place(city: CityState, jewel: Jewel, item: Item, level: AiLevel): CityOrder? {
-        if (jewel != Jewel.AMETHYST && ItemRules.fitArmy(jewel, city).error == null && (jewel == Jewel.SAPPHIRE || city.armor == ItemRules.MAX_STEP - 1)) {
+        if (jewel.colour != Jewel.AMETHYST && ItemRules.fitArmy(jewel, city).error == null && (jewel.colour == Jewel.SAPPHIRE || city.armor == ItemRules.MAX_STEP - 1)) {
             return CityOrder.Forge(item.id, ForgeSpot.ARMY)
         }
-        if (jewel == Jewel.AMETHYST) return if (ItemRules.fitKeep(jewel, city).error == null) CityOrder.Forge(item.id, ForgeSpot.KEEP) else null
+        if (jewel.colour == Jewel.AMETHYST) return if (ItemRules.fitKeep(jewel, city).error == null) CityOrder.Forge(item.id, ForgeSpot.KEEP) else null
         val fitting = city.structures.filter { ItemRules.fit(jewel, it).error == null && city.jobAt(it.x, it.y)?.isSite != true }
         if (fitting.isEmpty()) return null
         val best = if (level == AiLevel.EASY) fitting[random.nextInt(fitting.size)] else fitting.maxWith(compareBy({ it.level }, { it.kills }))
@@ -315,6 +325,8 @@ internal class AiRuler(private val random: Random) {
             if (level != AiLevel.EASY && think-- <= 0) {
                 think = 15
                 val g = battle.game
+                // The last reserves, if there are any.
+                if (g.keepHp * 5 < g.keepMaxHp * 2 && battle.refusal(Charm.MEND) == null) battle.act(Command.UseCharm(Charm.MEND))
                 if (g.cooldown(Ability.VOLLEY) <= 0f && g.enemies.size >= 3) {
                     val at = g.enemies.maxBy { e -> g.enemies.count { hypot(it.x - e.x, it.y - e.y) < Ability.VOLLEY.radius } }
                     if (at.x > 1f && at.y > 1f) battle.act(Command.CastAbility(Ability.VOLLEY, at.x, at.y))

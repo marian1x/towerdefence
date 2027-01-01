@@ -52,9 +52,23 @@ enum class Jewel(val kind: String, val label: String, val rgb: Int, /** How ofte
     AMETHYST("amethyst", "Amethyst", 0xB05CFF, 16, "+4 health of the Keep, +5% room in the store"),
     /** Fits everywhere and never breaks. */
     DIAMOND("diamond", "Diamond", 0xDDF6FF, 2, "Fits anywhere and never fails"),
+    // Fused from three small ones: nobody drops them.
+    GREAT_RUBY("great-ruby", "Great Ruby", 0xFF6A5A, 0, "+6% damage of a tower, and it never fails"),
+    GREAT_TOPAZ("great-topaz", "Great Topaz", 0xFFD24A, 0, "+4% attack speed of a tower, and it never fails"),
+    GREAT_SAPPHIRE("great-sapphire", "Great Sapphire", 0x62A8FF, 0, "+6% strength and armour of all soldiers, and it never fails"),
+    GREAT_EMERALD("great-emerald", "Great Emerald", 0x5CF29A, 0, "+10% income of a building, and it never fails"),
+    GREAT_AMETHYST("great-amethyst", "Great Amethyst", 0xCF8AFF, 0, "+4 health of the Keep, +5% room in the store, and it never fails"),
     ;
 
+    val great: Boolean get() = ordinal > DIAMOND.ordinal
+    /** The small jewel of the same colour. */
+    val colour: Jewel get() = if (great) entries[ordinal - DIAMOND.ordinal - 1] else this
+    /** What it is worth when it burns, counted in small jewels. A little more than what it was fused from. */
+    val worth: Int get() = if (this == DIAMOND) 14 else if (great) 4 else 1
+
     companion object {
+        /** The fused jewel of the same colour as the small one [j]. */
+        fun greatOf(j: Jewel): Jewel = entries[DIAMOND.ordinal + 1 + j.ordinal]
         fun of(kind: String): Jewel? = entries.firstOrNull { it.kind == kind }
     }
 }
@@ -140,7 +154,7 @@ class Find(val kind: String, val x: Float, val y: Float)
 class Kill(val defId: String, val x: Float, val y: Float)
 
 /** The city and everything its ruler owns after an order, or the reason why nothing changed. */
-class ItemOutcome(val city: CityState, val items: List<Item>, val error: String? = null, val forged: Forged? = null)
+class ItemOutcome(val city: CityState, val items: List<Item>, val error: String? = null, val forged: Forged? = null, val burning: Burning? = null)
 
 object ItemRules {
     /** Highest step of anything that takes jewels. */
@@ -148,16 +162,19 @@ object ItemRules {
     private val chances = intArrayOf(100, 80, 60, 45, 30)
 
     /** One in so many raiders drops a jewel, in a first raid and in a hunt. */
-    const val RAIDER_ONE_IN = 3_000
-    const val HUNTED_ONE_IN = 9_000
-    const val WARLORD_JEWEL_ONE_IN = 10
+    const val RAIDER_ONE_IN = 1_500
+    const val HUNTED_ONE_IN = 4_500
+    const val WARLORD_JEWEL_ONE_IN = 5
     const val WARLORD_ARTIFACT_ONE_IN = 12
     const val HUNTED_WARLORD_ONE_IN = 400
+    const val HUNTED_WARLORD_JEWEL_ONE_IN = 150
+    /** One taken ruin in so many hides a jewel, and half as many camps. */
+    const val RUINS_JEWEL_ONE_IN = 6
     /** One won siege in so many brings an artifact; twice as often if nothing is left of the Keep. */
     const val SIEGE_ARTIFACT_ONE_IN = 10
 
     /** Percent of success to reach [step]. */
-    fun chance(jewel: Jewel, step: Int): Int = if (jewel == Jewel.DIAMOND) 100 else chances[(step - 1).coerceIn(0, chances.size - 1)]
+    fun chance(jewel: Jewel, step: Int): Int = if (jewel == Jewel.DIAMOND || jewel.great) 100 else chances[(step - 1).coerceIn(0, chances.size - 1)]
 
     fun damageMult(power: Int) = 1f + 0.06f * power
     fun rateMult(haste: Int) = 1f + 0.04f * haste
@@ -203,7 +220,7 @@ object ItemRules {
             fun hit(oneIn: Int) = roll() * oneIn * 100 < luck * better
             fun drop(kind: String) { out += Find(kind, k.x.coerceIn(0.6f, BaseGame.WIDTH - 0.6f), k.y.coerceIn(0.6f, BaseGame.HEIGHT - 0.6f)) }
             if (boss) {
-                if (hit(if (first) WARLORD_JEWEL_ONE_IN else HUNTED_WARLORD_ONE_IN)) drop(jewel(roll).kind)
+                if (hit(if (first) WARLORD_JEWEL_ONE_IN else HUNTED_WARLORD_JEWEL_ONE_IN)) drop(jewel(roll).kind)
                 if (hit(if (first) WARLORD_ARTIFACT_ONE_IN else HUNTED_WARLORD_ONE_IN)) drop(artifact(roll) { it.fromWarlord }.kind)
             } else if (hit(if (first) RAIDER_ONE_IN else HUNTED_ONE_IN)) drop(jewel(roll).kind)
         }
@@ -213,6 +230,10 @@ object ItemRules {
     /** The artifact a won siege brings, or null. */
     fun siegePrize(damage: Int, luck: Int, roll: () -> Double): Artifact? =
         if (roll() * SIEGE_ARTIFACT_ONE_IN * 100 < luck * (if (damage >= 100) 2 else 1)) artifact(roll) { it.fromSiege } else null
+
+    /** The jewel that a taken camp or ruin gives up, or null. */
+    fun wildJewel(kind: PoiKind, luck: Int, roll: () -> Double): Jewel? =
+        if (roll() * RUINS_JEWEL_ONE_IN * (if (kind == PoiKind.RUINS) 100 else 200) < luck) anyJewel(roll) else null
 
     /** The jewel a won siege steals: [percent] is the chance if the Keep fell completely. The market is no vault. */
     fun stolen(items: List<Item>, damage: Int, percent: Int, roll: () -> Double): Item? {
@@ -233,7 +254,8 @@ object ItemRules {
     class Fit(val step: Int, val error: String? = null)
 
     /** The step that [jewel] would reach on [s]. */
-    fun fit(jewel: Jewel, s: SavedStructure): Fit {
+    fun fit(any: Jewel, s: SavedStructure): Fit {
+        val jewel = any.colour
         val tower = Content.isTower(s.defId)
         val takes = when {
             s.defId == "wall" || s.defId == "barracks" || tower && Content.tower(s.defId).isSupport -> false
@@ -247,10 +269,10 @@ object ItemRules {
 
     /** A diamond goes where the tower has less. */
     private fun usesHaste(jewel: Jewel, s: SavedStructure) =
-        jewel == Jewel.TOPAZ || jewel == Jewel.DIAMOND && Content.isTower(s.defId) && s.haste < s.power
+        jewel.colour == Jewel.TOPAZ || jewel == Jewel.DIAMOND && Content.isTower(s.defId) && s.haste < s.power
 
     private fun city(jewel: Jewel, own: Jewel, now: Int): Fit = when {
-        jewel != own && jewel != Jewel.DIAMOND -> Fit(0, "This jewel doesn't fit here")
+        jewel.colour != own && jewel != Jewel.DIAMOND -> Fit(0, "This jewel doesn't fit here")
         now >= MAX_STEP -> Fit(MAX_STEP, "No jewel can make this any better")
         else -> Fit(now + 1)
     }
@@ -262,7 +284,7 @@ object ItemRules {
     fun useful(city: CityState, kind: String): Boolean {
         val jewel = Jewel.of(kind)
             ?: return Artifact.of(kind)?.let { a -> KeepWork.entries.any { w -> (city.weapons(w) + 1..KeepWork.MAX).any { n -> a in w.cost(n)?.parts.orEmpty() } } } ?: false
-        return fitArmy(jewel, city).error == null || fitKeep(jewel, city).error == null || city.structures.any { fit(jewel, it).error == null }
+        return BurnRules.fuelWanted(city) > 0 || fitArmy(jewel, city).error == null || fitKeep(jewel, city).error == null || city.structures.any { fit(jewel, it).error == null }
     }
 
     fun has(items: List<Item>, parts: Map<Artifact, Int>) = parts.all { (a, n) -> items.count { it.kind == a.kind && it.place == ItemPlace.BAG } >= n }
@@ -299,6 +321,12 @@ object ItemRules {
         if (city.raid != null) return no("Finish the raid first")
         if (city.siege != null) return no("Finish the siege first")
         fun mine(id: Long) = items.firstOrNull { it.id == id }
+        fun burn(id: Long, what: Burning, use: (Jewel) -> CityState): ItemOutcome {
+            val item = mine(id)?.takeIf { it.place == ItemPlace.BAG || it.place == ItemPlace.VAULT } ?: return no("You don't have this jewel")
+            val jewel = Jewel.of(item.kind) ?: return no("This isn't a jewel")
+            BurnRules.refusal(what, jewel, city)?.let { return no(it) }
+            return ItemOutcome(used(use(jewel)), items - item, burning = what)
+        }
         return when (order) {
             is CityOrder.PickUp -> {
                 val item = mine(order.itemId)?.takeIf { it.place == ItemPlace.GROUND } ?: return no("Nothing lies there any more")
@@ -331,11 +359,27 @@ object ItemRules {
                     KeepWork.ARCHERS -> city.copy(keepArchers = city.keepArchers + 1)
                     KeepWork.CANNONS -> city.copy(keepCannons = city.keepCannons + 1)
                 }
-                ItemOutcome(armed.copy(coins = city.coins - cost.coins), without(items, cost.parts))
+                // A new weapon comes with its first charges.
+                ItemOutcome(armed.copy(coins = city.coins - cost.coins, charges = city.charges + city.rules.charges), without(items, cost.parts))
+            }
+            is CityOrder.Bless -> burn(order.itemId, Burning.BLESSED) { BurnRules.bless(city, it) }
+            is CityOrder.Charge -> burn(order.itemId, Burning.CHARGED) { city.copy(charges = (city.charges + BurnRules.charges(it, city.rules)).coerceAtMost(BurnRules.MOST_CHARGES)) }
+            is CityOrder.Fuel -> burn(order.itemId, Burning.FUELED) { city.copy(fuel = city.fuel + it.worth) }
+            // Whether the beast comes is up to the server, which asks for the jewel only if it does.
+            is CityOrder.Lure -> burn(order.itemId, Burning.LURED) { city }
+            is CityOrder.Fuse -> {
+                val kind = Jewel.of(order.kind) ?: return no("Unknown jewel")
+                val parts = BurnRules.parts(items, kind) ?: return no("This takes ${BurnRules.FUSE} jewels")
+                // What was bought stays marked as bought.
+                val source = if (parts.any { it.source == ItemSource.PURCHASED }) ItemSource.PURCHASED else ItemSource.MADE
+                val made = Item(newId(), kind.kind, source, now)
+                ItemOutcome(city.copy(deeds = city.deeds.copy(jewelsUsed = city.deeds.jewelsUsed + parts.size)), received(city, items - parts.toSet(), made), burning = Burning.FUSED)
             }
             else -> no("Unknown order")
         }
     }
+
+    private fun used(city: CityState) = city.copy(deeds = city.deeds.copy(jewelsUsed = city.deeds.jewelsUsed + 1))
 
     private fun forge(city: CityState, items: List<Item>, o: CityOrder.Forge, no: (String) -> ItemOutcome, roll: () -> Double): ItemOutcome {
         val item = items.firstOrNull { it.id == o.itemId && (it.place == ItemPlace.BAG || it.place == ItemPlace.VAULT) } ?: return no("You don't have this jewel")
@@ -360,7 +404,7 @@ object ItemRules {
             ForgeSpot.KEEP -> city.copy(keepGem = fit.step)
         }
         return ItemOutcome(
-            better.copy(deeds = better.deeds.copy(jewelsUsed = better.deeds.jewelsUsed + 1)), items - item,
+            used(better), items - item,
             forged = Forged(item.kind, held, if (held) fit.step else fit.step - 1, o.spot, o.x, o.y),
         )
     }

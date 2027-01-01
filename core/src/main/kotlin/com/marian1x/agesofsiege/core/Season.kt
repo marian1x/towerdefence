@@ -30,6 +30,8 @@ class WorkStep(
     /** Percent of the normal price and time: what others already know is easier to learn. */
     val share: Int,
     internal val hours: Int,
+    /** Jewels that must be in the tanks, counted by [Jewel.worth]. Only the Ark burns any. */
+    val fuel: Int = 0,
 )
 
 object SeasonRules {
@@ -80,6 +82,11 @@ object SeasonRules {
         intArrayOf(192, 216, 240, 264, 288), intArrayOf(11, 12, 12, 13, 13), intArrayOf(72, 74, 76, 78, 80), intArrayOf(3500, 4200, 5000, 6000, 7500),
     )
 
+    private val fuels = intArrayOf(3, 4, 5, 6, 8)
+
+    /** What stage [i] (0 is the first) of the Ark burns. */
+    fun fuel(i: Int, rules: WorldRules): Int = (fuels[i.coerceIn(0, fuels.size - 1)] * rules.arkFuel + 99) / 100
+
     fun works(age: Era): List<String> = ages[age]?.works?.map { it.first } ?: ark.works.map { it.first }
 
     /** The next work of [city], or null when its Ark has left. */
@@ -99,7 +106,7 @@ object SeasonRules {
         return WorkStep(
             name, if (target != null) text else text.substringBefore(". +"), target ?: city.era, i + 1, list.works.size, ark = target == null,
             cost = Cost(part(80), part(50), part(60)), coins = list.coins[i] * share / 100, keepLevel = list.keep[i], raids = list.raids[i],
-            share = share, hours = list.hours[i],
+            share = share, hours = list.hours[i], fuel = if (target == null) fuel(i, city.rules) else 0,
         )
     }
 
@@ -117,6 +124,7 @@ object SeasonRules {
             city.wave - 1 < step.raids -> "Win ${step.raids} raids first"
             have.gold < step.cost.gold || have.wood < step.cost.wood || have.stone < step.cost.stone -> "Not enough resources"
             city.coins < step.coins -> "Not enough coins"
+            city.fuel < step.fuel -> "The Ark needs jewels as fuel"
             else -> null
         }
     }
@@ -125,7 +133,7 @@ object SeasonRules {
         val step = next(city) ?: return CityOutcome(city, "The Ark has already left")
         refusal(city, step)?.let { return CityOutcome(city, it) }
         val paid = CityRules.grant(city, -step.cost.gold, -step.cost.wood, -step.cost.stone, -step.coins.toLong())
-        return CityOutcome(paid.copy(work = CityWork(city.updatedMs, city.updatedMs + workMs(city, step))))
+        return CityOutcome(paid.copy(fuel = paid.fuel - step.fuel, work = CityWork(city.updatedMs, city.updatedMs + workMs(city, step))))
     }
 
     /** The work is done: the last one of an age opens the next. */

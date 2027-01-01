@@ -435,8 +435,9 @@ class AdminServerTest {
         val ann = Phone("Ann")
         val before = ann.city("1").city!!
         val id = idOf(ann)
-        post("city/set", """{"world":"1","id":"$id","gold":5000,"keep":4,"wave":30,"era":"CYBERPUNK"}""")
+        post("city/set", """{"world":"1","id":"$id","gold":5000,"keep":4,"wave":30,"era":"CYBERPUNK","charges":25,"fuel":7}""")
         val after = ann.next<CityView>().city!!
+        assertEquals(listOf(25, 7), listOf(after.charges, after.fuel))
         assertEquals(listOf(5000, 4, 30), listOf(after.resources.gold, after.keepLevel, after.wave))
         assertTrue(refused("city/set", """{"world":"1","id":"$id","keep":77}""").contains("levels"))
         assertTrue(refused("city/set", """{"world":"1","id":"$id"}""").contains("Nothing"))

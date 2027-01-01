@@ -45,7 +45,7 @@ class SeasonServerTest {
     }
 
     private fun CityState.rich() = copy(
-        gold = 90_000 * CityRules.HOUR_MS, wood = 90_000 * CityRules.HOUR_MS, stone = 90_000 * CityRules.HOUR_MS, coins = 50_000, keepLevel = 13, wave = 200,
+        gold = 90_000 * CityRules.HOUR_MS, wood = 90_000 * CityRules.HOUR_MS, stone = 90_000 * CityRules.HOUR_MS, coins = 50_000, keepLevel = 13, wave = 200, fuel = 26,
     )
 
     @Test

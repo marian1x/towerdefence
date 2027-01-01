@@ -264,7 +264,8 @@ async function showOverview() {
     const day = d => new Date(d * 86400000);
     const label = d => day(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
     const short = d => day(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-    const days = key => o.days.slice(-range).map(d => ({ label: label(d.day), short: short(d.day), value: d[key] }));
+    const burned = d => d.blessed + d.charged + d.fueled + d.lured;
+    const days = key => o.days.slice(-range).map(d => ({ label: label(d.day), short: short(d.day), value: key === 'burned' ? burned(d) : d[key] }));
     const s = o.system;
     const meter = (name, used, max, text) => {
         const bar = h('div');
@@ -284,7 +285,8 @@ async function showOverview() {
             tile('Attacks today', num(today.sieges), today.sieges ? Math.round(100 * today.siegesWon / today.sieges) + '% broke the Keep' : 'between rulers'),
             tile('Camps attacked today', num(today.camps), today.camps ? Math.round(100 * today.campsWon / today.camps) + '% won' : 'none yet'),
             tile('Blows against beasts today', num(today.blows), today.beasts ? num(today.beasts) + (today.beasts === 1 ? ' beast fell' : ' beasts fell') : 'none fell'),
-            tile('Jewels used today', num(today.forged), today.forged ? num(today.broken) + ' broke' : 'none yet'),
+            tile('Jewels set today', num(today.forged), today.forged ? num(today.broken) + ' broke' : 'none yet'),
+            tile('Jewels burned today', num(burned(today)), `${num(today.blessed)} blessings, ${num(today.charged)} charges, ${num(today.fueled)} fuel, ${num(today.lured)} lures`),
             tile('Chat lines today', num(today.messages), today.reports ? num(today.reports) + (today.reports === 1 ? ' report' : ' reports') : 'nothing reported'),
             tile('Registered', num(o.players), 'players in total')),
         h('div.cols.two',
@@ -298,6 +300,9 @@ async function showOverview() {
             chart('Sieges watched per day', ['time', 'times'], days('watched'), 'bars'),
             chart('Chat lines per day', ['line', 'lines'], days('messages'), 'bars'),
             chart('Jewels and artifacts found per day', ['find', 'finds'], days('finds'), 'bars'),
+            chart('Jewels burned per day', ['jewel', 'jewels'], days('burned'), 'bars'),
+            chart('Jewels fused per day', ['new jewel', 'new jewels'], days('fused'), 'bars'),
+            chart('Battles with help from charges per day', ['battle', 'battles'], days('charms'), 'bars'),
             chart('Hunts per day', ['hunt', 'hunts'], days('hunts'), 'bars'),
             chart('Market deals per day', ['deal', 'deals'], days('trades'), 'bars')),
         h('div.cols',
@@ -337,7 +342,10 @@ const RULES = [
         ['bossMinutes', 'Rage of a beast', 'minutes in which the blows of all armies add up; afterwards its wounds close'],
         ['watching', 'Everybody may watch sieges live', null, 'checkbox']]],
     ['Jewels and artifacts', [
-        ['jewels', 'How often they drop', 'percent; 100 is one jewel per 3,000 raiders, 0 is never']]],
+        ['jewels', 'How often they drop', 'percent; 100 is one jewel per 1,500 raiders, 0 is never'],
+        ['blessHours', 'A burned jewel blesses for', 'hours, 0 to 72; a great jewel four times as long; 0 means no blessings'],
+        ['charges', 'A burned jewel loads the Keep with', 'charges, 0 to 100; its weapons use one in every battle; 0 means they fire for free'],
+        ['arkFuel', 'Fuel of the Ark', 'percent; at 100 its five stages burn 26 jewels, 0 is none']]],
     ['Market', [
         ['marketFee', 'Fee', 'percent of the coins paid; they disappear'], ['marketDays', 'Waiting time', 'days until a new ruler may trade'],
         ['market', 'Rulers may trade with each other', null, 'checkbox']]],
@@ -681,6 +689,7 @@ function city(p, c, eras, maxKeep, kinds, now) {
             ['Camps and ruins taken', num(d.camps ?? 0)], ['Great beasts brought down', num(d.bosses ?? 0)],
             [c.marchTo ? 'Soldiers at home' : 'Soldiers', c.troops.map(t => `${t.count} ${t.name}`).join(', ') || 'none'], ['Walls', num(c.walls)],
             ['Jewels in the army / Keep', '+' + c.armor + ' / +' + c.keepGem], ['Keep archers / cannons', c.keepArchers + ' / ' + c.keepCannons], ['Skin of the Keep', c.skin ?? 'none'],
+            ['Charges of the Keep', num(c.charges)], c.blessings.length > 0 && ['Blessings', c.blessings.map(b => b.name + ' for ' + span(b.endsMs - now)).join(', ')], (c.ark > 0 || c.fuel > 0 || c.era === 'CYBERPUNK') && ['Jewels in the tanks of the Ark', num(c.fuel)], ['Jewels used up', num(d.jewelsUsed ?? 0)],
             ['Hunts', num(d.hunts)], ['Finds picked up', num(d.finds)]]),
         c.suspicious > 0 && h('p.dim.small', 'A suspicious raid was reported as over sooner than the game can play it, even at triple speed.'),
         h('br'),
@@ -690,10 +699,11 @@ function city(p, c, eras, maxKeep, kinds, now) {
                 field('Great works done in this age', 'works', c.works, { choices: steps(4) }), field('Stages of the Ark', 'ark', c.ark, { choices: steps(5), hint: 'only in the last age; 5 ends the season' }),
                 amount('Next raid', 'wave', c.wave), amount('Coins', 'coins', c.coins), amount('Gold', 'gold', c.gold), amount('Wood', 'wood', c.wood), amount('Stone', 'stone', c.stone),
                 field('Jewels in the army', 'armor', c.armor, { choices: steps(5) }), field('Jewels in the Keep', 'keepGem', c.keepGem, { choices: steps(5) }),
-                field('Keep archers', 'keepArchers', c.keepArchers, { choices: steps(3) }), field('Keep cannons', 'keepCannons', c.keepCannons, { choices: steps(3) }))],
+                field('Keep archers', 'keepArchers', c.keepArchers, { choices: steps(3) }), field('Keep cannons', 'keepCannons', c.keepCannons, { choices: steps(3) }),
+                amount('Charges of the Keep', 'charges', c.charges), amount('Jewels in the tanks of the Ark', 'fuel', c.fuel))],
                 'Save', v => {
                     const body = { ...at };
-                    for (const k of ['wave', 'coins', 'gold', 'wood', 'stone']) if (k in v && v[k] !== c[k]) body[k] = v[k];
+                    for (const k of ['wave', 'coins', 'gold', 'wood', 'stone', 'charges', 'fuel']) if (k in v && v[k] !== c[k]) body[k] = v[k];
                     for (const k of ['keep', 'works', 'ark', 'armor', 'keepGem', 'keepArchers', 'keepCannons']) if (Number(v[k]) !== c[k]) body[k] = Number(v[k]);
                     if (v.era !== c.era) body.era = v.era;
                     return call('city/set', body);

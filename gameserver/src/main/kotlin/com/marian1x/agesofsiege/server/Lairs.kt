@@ -3,12 +3,14 @@ package com.marian1x.agesofsiege.server
 import com.marian1x.agesofsiege.core.BossGuest
 import com.marian1x.agesofsiege.core.BossKind
 import com.marian1x.agesofsiege.core.Bosses
+import com.marian1x.agesofsiege.core.BurnRules
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Cost
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.ItemSource
+import com.marian1x.agesofsiege.core.Jewel
 import com.marian1x.agesofsiege.core.MapBoss
 import com.marian1x.agesofsiege.core.Province
 import com.marian1x.agesofsiege.core.RealmMap
@@ -97,11 +99,31 @@ internal class Lairs(
         }
     }
 
-    /** A new beast settles in province [n], whatever was there before. */
-    fun send(store: WorldStore, n: Int, kind: BossKind, level: Int, now: Long): Beast {
+    /** Why the ruler [a] can't lure the beast that comes for [jewel] now, or null. */
+    fun lureRefusal(store: WorldStore, a: Account, jewel: Jewel, now: Long): String? {
+        if (a.plot < 0) return "Your city has no place on the map yet"
+        if (store.meta.rules.bosses == 0) return "No great beasts live in this world"
+        val kind = BurnRules.beast(jewel)
+        val b = store.meta.beasts[a.plot / RealmMap.PLOTS]
+        val rest = (b?.fellMs?.takeIf { it > 0 } ?: 0L) + BurnRules.LURE_PAUSE_MS - now
+        return when {
+            b != null && b.there -> "The ${b.kind.label} is already in your province"
+            a.city.keepLevel < 3 -> "The Keep must reach level 3 first"
+            store.size < kind.rulers -> "The ${kind.label} only comes to a world with ${kind.rulers} rulers. Use a smaller jewel"
+            b != null && b.fellMs > 0 && rest > 0 -> "The beasts still smell blood. Try again in ${rest / CityRules.HOUR_MS + 1} hours"
+            else -> null
+        }
+    }
+
+    /** The ruler [a] has burned [jewel] before the lair of the own province. */
+    fun lure(store: WorldStore, a: Account, jewel: Jewel, now: Long): Beast =
+        send(store, a.plot / RealmMap.PLOTS, BurnRules.beast(jewel), a.city.keepLevel, now, by = a.name)
+
+    /** A new beast settles in province [n], whatever was there before; perhaps somebody ([by]) has called it. */
+    fun send(store: WorldStore, n: Int, kind: BossKind, level: Int, now: Long, by: String? = null): Beast {
         val b = Beast(kind, level.coerceIn(1, CityRules.MAX_KEEP), now, now + Bosses.STAY_MS)
         change(store, n, b)
-        news(store, "${article(kind)} (level ${b.level}) has settled in province ${n + 1}! It takes at least ${kind.armies} armies to bring it down.")
+        news(store, (if (by == null) "${article(kind)} (level ${b.level}) has settled in province ${n + 1}!" else "$by has burned a jewel, and ${article(kind).replaceFirstChar { it.lowercase() }} (level ${b.level}) came to province ${n + 1}!") + " It takes at least ${kind.armies} armies to bring it down.")
         return b
     }
 

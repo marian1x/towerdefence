@@ -13,7 +13,7 @@ class SeasonTest {
 
     /** Rich, famous and strong enough for every work. */
     private fun ready(now: Long = start) = CityRules.newCity(7, now, worldStartMs = start).copy(
-        gold = 90_000 * hour, wood = 90_000 * hour, stone = 90_000 * hour, coins = 100_000, keepLevel = CityRules.MAX_KEEP, wave = 200,
+        gold = 90_000 * hour, wood = 90_000 * hour, stone = 90_000 * hour, coins = 100_000, keepLevel = CityRules.MAX_KEEP, wave = 200, fuel = 26,
     )
 
     private fun begin(city: CityState) = CityRules.order(city, CityOrder.BeginWork).also { assertNull(it.error) }.city

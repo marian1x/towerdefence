@@ -95,11 +95,12 @@ object MarketRules {
     /** A fair price in coins, as a first guess and for the rulers played by the server. */
     fun worth(kind: String): Long {
         Jewel.of(kind)?.let {
+            if (it.great) return worth(it.colour.kind) * 7 / 2
             return when (it) {
                 Jewel.EMERALD -> 500
                 Jewel.RUBY, Jewel.TOPAZ -> 600
                 Jewel.SAPPHIRE, Jewel.AMETHYST -> 700
-                Jewel.DIAMOND -> 6_000
+                else -> 6_000
             }
         }
         Artifact.of(kind)?.let {

@@ -34,7 +34,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.core.Artifact
+import com.marian1x.agesofsiege.core.BurnRules
+import com.marian1x.agesofsiege.core.Burning
+import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
+import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.ForgeSpot
 import com.marian1x.agesofsiege.core.Forged
 import com.marian1x.agesofsiege.core.ItemPlace
@@ -65,7 +69,12 @@ internal fun ItemIcon(kind: String, size: Dp, modifier: Modifier = Modifier) {
         Artifact.SHARD.kind -> GameIcon.STAR
         else -> if (KeepSkin.of(kind) != null) GameIcon.CASTLE else GameIcon.GEM
     }
-    VectorIcon(icon, color = kindColor(kind), size = size, modifier = modifier)
+    if (Jewel.of(kind)?.great != true) return VectorIcon(icon, color = kindColor(kind), size = size, modifier = modifier)
+    // Great jewels carry a star.
+    Box(modifier.size(size)) {
+        VectorIcon(icon, color = kindColor(kind), size = size)
+        VectorIcon(GameIcon.STAR, color = GoldLight, size = size * 0.5f, modifier = Modifier.align(Alignment.BottomEnd))
+    }
 }
 
 /** Jewels of this kind that can be used. */
@@ -86,6 +95,10 @@ internal fun TreasuryDialog(c: GameController) {
             0 -> Jewels(c, play, city)
             1 -> {
                 Artifacts(play)
+                if (city.rules.charges > 0 && city.keepArchers + city.keepCannons > 0) GameText(
+                    if (city.charges > 0) "Loaded: ${city.charges} charges, 1 for every battle." else "The weapons are silent. Burn a jewel to load them.",
+                    color = if (city.charges > 0) GoldLight else Warm, fontSize = 12.sp,
+                )
                 for (work in KeepWork.entries) WorkCard(c, play, city, work)
             }
             else -> {
@@ -101,10 +114,11 @@ private fun Jewels(c: GameController, play: CityPlay, city: CityState) {
     val vault = play.items.count { it.place == ItemPlace.VAULT }
     val slots = ItemRules.vaultSlots(city.keepLevel)
     GameText(
-        "Raiders drop them very rarely, warlords more often. Tap a tower or a building to press a jewel into it. Each step is harder than the last, and if it fails only the jewel is lost.",
+        "Raiders drop them rarely; warlords, ruins and great beasts more often. Tap a tower or a building in your city to press a jewel into it for good, or burn a jewel here for something big right now.",
         color = TextDim, fontSize = 12.sp, lineHeight = 16.sp,
     )
     Spacer(Modifier.height(6.dp))
+    Powers(play, city)
     Row(Modifier.fillMaxWidth().tray(PanelCardBg, 9.dp, rim = Color(0xFF7ED8FF)).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         VectorIcon(GameIcon.LOCK, color = Color(0xFF7ED8FF), size = 16.dp)
         Spacer(Modifier.width(8.dp))
@@ -113,37 +127,138 @@ private fun Jewels(c: GameController, play: CityPlay, city: CityState) {
         GameText("Loose jewels can be stolen when your Keep falls. The vault and jewels in use are safe.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.weight(1f))
     }
     Spacer(Modifier.height(4.dp))
+    var open by remember { mutableStateOf<Jewel?>(null) }
     for (j in Jewel.entries) {
         val safe = play.items.filter { it.kind == j.kind && it.place == ItemPlace.VAULT }
         val loose = play.items.filter { it.kind == j.kind && it.place == ItemPlace.BAG }
         val offered = play.items.count { it.kind == j.kind && it.place == ItemPlace.MARKET }
-        val any = safe.isNotEmpty() || loose.isNotEmpty() || offered > 0
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 2.5.dp).alpha(if (any) 1f else 0.6f).tray(PanelCardBg, 10.dp, rim = if (any) kindColor(j.kind).copy(alpha = 0.7f) else PanelBorderSoft)
-                .padding(horizontal = 11.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        val usable = safe.size + loose.size
+        val any = usable > 0 || offered > 0
+        if (j.great && !any) continue
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 2.5.dp).alpha(if (any) 1f else 0.6f).tray(PanelCardBg, 10.dp, rim = if (any) kindColor(j.kind).copy(alpha = 0.7f) else PanelBorderSoft),
         ) {
-            ItemIcon(j.kind, 28.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                GameText(j.label, fontFamily = GameFont, fontSize = 15.sp, color = kindColor(j.kind))
-                GameText(j.effect, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
-            }
-            if (any) {
-                Column(horizontalAlignment = Alignment.End) {
-                    if (safe.isNotEmpty()) GameText("${safe.size} in the vault", color = Color(0xFF7ED8FF), fontSize = 11.sp)
-                    if (loose.isNotEmpty()) GameText("${loose.size} loose", color = Warm, fontSize = 11.sp)
-                    if (offered > 0) GameText("$offered on the market", color = TextDim, fontSize = 11.sp)
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = usable > 0) { UiSound.click(); open = if (open == j) null else j }.padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ItemIcon(j.kind, 28.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    GameText(j.label, fontFamily = GameFont, fontSize = 15.sp, color = kindColor(j.kind))
+                    GameText(j.effect, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
                 }
-                Spacer(Modifier.width(8.dp))
-                if (loose.isNotEmpty() && vault < slots) NavButton("LOCK UP", icon = GameIcon.LOCK) { c.protectJewel(loose[0].id, true) }
-                else if (safe.isNotEmpty()) NavButton("TAKE OUT") { c.protectJewel(safe[0].id, false) }
-            } else GameText("none", color = TextDim, fontSize = 11.sp)
+                if (any) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        if (safe.isNotEmpty()) GameText("${safe.size} in the vault", color = Color(0xFF7ED8FF), fontSize = 11.sp)
+                        if (loose.isNotEmpty()) GameText("${loose.size} loose", color = Warm, fontSize = 11.sp)
+                        if (offered > 0) GameText("$offered on the market", color = TextDim, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (loose.isNotEmpty() && vault < slots) NavButton("LOCK UP", icon = GameIcon.LOCK) { c.protectJewel(loose[0].id, true) }
+                    else if (safe.isNotEmpty()) NavButton("TAKE OUT") { c.protectJewel(safe[0].id, false) }
+                    if (usable > 0) {
+                        Spacer(Modifier.width(6.dp))
+                        NavButton(if (open == j) "CLOSE" else "BURN", highlight = open != j) { open = if (open == j) null else j }
+                    }
+                } else GameText("none", color = TextDim, fontSize = 11.sp)
+            }
+            if (open == j && usable > 0) Uses(c, play, city, j)
         }
     }
     SectionLabel("Soldiers and Keep")
     ForgeCard(c, play, "Soldiers' armour", city.armor, "+${6 * city.armor}% strength and armour in every battle", ForgeSpot.ARMY, Jewel.SAPPHIRE) { ItemRules.fitArmy(it, city) }
     ForgeCard(c, play, "Heart of the Keep", city.keepGem, "+${4 * city.keepGem} health, +${5 * city.keepGem}% room in the store", ForgeSpot.KEEP, Jewel.AMETHYST) { ItemRules.fitKeep(it, city) }
+}
+
+/** What burned jewels are doing right now: the blessings and the charges of the Keep. */
+@Composable
+private fun Powers(play: CityPlay, city: CityState) {
+    val now = play.nowMs
+    val spells = city.blessings.filter { it.endsMs > now }
+    if (spells.isEmpty() && city.rules.charges == 0) return
+    Column(Modifier.fillMaxWidth().padding(bottom = 5.dp).tray(PanelCardBg, 9.dp, rim = Gold.copy(alpha = 0.7f)).padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        for (b in spells) Row(verticalAlignment = Alignment.CenterVertically) {
+            VectorIcon(GameIcon.FLAME, color = rgb(b.kind.rgb), size = 15.dp)
+            Spacer(Modifier.width(8.dp))
+            GameText(b.kind.label, fontFamily = GameFont, fontSize = 13.sp, color = rgb(b.kind.rgb))
+            Spacer(Modifier.width(8.dp))
+            GameText(b.kind.text, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
+            GameText(duration(b.endsMs - now), color = GoldLight, fontSize = 12.sp)
+        }
+        if (city.rules.charges > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+            VectorIcon(GameIcon.BOLT, color = if (city.charges > 0) GoldLight else Warm, size = 15.dp)
+            Spacer(Modifier.width(8.dp))
+            GameText("${city.charges} charges", fontFamily = GameFont, fontSize = 13.sp, color = if (city.charges > 0) GoldLight else Warm)
+            Spacer(Modifier.width(8.dp))
+            GameText(
+                "The weapons of your Keep use 1 in every battle. Help in the middle of a battle costs ${BurnRules.CHARM_COST}: knights, or walls that stand again.",
+                color = TextDim, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** Everything that can be done with the jewel [j], and exactly what will happen. Burning takes a second tap. */
+@Composable
+private fun Uses(c: GameController, play: CityPlay, city: CityState, j: Jewel) {
+    var sure by remember(j) { mutableStateOf<Burning?>(null) }
+    val ready = play.online && !play.forging && !play.locked
+
+    @Composable
+    fun Use(what: Burning, icon: GameIcon, title: String, text: String, button: String, refusal: String?, act: () -> Unit) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 11.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            VectorIcon(icon, color = if (refusal == null) kindColor(j.kind) else TextDim, size = 19.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                GameText(title, fontFamily = GameFont, fontSize = 13.sp, color = if (refusal == null) Color.White else TextDim)
+                GameText(refusal ?: text, color = if (refusal == null) TextDim else Warm, fontSize = 11.sp, lineHeight = 14.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            SmallButton(if (sure == what) "SURE?" else button, if (sure == what) Face.Gold else Face.Green, ready && refusal == null) {
+                if (sure == what) {
+                    sure = null
+                    act()
+                } else sure = what
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxWidth().padding(horizontal = 11.dp).height(1.dp).background(PanelBorderSoft))
+    Spacer(Modifier.height(3.dp))
+    val spells = BurnRules.blessings(j)
+    val hours = BurnRules.blessMs(j, city.rules) / CityRules.HOUR_MS
+    if (city.rules.blessHours > 0) Use(
+        Burning.BLESSED, GameIcon.FLAME, spells.singleOrNull()?.label ?: "All five blessings",
+        (spells.singleOrNull()?.text ?: "Stronger towers and soldiers, a tougher Keep, a faster army and twice the income") + " for $hours hours." +
+            (if (spells.any { city.blessedUntil(it) > play.nowMs }) " It lengthens the one you have." else ""),
+        "BLESS", BurnRules.refusal(Burning.BLESSED, j, city),
+    ) { c.burnJewel(j.kind, Burning.BLESSED) }
+    if (city.rules.charges > 0) Use(
+        Burning.CHARGED, GameIcon.BOLT, "Load the Keep", "+${BurnRules.charges(j, city.rules)} charges for its weapons and for help in battle.", "LOAD",
+        BurnRules.refusal(Burning.CHARGED, j, city),
+    ) { c.burnJewel(j.kind, Burning.CHARGED) }
+    if (city.era == Era.CYBERPUNK && city.rules.arkFuel > 0) Use(
+        Burning.FUELED, GameIcon.STAR, "Fuel for the Ark", "+${j.worth} in the tanks. The Ark still needs ${BurnRules.fuelWanted(city).coerceAtLeast(0)}.", "FILL",
+        BurnRules.refusal(Burning.FUELED, j, city),
+    ) { c.burnJewel(j.kind, Burning.FUELED) }
+    if (city.rules.bosses > 0) BurnRules.beast(j).let { beast ->
+        Use(
+            Burning.LURED, GameIcon.SKULL, "Lure a great beast",
+            "The ${beast.label} comes to the lair of your province. It takes ${beast.armies} armies to bring it down, and its hoard is rich.", "LURE",
+            if (city.keepLevel < 3) "The Keep must reach level 3 first" else null,
+        ) { c.burnJewel(j.kind, Burning.LURED) }
+    }
+    val better = if (j.great) Jewel.DIAMOND else if (j == Jewel.DIAMOND) null else Jewel.greatOf(j)
+    if (better != null) {
+        val have = if (j.great) Jewel.entries.filter { it.great }.sumOf { play.jewels(it) } else play.jewels(j)
+        Use(
+            Burning.FUSED, GameIcon.GEM, "Fuse three into a ${better.label}",
+            if (j.great) "Any three great jewels become one Diamond, and this never fails." else "It never breaks when you press it into something, and it burns like ${better.worth} small ones.",
+            "FUSE", if (have < BurnRules.FUSE) "You have $have of ${BurnRules.FUSE}" + (if (j.great) " great jewels" else "") else null,
+        ) { c.fuseJewels(better) }
+    }
+    Spacer(Modifier.height(4.dp))
 }
 
 @Composable
@@ -165,9 +280,9 @@ private fun ForgeCard(c: GameController, play: CityPlay, name: String, step: Int
                     Spacer(Modifier.width(9.dp))
                     Pips(step, ItemRules.MAX_STEP, kindColor(own.kind))
                 }
-                GameText(if (step == 0) "Takes a ${own.label} or a Diamond" else effect, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+                GameText(if (step == 0) "${own.label} or Diamond" else effect, color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
             }
-            for (j in listOf(own, Jewel.DIAMOND)) {
+            for (j in listOf(own, Jewel.greatOf(own), Jewel.DIAMOND)) {
                 if (play.jewels(j) == 0 || fit(j).error != null) continue
                 Spacer(Modifier.width(6.dp))
                 val on = chosen == j
@@ -189,7 +304,7 @@ private fun ForgeCard(c: GameController, play: CityPlay, name: String, step: Int
                 }
             }
         }
-        if (chosen != null) GameText("The jewel is used up, whether it holds or breaks. Tap again to try.", color = Warm, fontSize = 11.sp)
+        chosen?.let { GameText(if (it.great || it == Jewel.DIAMOND) "It never fails. Tap again to press it in." else "The jewel is used up, whether it holds or breaks. Tap again to try.", color = Warm, fontSize = 11.sp) }
     }
 }
 

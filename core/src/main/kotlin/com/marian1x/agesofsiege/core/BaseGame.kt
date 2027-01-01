@@ -318,6 +318,7 @@ sealed class GameEvent {
     data class Split(val x: Float, val y: Float, val count: Int) : GameEvent()
     data class TarCast(val x: Float, val y: Float) : GameEvent()
     data class MilitiaArrived(val x: Float, val y: Float) : GameEvent()
+    data class CharmUsed(val charm: Charm, val x: Float, val y: Float) : GameEvent()
     data class MilitiaGone(val troopId: Int, val x: Float, val y: Float) : GameEvent()
     /** Endless: wave [wave] was cleared and the player may pick one of [options]. */
     data class SpoilsOffered(val wave: Int, val options: List<Boon>) : GameEvent()
@@ -359,6 +360,9 @@ sealed class Command {
     data class CastVolley(val x: Float, val y: Float) : Command()
     @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("cast")
     data class CastAbility(val ability: Ability, val x: Float, val y: Float) : Command()
+    /** Online cities only, and paid with charges, see [CityBattle]. */
+    @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("charm")
+    data class UseCharm(val charm: Charm) : Command()
     @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("priority")
     data class SetPriority(val structureId: Int, val priority: TargetPriority) : Command()
     @kotlinx.serialization.Serializable @kotlinx.serialization.SerialName("recruit")
@@ -499,10 +503,53 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     /** What jewels and artifacts did for the Keep and the soldiers of an online city. */
     internal fun equip(city: CityState) {
-        armoryTroopDamage = ItemRules.armyMult(city.armor)
+        armoryTroopDamage = ItemRules.armyMult(city.armor) * (if (city.blessed(Blessing.VALOR)) BurnRules.VALOR else 1f)
         troopHurt = ItemRules.armyHurt(city.armor)
         keepArchers = city.keepArchers
         keepCannons = city.keepCannons
+        // Hunts are for practice: the big guns are not wasted on them.
+        keepLoaded = city.loaded && city.raid?.hunt != true
+    }
+
+    /** The weapons of the Keep have charges. */
+    var keepLoaded = false
+        private set
+    /** Walls that were smashed in this battle. */
+    private val smashed = ArrayList<SavedStructure>()
+    /** There is something that [Charm.MEND] could mend. */
+    val hurt: Boolean get() = smashed.isNotEmpty() || keepHp < keepMaxHp
+
+    /** A burned jewel works its wonder, see [Charm]. */
+    private fun useCharm(charm: Charm): CommandResult {
+        when (charm) {
+            Charm.MEND -> {
+                for (w in smashed) {
+                    val i = idx(w.x, w.y)
+                    // Not on top of somebody who stands in the gap.
+                    if (occupant[i] >= 0 || enemies.any { it.alive && enemyTile(it) == i } || troops.any { it.alive && it.x.toInt() == w.x && it.y.toInt() == w.y }) continue
+                    val s = restore(w) ?: continue
+                    if (pathsOk()) events += GameEvent.Built(s.id) else removeStructure(s)
+                }
+                smashed.clear()
+                recomputeFlow()
+                keepHp = min(keepMaxHp, keepHp + keepMaxHp / 3)
+            }
+            Charm.CALL -> {
+                val def = Content.unit("knight")
+                val (x, y) = rallyPoint()
+                repeat(BurnRules.knights(keep.level)) { k ->
+                    val t = Troop(nextId++, def, x - 0.4f * (k / 3), y + (k % 3 - 1) * 0.5f, def.hp * (1f + 0.04f * (waveStrength - 1f)), 0, 0)
+                    t.maxHp = t.hp
+                    // They stay until the battle is over.
+                    t.ttl = CityRules.RAID_MAX_TICKS * DT + 60f
+                    t.homeX = t.x
+                    t.homeY = t.y
+                    troops += t
+                }
+            }
+        }
+        events += GameEvent.CharmUsed(charm, keep.cx, keep.cy)
+        return CommandResult.Ok
     }
     /** Rival soldiers that will join the next wave. */
     var pendingRivalUnits = 0
@@ -1052,6 +1099,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             }
             is Command.CastVolley -> execute(Command.CastAbility(Ability.VOLLEY, cmd.x, cmd.y), player)
             is Command.CastAbility -> castAbility(cmd.ability, cmd.x, cmd.y, player)
+            is Command.UseCharm -> if (setup == null && phase == Phase.ACTIVE) useCharm(cmd.charm) else CommandResult.Rejected("Not here")
             is Command.ChooseBoon -> chooseBoon(cmd.boon)
             is Command.HireSquad -> hireSquad(cmd.unitId, cmd.x, cmd.y, player)
             is Command.MoveSquad -> {
@@ -1548,6 +1596,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     if (wall != null) {
                         e.smashTimer = 0f
                         removeStructure(wall)
+                        if (setup == null) smashed += SavedStructure(wall.defId, wall.x, wall.y, wall.level, wall.xp, wall.kills, wall.invested, wall.specialization, wall.priority, wall.power, wall.haste)
                         recomputeFlow()
                         events += GameEvent.WallSmashed(wall.id, wall.cx, wall.cy)
                     }
@@ -1944,7 +1993,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
 
     /** The marksmen and guns on the Keep shoot at whoever is closest to it. */
     private fun keepAct() {
-        if (keepArchers == 0 && keepCannons == 0) return
+        if (!keepLoaded || keepArchers == 0 && keepCannons == 0) return
         if (keepBowCooldown > 0f) keepBowCooldown -= DT
         if (keepGunCooldown > 0f) keepGunCooldown -= DT
         if (smokes.any { dist(it.x, it.y, keep.cx, keep.cy) <= SiegeRules.SMOKE_RADIUS }) return

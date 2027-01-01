@@ -27,9 +27,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.core.Bosses
+import com.marian1x.agesofsiege.core.BurnRules
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.Jewel
 import com.marian1x.agesofsiege.core.SiegeEntry
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.SiegeTarget
@@ -136,6 +138,15 @@ internal fun SiegeBar(c: GameController, siege: SiegeInfo) {
                 Spacer(Modifier.height(5.dp))
                 GameText(if (siege.smokeSeconds > 0) "${siege.smokeSeconds}s" else "SMOKE", fontFamily = GameFont, fontSize = 14.sp)
                 GameText("blinds towers", fontSize = 9.sp, color = Color.White, maxLines = 1)
+            }
+            if (siege.knights && !siege.called) Column(
+                Modifier.width(74.dp).raised(Face.Gold, 11.dp, 3.dp).clickable(enabled = !play.waiting) { UiSound.click(); c.callKnights() }.padding(start = 6.dp, end = 6.dp, top = 9.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                VectorIcon(GameIcon.SHIELD, color = Color.White, size = 30.dp)
+                Spacer(Modifier.height(5.dp))
+                GameText("KNIGHTS", fontFamily = GameFont, fontSize = 14.sp)
+                GameText("${BurnRules.CHARM_COST} charges", fontSize = 9.sp, color = Color.White, maxLines = 1)
             }
         }
     }
@@ -325,7 +336,7 @@ internal fun SiegeReportDialog(play: CityPlay, e: SiegeEntry) {
         if (e.coins > 0) ReportLine(GameIcon.CROWN, "+${e.coins} coins", GoldLight)
         if (e.loot.total > 0) ReportLine(GameIcon.STAR, "Your soldiers brought home ${e.loot.gold} gold, ${e.loot.wood} wood and ${e.loot.stone} stone.", GoldLight)
         e.stolen?.let { ReportLine(GameIcon.GEM, "Your soldiers found a loose jewel: a ${ItemRules.label(it)}!", kindColor(it)) }
-        e.prize?.let { ReportLine(GameIcon.GEM, "An artifact for you: ${ItemRules.label(it)}!", kindColor(it)) }
+        for (it in e.prizes.ifEmpty { listOfNotNull(e.prize) }) ReportLine(GameIcon.GEM, (if (Jewel.of(it) != null) "Hidden in the rubble: " else "An artifact for you: ") + ItemRules.label(it) + "!", kindColor(it))
         if (e.delayMs > 0) ReportLine(GameIcon.BOLT, "Their Ark was thrown back by ${duration(e.delayMs)}", GoldLight)
         if (e.soldiersLost > 0) ReportLine(GameIcon.SWORDS, if (e.soldiersLost == 1) "1 soldier fell" else "${e.soldiersLost} soldiers fell", Warm)
         if (!e.won && !e.broken) GameText("Break at least half of a Keep to win. Smoke over the strongest towers helps. So do better towers at home: your smiths arm your soldiers just as well.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)

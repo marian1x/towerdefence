@@ -21,6 +21,9 @@ data class SiegeArmy(
     val levies: Int = 0,
     /** Health multiplier, see [SiegeRules.army]. */
     val might: Float = 1f,
+    /** Charges of the Keep at home, for knights who can be called, and how many would come. */
+    val charges: Int = 0,
+    val knights: Int = 0,
 )
 
 /** A siege this ruler is fighting right now. */
@@ -65,7 +68,7 @@ data class SiegeEntry(
     /** Kind of the jewel that was stolen from the defender, and of the artifact the attacker won. */
     val stolen: String? = null,
     val prize: String? = null,
-    /** Everything that a fallen beast gave, see [Bosses]. */
+    /** Everything that a fallen beast, a camp or a ruin gave, see [Bosses]. */
     val prizes: List<String> = emptyList(),
     /** How far the building of the defender's Ark was thrown back. */
     val delayMs: Long = 0,
@@ -80,6 +83,9 @@ sealed class SiegeAction {
     /** Towers under the smoke can't shoot for a while. */
     @Serializable @SerialName("smoke")
     data class Smoke(val x: Float, val y: Float) : SiegeAction()
+    /** Knights join the army, see [Charm.CALL]. */
+    @Serializable @SerialName("call")
+    data object Call : SiegeAction()
 }
 
 /** An action and the tick it was given at. */
@@ -111,7 +117,11 @@ class SiegeBattle(fort: CityState, val army: SiegeArmy) {
 
     val kinds: List<String> get() = waiting.keys.toList()
     fun left(unitId: String): Int = waiting[unitId]?.size ?: 0
-    val marched: Int get() = army.troops.size + army.levies - waiting.values.sumOf { it.size }
+    /** The knights have been called. */
+    var called = false
+        private set
+    val spent: Int get() = if (called) BurnRules.CHARM_COST else 0
+    val marched: Int get() = army.troops.size + army.levies + (if (called) army.knights else 0) - waiting.values.sumOf { it.size }
 
     /** Percent of the Keep that is destroyed. */
     val damage: Int get() = ((game.keepMaxHp - game.keepHp.coerceAtLeast(0)) * 100 / game.keepMaxHp).coerceIn(0, 100)
@@ -125,6 +135,13 @@ class SiegeBattle(fort: CityState, val army: SiegeArmy) {
         if (over) return CommandResult.Rejected("The siege is over")
         if (moves.size >= SiegeRules.MAX_MOVES) return CommandResult.Rejected("Too many orders in one siege")
         when (action) {
+            SiegeAction.Call -> {
+                if (called) return CommandResult.Rejected("Only once in a battle")
+                if (army.knights == 0 || army.charges < BurnRules.CHARM_COST) return CommandResult.Rejected("Burn a jewel for the Keep first: this takes ${BurnRules.CHARM_COST} charges")
+                called = true
+                val first = army.troops.size + army.levies
+                waiting.getOrPut("knight") { ArrayDeque() }.addAll((0 until army.knights).map { first + it })
+            }
             is SiegeAction.March -> {
                 if (action.gate !in queues.indices) return CommandResult.Rejected("There is no such gate")
                 val next = waiting[action.unitId]?.removeFirstOrNull() ?: return CommandResult.Rejected("Nobody of them is left")
@@ -209,8 +226,9 @@ object SiegeRules {
         val smiths = if (towers.isEmpty()) 1f else towers.sumOf { it.level }.toFloat() / towers.size
         // Beyond level 5 a Keep only gives room for a few more towers, so the attackers grow slowly as well.
         val keep = 0.75f * (minOf(city.keepLevel, 5) - 1) + 0.25f * (city.keepLevel - 5).coerceAtLeast(0)
-        val might = (1.9f + keep) * (1f + 0.55f * (smiths - 1f)) * city.era.troopPowerMult * SeasonRules.strength(city) * ItemRules.armyMult(city.armor)
-        return SiegeArmy((city.march?.troops ?: city.troops).map { it.copy() }, levies(city.keepLevel), might)
+        val might = (1.9f + keep) * (1f + 0.55f * (smiths - 1f)) * city.era.troopPowerMult * SeasonRules.strength(city) * ItemRules.armyMult(city.armor) * (if (city.blessed(Blessing.VALOR)) BurnRules.VALOR else 1f)
+        return SiegeArmy((city.march?.troops ?: city.troops).map { it.copy() }, levies(city.keepLevel), might,
+            charges = city.charges, knights = if (city.rules.charges == 0) 0 else BurnRules.knights(city.keepLevel))
     }
 
     /** The city as the attacker finds it; its store stays a secret. */
@@ -219,7 +237,7 @@ object SiegeRules {
         structures = city.structures.filter { city.jobAt(it.x, it.y)?.isSite != true },
         troops = city.troops.map { it.copy(hp = Content.unit(it.defId).hp) }, rules = city.rules,
         armor = city.armor, keepGem = city.keepGem, keepArchers = city.keepArchers, keepCannons = city.keepCannons, keepSkin = city.keepSkin,
-        works = city.works, ark = city.ark,
+        works = city.works, ark = city.ark, charges = city.charges, blessings = city.blessings,
     )
 
     /** What a siege takes from the store if the Keep falls completely. */
@@ -308,7 +326,7 @@ object SiegeRules {
         val lost = s.army.troops.size - survivors.size
         val entry = SiegeEntry(s.id, now, s.ref, s.name, attack = true, won = won, damage = damage, loot = taken, coins = coins, soldiersLost = lost, ai = s.ai, stolen = stolen, prize = prize, delayMs = delay)
         val scored = EventRules.scored(from, if (!won) 0 else EventRules.SIEGE * (if (games) 2 else 1), s.startMs)
-        val home = CityRules.grant(begin(scored), taken.gold, taken.wood, taken.stone, coins.toLong())
+        val home = CityRules.grant(begin(BurnRules.spent(scored, battle.spent, weapons = false)), taken.gold, taken.wood, taken.stone, coins.toLong())
         val attacker = withdrawn(home, survivors, now).copy(
             log = noted(home.log, entry),
             deeds = from.deeds.copy(
@@ -316,7 +334,7 @@ object SiegeRules {
                 soldiersLost = from.deeds.soldiersLost + lost, goldLooted = from.deeds.goldLooted + taken.gold,
             ),
         )
-        val rest = CityRules.grant(to, -taken.gold, -taken.wood, -taken.stone, thanks.toLong())
+        val rest = CityRules.grant(BurnRules.spent(to, 0), -taken.gold, -taken.wood, -taken.stone, thanks.toLong())
         val calm = to.rules.shieldHours * CityRules.HOUR_MS / (if (won) 1 else 4)
         val defender = rest.copy(
             shieldMs = maxOf(to.shieldMs, now + calm), work = to.work?.let { it.copy(endsMs = it.endsMs + delay) },
@@ -336,7 +354,7 @@ object SiegeRules {
     }
 
     /** Books the end of an attack on a camp or a ruin that gives [coins] if it falls. Null if nobody marched. */
-    fun settleWild(from: CityState, battle: SiegeBattle, coins: Int, now: Long, prize: String? = null): CityState? {
+    fun settleWild(from: CityState, battle: SiegeBattle, coins: Int, now: Long, prizes: List<String> = emptyList()): CityState? {
         val s = from.siege ?: return null
         if (battle.marched == 0) return null
         val won = battle.won
@@ -344,8 +362,8 @@ object SiegeRules {
         val lost = s.army.troops.size - survivors.size
         val taken = if (won) s.loot * (battle.damage / 100f) else Cost()
         val paid = if (won) coins else 0
-        val entry = SiegeEntry(s.id, now, s.ref, s.name, attack = true, won = won, damage = battle.damage, loot = taken, coins = paid, soldiersLost = lost, prize = prize)
-        val home = CityRules.grant(begin(EventRules.scored(from, if (won) EventRules.HUNT else 0, s.startMs)), taken.gold, taken.wood, taken.stone, paid.toLong())
+        val entry = SiegeEntry(s.id, now, s.ref, s.name, attack = true, won = won, damage = battle.damage, loot = taken, coins = paid, soldiersLost = lost, prize = prizes.firstOrNull(), prizes = prizes)
+        val home = CityRules.grant(begin(BurnRules.spent(EventRules.scored(from, if (won) EventRules.HUNT else 0, s.startMs), battle.spent, weapons = false)), taken.gold, taken.wood, taken.stone, paid.toLong())
         return withdrawn(home, survivors, now).copy(
             log = noted(home.log, entry),
             deeds = from.deeds.copy(camps = from.deeds.camps + (if (won) 1 else 0), soldiersLost = from.deeds.soldiersLost + lost, goldLooted = from.deeds.goldLooted + taken.gold),
@@ -356,7 +374,7 @@ object SiegeRules {
     internal fun returned(from: CityState, battle: SiegeBattle, entry: SiegeEntry, now: Long): CityState {
         val survivors = battle.survivors()
         val lost = from.siege!!.army.troops.size - survivors.size
-        val home = CityRules.grant(begin(from), coins = entry.coins.toLong())
+        val home = CityRules.grant(begin(BurnRules.spent(from, battle.spent, weapons = false)), coins = entry.coins.toLong())
         return withdrawn(home, survivors, now).copy(
             log = noted(home.log, entry.copy(soldiersLost = lost)), deeds = from.deeds.copy(soldiersLost = from.deeds.soldiersLost + lost),
         )

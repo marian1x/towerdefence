@@ -103,7 +103,19 @@ data class CityState(
     val fest: EventScore = EventScore(),
     /** The army, while it is not at home, see [MarchRules]. */
     val march: CityMarch? = null,
+    /** Spells of burned jewels, those that are over as well until the next look at the city. */
+    val blessings: List<CityBlessing> = emptyList(),
+    /** Charges for the weapons of the Keep and for [Charm]s. Keeps from before they were needed start with some. */
+    val charges: Int = 10,
+    /** Jewels in the tanks of the Ark, counted by [Jewel.worth]. */
+    val fuel: Int = 0,
 ) {
+    fun blessedUntil(kind: Blessing): Long = blessings.firstOrNull { it.kind == kind }?.endsMs ?: 0L
+    /** Whether the spell works. What worked when a raid began works until it is over. */
+    fun blessed(kind: Blessing): Boolean = blessedUntil(kind) > (raid?.startMs ?: updatedMs)
+    /** The weapons of the Keep can fire. */
+    val loaded: Boolean get() = charges > 0 || rules.charges == 0
+
     /** The event that is on at the moment. */
     val event: EventKind? get() = EventRules.at(this, updatedMs)
 
@@ -188,6 +200,20 @@ sealed class CityOrder {
     data class WearSkin(val itemId: Long) : CityOrder()
     @Serializable @SerialName("arm")
     data class ArmKeep(val work: KeepWork) : CityOrder()
+    // Burned jewels, see [BurnRules].
+    @Serializable @SerialName("bless")
+    data class Bless(val itemId: Long) : CityOrder()
+    @Serializable @SerialName("charge")
+    data class Charge(val itemId: Long) : CityOrder()
+    /** Fills the tanks of the Ark. */
+    @Serializable @SerialName("fuel")
+    data class Fuel(val itemId: Long) : CityOrder()
+    /** Brings a great beast to the lair of the own province. */
+    @Serializable @SerialName("lure")
+    data class Lure(val itemId: Long) : CityOrder()
+    /** Makes one jewel of this kind out of three. */
+    @Serializable @SerialName("fuse")
+    data class Fuse(val kind: String) : CityOrder()
 
     // The market, see [MarketRules].
     /** Offers an item for [coins], an item of the kind [wants], or both; for neither, others name their price. */
@@ -218,7 +244,8 @@ sealed class CityOrder {
     val aboutMarket: Boolean
         get() = this is MarketSell || this is MarketClose || this is MarketTake || this is MarketBid || this is MarketUnbid ||
             this is MarketAnswer || this is MarketCounter || this is MarketAgree
-    val aboutItems: Boolean get() = this is PickUp || this is Protect || this is Forge || this is GetSkin || this is WearSkin || this is ArmKeep
+    val aboutItems: Boolean get() = this is PickUp || this is Protect || this is Forge || this is GetSkin || this is WearSkin || this is ArmKeep ||
+        this is Bless || this is Charge || this is Fuel || this is Lure || this is Fuse
 }
 
 /** The city after an order, or the unchanged city and the reason why not. */
@@ -238,6 +265,20 @@ class CityBattle(city: CityState) {
     val commands = ArrayList<RaidCommand>()
     /** Everyone who fell, in order. Only filled by [CityRules.replay]. */
     val fallen = ArrayList<Kill>()
+    private val rules = city.rules
+    private val charges = city.charges
+    private val called = HashSet<Charm>()
+    /** Charges that the [Charm]s of this battle have cost. */
+    val spent: Int get() = called.size * BurnRules.CHARM_COST
+
+    /** Why [charm] can't be used now, or null. */
+    fun refusal(charm: Charm): String? = when {
+        rules.charges == 0 -> "There are no charges in this world"
+        charm in called -> "Only once in a battle"
+        charm == Charm.MEND && !game.hurt -> "Nothing is broken yet"
+        charges - spent < BurnRules.CHARM_COST -> "Burn a jewel for the Keep first: this takes ${BurnRules.CHARM_COST} charges"
+        else -> null
+    }
 
     init {
         game.execute(Command.StartWave)
@@ -249,13 +290,17 @@ class CityBattle(city: CityState) {
 
     fun act(cmd: Command): CommandResult {
         if (over) return CommandResult.Rejected("The raid is over")
-        if (cmd !is Command.CastAbility && cmd !is Command.CastVolley && cmd !is Command.SetPriority) {
+        if (cmd !is Command.CastAbility && cmd !is Command.CastVolley && cmd !is Command.SetPriority && cmd !is Command.UseCharm) {
             return CommandResult.Rejected("Not during a raid")
         }
         if (commands.size >= CityRules.RAID_MAX_COMMANDS) return CommandResult.Rejected("Too many orders in one raid")
+        if (cmd is Command.UseCharm) refusal(cmd.charm)?.let { return CommandResult.Rejected(it) }
         val tick = game.tick
         val result = game.execute(cmd)
-        if (result is CommandResult.Ok) commands += RaidCommand(tick, cmd)
+        if (result is CommandResult.Ok) {
+            commands += RaidCommand(tick, cmd)
+            if (cmd is Command.UseCharm) called += cmd.charm
+        }
         return result
     }
 
@@ -264,7 +309,7 @@ class CityBattle(city: CityState) {
 
 object CityRules {
     /** Raised whenever a change here (or in the battle engine) would make phone and server disagree. */
-    const val VERSION = 7
+    const val VERSION = 8
     const val HOUR_MS = 3_600_000L
     private const val MINUTE_MS = 60_000L
     /** A raid that never reports back counts as lost after this long. */
@@ -288,7 +333,7 @@ object CityRules {
         coins = rules.startCoins.toLong(), rules = rules,
         // The later the age of the others, the longer the head start.
         fastKeep = if (isLate(rules, worldStartMs, now)) (rules.lateKeep + 2 * knowledge).coerceAtMost(MAX_KEEP - 2) else 0,
-        deeds = CityDeeds(joinedMs = now), shieldMs = now + rules.shieldDays * WorldTime.DAY_MS, knowledge = knowledge, worldMs = worldStartMs,
+        deeds = CityDeeds(joinedMs = now), shieldMs = now + rules.shieldDays * WorldTime.DAY_MS, knowledge = knowledge, worldMs = worldStartMs, charges = 0,
     )
 
     /** Whether somebody who arrives [now] gets the head start for latecomers. */
@@ -350,7 +395,7 @@ object CityRules {
 
     /** What becomes of a normal hourly income of [n] under the rules of this world and the head start of [city]. */
     fun earned(city: CityState, n: Int): Int =
-        (n * city.rules.income.toLong() * (if (city.hasFastStart) city.rules.lateSpeed else 100) / 10_000L * SeasonRules.income(city) / 100).toInt()
+        (n * city.rules.income.toLong() * (if (city.hasFastStart) city.rules.lateSpeed else 100) / 10_000L * SeasonRules.income(city) / 100).toInt() * (if (city.blessedUntil(Blessing.HARVEST) > city.updatedMs) 2 else 1)
 
     // ------------------------------------------------------------------ time
 
@@ -381,6 +426,12 @@ object CityRules {
     }
 
     private fun accrue(city: CityState, until: Long): CityState {
+        // The harvest may end on the way.
+        val turn = city.blessedUntil(Blessing.HARVEST)
+        return if (turn > city.updatedMs && turn < until) grown(grown(city, turn), until) else grown(city, until)
+    }
+
+    private fun grown(city: CityState, until: Long): CityState {
         val elapsed = until - city.updatedMs
         if (elapsed <= 0L) return city
         val income = perHour(city)
@@ -394,6 +445,8 @@ object CityRules {
         return city.copy(
             updatedMs = until,
             gold = grow(city.gold, income.gold), wood = grow(city.wood, income.wood), stone = grow(city.stone, income.stone),
+            // A raid is fought with the blessings of its first moment, whoever looks at it and when.
+            blessings = if (city.raid != null || city.blessings.none { it.endsMs <= until }) city.blessings else city.blessings.filter { it.endsMs > until },
         )
     }
 
@@ -563,7 +616,7 @@ object CityRules {
         if (raid == null || raid.id != order.raidId) return CityOutcome(city, "That raid is already over")
         if (order.retreat) return CityOutcome(lost(city, raid.id))
         val battle = replay(city, order.commands)
-        return CityOutcome(if (raid.hunt) settleHunt(city, raid, battle) else settle(city, battle), battle = battle)
+        return CityOutcome(BurnRules.spent(if (raid.hunt) settleHunt(city, raid, battle) else settle(city, battle), battle.spent, weapons = !raid.hunt), battle = battle)
     }
 
     /** Fights the raid again from the player's commands. The result is the only one that counts. */
@@ -660,12 +713,17 @@ object CityRules {
     /** The base as raiders find it: building sites don't fight. */
     internal fun battlefield(city: CityState): BaseGame = base(city, finishedOnly = true)
 
+    /** Health of the Keep on top of what its level gives. */
+    private fun keepLife(city: CityState): Int = ItemRules.keepHealth(city.keepGem).let { gems ->
+        if (!city.blessed(Blessing.AEGIS)) gems else gems + (Content.KEEP_MAX_HP + 5 * (city.keepLevel - 1) + gems) / 2
+    }
+
     private fun base(city: CityState, finishedOnly: Boolean): BaseGame {
         val structures = if (finishedOnly) city.structures.filter { city.jobAt(it.x, it.y)?.isSite != true } else city.structures
         return BaseGame(city.seed).also {
             it.loadFrom(city.toSave(structures))
-            it.applyEvolution(city.era, SeasonRules.strength(city))
-            it.upgradeKeep(city.keepLevel, ItemRules.keepHealth(city.keepGem))
+            it.applyEvolution(city.era, SeasonRules.strength(city) * (if (city.blessed(Blessing.FURY)) BurnRules.FURY else 1f))
+            it.upgradeKeep(city.keepLevel, keepLife(city))
             it.equip(city)
             it.productionMult = 0f
         }

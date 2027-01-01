@@ -129,6 +129,9 @@ object MarchRules {
     /** How long an army needs for [steps] cells. */
     fun travelMs(steps: Int, rules: WorldRules): Long = (steps * STEP_MS * 100 / rules.marchSpeed).coerceAtLeast(5_000L)
 
+    /** The same for the army of [city], which may have the wind behind it. */
+    fun travelMs(steps: Int, city: CityState): Long = travelMs(steps, city.rules) / (if (city.blessed(Blessing.WIND)) 2 else 1)
+
     fun leave(city: CityState, id: String, ref: String, name: String, travelMs: Long, revenge: Boolean, now: Long): CityState =
         city.copy(troops = emptyList(), march = CityMarch(id, ref, name, city.troops, now, now + travelMs, revenge = revenge))
 

@@ -28,6 +28,7 @@ import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.EventKind
 import com.marian1x.agesofsiege.core.EventRules
 import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.Jewel
 import com.marian1x.agesofsiege.core.RulerLine
 import com.marian1x.agesofsiege.core.SeasonRules
 import com.marian1x.agesofsiege.core.WorkStep
@@ -169,6 +170,11 @@ private fun Next(c: GameController, play: CityPlay, city: CityState, step: WorkS
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Need("Keep level ${step.keepLevel}", city.keepLevel >= step.keepLevel, "now ${city.keepLevel}")
                 Need("${step.raids} raids won", city.wave - 1 >= step.raids, "now ${city.wave - 1}")
+                if (step.fuel > 0) Need("${step.fuel} jewels in the tanks", city.fuel >= step.fuel, "now ${city.fuel}")
+            }
+            if (step.fuel > city.fuel) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallButton("FILL THE TANKS", Face.Gold) { c.openTreasury() }
+                GameText("The Ark flies on jewels: a great one counts as ${Jewel.GREAT_RUBY.worth}, a Diamond as ${Jewel.DIAMOND.worth}.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
             }
             if (step.share < 100) GameText(
                 "Others have gone before you: only ${step.share}% of the price and the time.", color = Success, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp),

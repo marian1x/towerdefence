@@ -22,6 +22,7 @@ import com.marian1x.agesofsiege.core.Incoming
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.Jewel
 import com.marian1x.agesofsiege.core.MapRead
 import com.marian1x.agesofsiege.core.MapView
 import com.marian1x.agesofsiege.core.MarchRules
@@ -84,6 +85,8 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
     var launch by mutableStateOf<RulerLine?>(null)
         private set
     private var lastTrade: Trade? = null
+    /** The jewel that was burned last to lure a beast. */
+    private var bait: Jewel? = null
     /** The worlds to choose from, or null until the server has listed them. */
     var worlds by mutableStateOf<List<WorldInfo>?>(null)
         private set
@@ -311,6 +314,11 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
             forged = it
             c.cityForged(it)
         }
+        if (view.error == null) when (order) {
+            is CityOrder.Fuse -> Jewel.of(order.kind)?.let(c::cityFused)
+            is CityOrder.Lure -> c.cityLured(bait)
+            else -> Unit
+        }
         // Later orders are still on their way: their answer brings the newest city.
         if (pending.isNotEmpty()) return
         val first = city == null
@@ -339,7 +347,7 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
         if (new.isNotEmpty()) c.armyApproaches(new.first(), view.nowMs)
         warned = view.incoming.mapTo(HashSet()) { it.arriveMs }
         if (order is CityOrder.March && view.error == null) shown.march?.let(c::armyLeft)
-        if (order is CityOrder.March || order is CityOrder.Recall || order == null) readMap()
+        if (order is CityOrder.March || order is CityOrder.Recall || order is CityOrder.Lure || order == null) readMap()
         items = view.items
         offers = view.offers
         val rival = view.launch
@@ -578,7 +586,8 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
         val ms = SystemClock.elapsedRealtime() + clockOffset
         val outcome = ItemRules.order(CityRules.at(now, ms), items, order, ms, { 0L }, { 1.0 })
         outcome.error?.let { return CommandResult.Rejected(it) }
-        if (order is CityOrder.Forge || order is CityOrder.GetSkin) forging = true else {
+        if (order is CityOrder.Lure) bait = items.firstOrNull { it.id == order.itemId }?.let { Jewel.of(it.kind) }
+        if (order is CityOrder.Forge || order is CityOrder.GetSkin || order is CityOrder.Fuse || order is CityOrder.Lure) forging = true else {
             city = outcome.city
             items = outcome.items
             c.showCity(outcome.city, announce = false)
@@ -703,6 +712,10 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
 
     fun smoke(x: Float, y: Float): CommandResult =
         if (waiting || watch != null) CommandResult.Rejected("The siege is over") else siege?.act(SiegeAction.Smoke(x, y)) ?: CommandResult.Rejected("There is no siege")
+
+    /** Knights join the siege, see [com.marian1x.agesofsiege.core.Charm.CALL]. */
+    fun callKnights(): CommandResult =
+        if (waiting || watch != null) CommandResult.Rejected("The siege is over") else siege?.act(SiegeAction.Call) ?: CommandResult.Rejected("There is no siege")
 
     /** The siege is decided, or the player leaves: the server fights it again and tells the result. */
     fun endSiege() {

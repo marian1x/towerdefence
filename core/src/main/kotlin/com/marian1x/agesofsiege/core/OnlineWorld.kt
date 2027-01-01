@@ -68,6 +68,12 @@ data class WorldRules(
     val bosses: Int = 100,
     /** The blows against a beast add up for this many minutes. */
     val bossMinutes: Int = 15,
+    /** A burned jewel blesses a city for so many hours (0 = there are no blessings), see [Blessing]. */
+    val blessHours: Int = 6,
+    /** Charges that a burned jewel gives to the Keep (0 = its weapons need none), see [BurnRules]. */
+    val charges: Int = 10,
+    /** Jewels the Ark burns, in percent of the normal game (0 = none). */
+    val arkFuel: Int = 100,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -80,6 +86,7 @@ data class WorldRules(
         market, marketFee.coerceIn(0, 50), marketDays.coerceIn(0, 365),
         research.coerceIn(10, 100_000), events, autoEnd, marchSpeed.coerceIn(10, 100_000), wilds.coerceIn(0, 10_000), watching,
         chat, allianceSize.coerceIn(0, 50), bosses.coerceIn(0, 10_000), bossMinutes.coerceIn(1, 24 * 60),
+        blessHours.coerceIn(0, 72), charges.coerceIn(0, 100), arkFuel.coerceIn(0, 1000),
     )
 }
 
@@ -111,7 +118,7 @@ data class CityDeeds(
     /** Attacks of other rulers that were repelled, and those that were not. */
     val defended: Int = 0,
     val sacked: Int = 0,
-    /** Old waves fought again, finds picked up from the battlefield, and tries with jewels. */
+    /** Old waves fought again, finds picked up from the battlefield, and jewels that were used up. */
     val hunts: Int = 0,
     val finds: Int = 0,
     val jewelsUsed: Int = 0,

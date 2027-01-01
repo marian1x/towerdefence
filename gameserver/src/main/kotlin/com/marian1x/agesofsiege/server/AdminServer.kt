@@ -1,6 +1,7 @@
 package com.marian1x.agesofsiege.server
 
 import com.marian1x.agesofsiege.core.ChatRoom
+import com.marian1x.agesofsiege.core.BurnRules
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
@@ -334,6 +335,7 @@ class AdminServer internal constructor(
                 put("blows", d.blows); put("beasts", d.beasts)
                 put("messages", d.messages); put("reports", d.reports)
                 put("hunts", d.hunts); put("finds", d.finds); put("forged", d.forged); put("broken", d.broken)
+                put("blessed", d.blessed); put("charged", d.charged); put("fused", d.fused); put("fueled", d.fueled); put("lured", d.lured); put("charms", d.charms)
                 put("trades", d.trades); put("tradeCoins", d.tradeCoins); put("tradeFees", d.tradeFees)
             })
             put("hours", each(metrics.hours(72)) { (ms, n) -> put("ms", ms); put("players", n) })
@@ -525,6 +527,8 @@ class AdminServer internal constructor(
                     put("id", i.id); put("name", ItemRules.label(i.kind)); put("source", i.source.name); put("place", i.place.name); put("bornMs", i.bornMs)
                 })
                 put("armor", c.armor); put("keepGem", c.keepGem); put("keepArchers", c.keepArchers); put("keepCannons", c.keepCannons)
+                put("charges", c.charges); put("fuel", c.fuel)
+                put("blessings", each(c.blessings.filter { it.endsMs > c.updatedMs }) { put("name", it.kind.label); put("endsMs", it.endsMs) })
                 put("skin", c.keepSkin?.let { ItemRules.label(it) })
                 put("troops", each(c.troops.groupBy { it.defId }.entries) { put("name", Content.unit(it.key).name); put("count", it.value.size) })
                 put("structures", each(c.structures.filter { it.defId != "wall" }) { s ->
@@ -889,10 +893,11 @@ class AdminServer internal constructor(
         val armor = step("armor", ItemRules.MAX_STEP); val gem = step("keepGem", ItemRules.MAX_STEP)
         val works = step("works", SeasonRules.WORKS - 1); val ark = step("ark", SeasonRules.ARK_STAGES)
         val archers = step("keepArchers", KeepWork.MAX); val cannons = step("keepCannons", KeepWork.MAX)
-        val detail = listOf("army jewels" to armor, "Keep jewels" to gem, "Keep archers" to archers, "Keep cannons" to cannons, "gold" to gold, "wood" to wood, "stone" to stone, "coins" to coins, "Keep" to keep, "next raid" to wave, "age" to era?.label, "great works" to works, "Ark stages" to ark)
+        val charges = step("charges", BurnRules.MOST_CHARGES); val fuel = step("fuel", 1000)
+        val detail = listOf("charges of the Keep" to charges, "Ark fuel" to fuel, "army jewels" to armor, "Keep jewels" to gem, "Keep archers" to archers, "Keep cannons" to cannons, "gold" to gold, "wood" to wood, "stone" to stone, "coins" to coins, "Keep" to keep, "next raid" to wave, "age" to era?.label, "great works" to works, "Ark stages" to ark)
             .filter { it.second != null }.joinToString(", ") { "${it.first} ${it.second}" }
         if (detail.isEmpty()) throw Refusal("Nothing was changed")
-        changeCity(r, "edit", "changed the city of", calm = listOf(keep, wave, era, armor, gem, archers, cannons, works, ark).any { it != null }, detail = detail) { a ->
+        changeCity(r, "edit", "changed the city of", calm = listOf(keep, wave, era, armor, gem, archers, cannons, works, ark, charges, fuel).any { it != null }, detail = detail) { a ->
             val c = a.city
             a.copy(city = c.copy(
                 gold = gold?.let { it * CityRules.HOUR_MS } ?: c.gold, wood = wood?.let { it * CityRules.HOUR_MS } ?: c.wood,
@@ -903,6 +908,7 @@ class AdminServer internal constructor(
                 ark = if ((era ?: c.era) != Era.CYBERPUNK) 0 else ark ?: c.ark,
                 work = c.work.takeIf { era == null && works == null && ark == null },
                 armor = armor ?: c.armor, keepGem = gem ?: c.keepGem, keepArchers = archers ?: c.keepArchers, keepCannons = cannons ?: c.keepCannons,
+                charges = charges ?: c.charges, fuel = fuel ?: c.fuel,
                 // Work on a Keep whose level was just decided would only confuse it.
                 jobs = if (keep == null || keep == c.keepLevel) c.jobs else c.jobs.filter { !it.isKeep },
             ))
@@ -976,6 +982,7 @@ class AdminServer internal constructor(
                 updatedMs = a.city.updatedMs, raid = null, siege = null, rules = a.city.rules,
                 jobs = before.jobs.map { it.copy(startMs = it.startMs + shift, endsMs = it.endsMs + shift) },
                 work = before.work?.let { it.copy(startMs = it.startMs + shift, endsMs = it.endsMs + shift) },
+                blessings = before.blessings.map { it.copy(endsMs = it.endsMs + shift) },
             ))
         }
         log.add("undo", "Took back: ${e.text}", e.playerId, e.worldId, undoOf = e.id)

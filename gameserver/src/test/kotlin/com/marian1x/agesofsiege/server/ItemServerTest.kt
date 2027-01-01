@@ -1,5 +1,6 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.Blessing
 import com.marian1x.agesofsiege.core.CityBattle
 import com.marian1x.agesofsiege.core.CityDo
 import com.marian1x.agesofsiege.core.CityOrder
@@ -77,6 +78,30 @@ class ItemServerTest {
         // Everything survives a restart.
         worlds = WorldService(folder.root.toPath()) { clock }
         assertEquals(picked.items, look("ann").items)
+    }
+
+    @Test
+    fun jewelsAreBurnedAndFused() {
+        worlds.create("Aurora", 0, "", 100, WorldRules())
+        ruler("ann", towers = 2, soldiers = 0)
+        give("ann", "ruby", "ruby", "ruby", "topaz", "emerald")
+        fun jewel(kind: String) = look("ann").items.first { it.kind == kind }.id
+        val fused = send("ann", CityOrder.Fuse("great-ruby"), "request-fuse")
+        assertNull(fused.error)
+        assertEquals(setOf("great-ruby", "topaz", "emerald"), fused.items.map { it.kind }.toSet())
+        assertEquals("asking again makes no second one", fused.items, send("ann", CityOrder.Fuse("great-ruby"), "request-fuse").items)
+        val great = jewel("great-ruby")
+        val blessed = send("ann", CityOrder.Bless(great))
+        assertEquals(clock + 24 * CityRules.HOUR_MS, blessed.city!!.blessedUntil(Blessing.FURY))
+        assertNotNull("it is gone", send("ann", CityOrder.Bless(great)).error)
+        assertEquals(10, send("ann", CityOrder.Charge(jewel("topaz"))).city!!.charges)
+        assertNotNull("no Ark yet", send("ann", CityOrder.Fuel(jewel("emerald"))).error)
+        worlds = WorldService(folder.root.toPath()) { clock }
+        val after = look("ann").city!!
+        assertEquals(10, after.charges)
+        assertTrue(after.blessed(Blessing.FURY))
+        clock += 25 * CityRules.HOUR_MS
+        assertTrue(look("ann").city!!.blessings.isEmpty())
     }
 
     @Test

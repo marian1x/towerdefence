@@ -244,7 +244,7 @@ private fun WildCard(c: GameController, play: CityPlay, city: CityState, w: MapW
         GameText(word, color = color, fontSize = 13.sp)
         GameText("Loot", color = TextDim, fontSize = 11.sp)
         CostRow(w.loot, true, fontSize = 12)
-        GameText("+${w.coins} coins" + if (w.kind == PoiKind.RUINS) ", and perhaps an artifact" else "", color = GoldLight, fontSize = 12.sp)
+        GameText("+${w.coins} coins" + if (w.kind == PoiKind.RUINS) ", and perhaps an artifact or a jewel" else ", and now and then a jewel", color = GoldLight, fontSize = 12.sp)
         GameText("An attack here doesn't cost you your shield.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
         MarchButton(c, play, city, w.ref, steps, null)
     }
@@ -257,6 +257,10 @@ private fun BossCard(c: GameController, play: CityPlay, city: CityState, map: Ma
     if (b.backMs > now) return Card(PanelBorderSoft) {
         GameText("Empty lair", fontFamily = GameFont, fontSize = 18.sp)
         GameText("The ${b.kind.label} is gone. Another beast comes in about ${duration(b.backMs - now)}.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+        if (play.homeCell != null) {
+            GameText("You don't have to wait: burn a jewel, and one comes at once.", color = GoldLight, fontSize = 12.sp, lineHeight = 15.sp)
+            SmallButton("LURE A BEAST", Face.Gold) { c.openTreasury() }
+        }
     }
     val raging = b.healMs > now
     Card(if (raging) Alarm else Warm) {
@@ -328,7 +332,7 @@ private fun MarchButton(c: GameController, play: CityPlay, city: CityState, ref:
         march != null -> GameText("Your army is on the road. It has to come home first.", color = Warm, fontSize = 12.sp, lineHeight = 15.sp)
         refusal != null -> GameText(refusal, color = Warm, fontSize = 12.sp, lineHeight = 15.sp)
         else -> {
-            GameText("The way there takes ${duration(MarchRules.travelMs(steps, city.rules))}", color = TextDim, fontSize = 12.sp)
+            GameText("The way there takes ${duration(MarchRules.travelMs(steps, city))}", color = TextDim, fontSize = 12.sp)
             val soldiers = city.troops.size
             GameText(
                 "$soldiers soldiers and ${SiegeRules.levies(city.keepLevel)} levies will go. Meanwhile the soldiers don't defend your city.",

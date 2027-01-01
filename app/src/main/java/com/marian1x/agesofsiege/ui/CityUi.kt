@@ -185,12 +185,23 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
             StateChip(GameIcon.HAMMER, "$free/${city.rules.builders}", if (free > 0) Success else TextDim)
             if (play.shieldLeft > 0) StateChip(GameIcon.SHIELD, duration(play.shieldLeft), Color(0xFF7ED8FF))
             if (full) StateChip(GameIcon.LOCK, "FULL", Color(0xFFFFB070))
+            if (city.rules.charges > 0 && city.keepArchers + city.keepCannons > 0) StateChip(GameIcon.BOLT, "${city.charges}", if (city.charges > 0) GoldLight else Color(0xFFFFB070))
+        }
+        val spells = city.blessings.filter { it.endsMs > play.nowMs }
+        if (spells.isNotEmpty()) Row(Modifier.clickable { UiSound.click(); more = !more }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (spells.size < 3) for (b in spells) StateChip(GameIcon.FLAME, duration(b.endsMs - play.nowMs), Color(0xFF000000 or b.kind.rgb.toLong()))
+            else StateChip(GameIcon.FLAME, "${spells.size} blessings, ${duration(spells.minOf { it.endsMs } - play.nowMs)}", GoldLight)
         }
         if (more) Column(Modifier.widthIn(max = 250.dp).tray(PanelCardBg, 9.dp, rim = PanelBorderSoft).padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             GameText("Income per hour: ${income.gold} gold, ${income.wood} wood, ${income.stone} stone", color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
             GameText(if (full) "Your store is full: it holds $store of each." else "Your store holds $store of each.", color = if (full) Color(0xFFFFB070) else TextDim, fontSize = 11.sp, lineHeight = 14.sp)
             GameText("${city.coins} coins for the market", color = GoldLight, fontSize = 11.sp)
             if (play.shieldLeft > 0) GameText("Nobody can attack you while the shield is up.", color = Color(0xFF7ED8FF), fontSize = 11.sp, lineHeight = 14.sp)
+            for (b in spells) GameText("${b.kind.label}: ${b.kind.text}, ${duration(b.endsMs - play.nowMs)}", color = Color(0xFF000000 or b.kind.rgb.toLong()), fontSize = 11.sp, lineHeight = 14.sp)
+            if (city.rules.charges > 0) GameText(
+                if (city.charges > 0) "${city.charges} charges for the weapons of the Keep and for help in battle" else "The Keep has no charges. Burn a jewel to load it.",
+                color = if (city.charges > 0) GoldLight else Color(0xFFFFB070), fontSize = 11.sp, lineHeight = 14.sp,
+            )
         }
         val finds = play.finds
         if (finds.isNotEmpty()) Row(

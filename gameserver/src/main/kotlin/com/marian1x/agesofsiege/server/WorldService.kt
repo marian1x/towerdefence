@@ -15,6 +15,7 @@ import com.marian1x.agesofsiege.core.ChatRules
 import com.marian1x.agesofsiege.core.ChatSay
 import com.marian1x.agesofsiege.core.ChatView
 import com.marian1x.agesofsiege.core.ChatVoice
+import com.marian1x.agesofsiege.core.Burning
 import com.marian1x.agesofsiege.core.CityBattle
 import com.marian1x.agesofsiege.core.CityDeeds
 import com.marian1x.agesofsiege.core.CityDo
@@ -29,6 +30,7 @@ import com.marian1x.agesofsiege.core.Incoming
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.Jewel
 import com.marian1x.agesofsiege.core.ItemSource
 import com.marian1x.agesofsiege.core.MapCity
 import com.marian1x.agesofsiege.core.MapMarch
@@ -225,11 +227,15 @@ class WorldService internal constructor(private val directory: Path?, private va
             return view(current, meta.message.ifBlank { "${meta.name} is being looked after. Please come back a little later." })
         }
         if (order.order.aboutItems) {
+            val lure = (order.order as? CityOrder.Lure)?.let { l -> current.items.firstOrNull { it.id == l.itemId }?.let { Jewel.of(it.kind) } }
+            if (lure != null) lairs.lureRefusal(store, current, lure, now)?.let { return view(current, it) }
             val out = ItemRules.order(city, current.items, order.order, now, ::itemId, random::nextDouble)
             if (out.error != null) return view(current, out.error)
             val changed = current.copy(city = out.city, items = out.items, recent = (account.recent + order.requestId).takeLast(64))
             store.commit(changed)
             out.forged?.let { metrics?.forged(it.held) }
+            out.burning?.let { metrics?.burned(it) }
+            if (lure != null && out.burning == Burning.LURED) lairs.lure(store, changed, lure, now)
             return view(changed).copy(forged = out.forged)
         }
         if (order.order.aboutMarket) {
@@ -267,7 +273,10 @@ class WorldService internal constructor(private val directory: Path?, private va
             if (report != null && !end.retreat && tooFast(report.ticks, now - (city.raid?.startMs ?: now))) {
                 updated = updated.copy(suspicious = updated.suspicious + 1)
             }
-            outcome.battle?.let { updated = searched(updated, it, now) }
+            outcome.battle?.let {
+                updated = searched(updated, it, now)
+                if (it.spent > 0) metrics?.charmed()
+            }
         }
         updated = lairs.collected(rewarded(updated, now), now)
         store.commit(updated)
@@ -414,7 +423,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         else if (other != null) SiegeRules.refusal(me.city, CityRules.at(other.city, now), order.ref, now, order.revenge)?.let { throw Refusal(it) }
         val goal = wild?.spot ?: spot(store, other!!) ?: throw Refusal("No road leads there")
         val home = spot(store, me) ?: throw Refusal("Your city has no place on the map yet")
-        val travel = MarchRules.travelMs(RealmMap.legs(home, goal) { province(store, it) }.sumOf { it.steps }, store.meta.rules)
+        val travel = MarchRules.travelMs(RealmMap.legs(home, goal) { province(store, it) }.sumOf { it.steps }, me.city)
         val out = me.copy(city = MarchRules.leave(me.city, order.marchId, order.ref, wild?.name ?: other!!.name, travel, order.revenge, now))
         store.commit(out)
         if (other != null) {
@@ -430,7 +439,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         lairs.refusal(me, beast, now)?.let { throw Refusal(it) }
         val goal = lairs.spot(store, order.ref) ?: throw Refusal("No road leads there")
         val home = spot(store, me) ?: throw Refusal("Your city has no place on the map yet")
-        val travel = MarchRules.travelMs(RealmMap.legs(home, goal) { province(store, it) }.sumOf { it.steps }, store.meta.rules)
+        val travel = MarchRules.travelMs(RealmMap.legs(home, goal) { province(store, it) }.sumOf { it.steps }, me.city)
         val out = me.copy(city = MarchRules.leave(me.city, order.marchId, order.ref, beast.kind.label, travel, false, now))
         store.commit(out)
         val bond = me.bond
@@ -488,6 +497,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         val battle = SiegeRules.replay(siege, order.moves, order.ticks)
         val fast = battle.marched > 0 && tooFast(battle.game.tick, now - siege.startMs)
         fights[siege.id]?.close(battle.moves, battle.game.tick)
+        if (battle.spent > 0) metrics?.charmed()
         return settle(store, me.copy(suspicious = me.suspicious + if (fast) 1 else 0), battle, now)
     }
 
@@ -606,9 +616,12 @@ class WorldService internal constructor(private val directory: Path?, private va
         // Old stones hide more than a camp does.
         val prize = if (!won) null else ItemRules.siegePrize(battle.damage, rules.jewels * (if (wild!!.poi.kind == com.marian1x.agesofsiege.core.PoiKind.RUINS) 2 else 1) / 2, random::nextDouble)
         val coins = if (wild == null) 0 else (Wilds.coins(wild.poi.kind, wild.level).toLong() * rules.raidCoins / 100 * rules.wilds / 100).toInt()
-        val city = SiegeRules.settleWild(me.city, battle, coins, now, prize?.kind)
+        // A jewel that was hidden among the stones.
+        val jewel = if (!won) null else ItemRules.wildJewel(wild!!.poi.kind, rules.jewels, random::nextDouble)
+        val city = SiegeRules.settleWild(me.city, battle, coins, now, listOfNotNull(prize?.kind, jewel?.kind))
         val out = if (city == null) me.copy(city = SiegeRules.breakOff(me.city).copy(march = me.city.march?.turned(now))) else {
-            val items = if (prize == null) me.items else ItemRules.received(city, me.items, Item(itemId(), prize.kind, ItemSource.WON, now))
+            val items = listOfNotNull(prize?.kind, jewel?.kind).fold(me.items) { all, kind -> ItemRules.received(city, all, Item(itemId(), kind, ItemSource.WON, now)) }
+            if (me.ai == null && items.size > me.items.size) metrics?.found(items.size - me.items.size)
             rewarded(me.copy(city = city, items = items), now)
         }
         if (won) {
