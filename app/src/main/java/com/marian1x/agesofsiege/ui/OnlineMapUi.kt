@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +41,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.marian1x.agesofsiege.core.AllianceOrder
+import com.marian1x.agesofsiege.core.ChatName
+import com.marian1x.agesofsiege.core.ChatRoom
 import com.marian1x.agesofsiege.core.CityMarch
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.MapCity
@@ -53,11 +56,13 @@ import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.Wilds
 import com.marian1x.agesofsiege.core.World
 import com.marian1x.agesofsiege.game.CityPlay
+import com.marian1x.agesofsiege.game.Complaint
 import com.marian1x.agesofsiege.game.GameController
 
 private val SkyBlue = Color(0xFF7ED8FF)
 private val Alarm = Color(0xFFFF8A7A)
 private val Warm = Color(0xFFFFB070)
+private val Friend = Color(0xFF8CF29A)
 
 /** The map of an online world: the cities of all rulers, camps, ruins, and every army on the road. */
 @Composable
@@ -77,11 +82,15 @@ internal fun OnlineMapScreen(c: GameController) {
                 .pointerInput(Unit) { detectTapGestures(onTap = { c.onTap(it.x, it.y) }) }
         )
         OnlineLabels(c, play)
-        Row(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(Modifier.fillMaxSize().stillPadding()) {
             Box(Modifier.weight(1f).fillMaxHeight().padding(10.dp)) {
                 Column(Modifier.align(Alignment.TopStart), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     MenuButton("CITY", icon = GameIcon.BACK) { c.openBase() }
                     CameraControls(c)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ChatButton(c, 36.dp)
+                        if ((play.city?.rules?.allianceSize ?: 0) > 0) AllianceButton(c, play)
+                    }
                 }
                 Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ArmyChips(c, play, onMap = true)
@@ -164,6 +173,7 @@ private fun CityCard(c: GameController, play: CityPlay, city: CityState, t: MapC
             if (t.ai) AiTag()
         }
         GameText("${t.era.label} · Keep ${t.keep}", color = TextDim, fontSize = 12.sp)
+        if (t.tag.isNotEmpty()) GameText(if (t.ally) "[${t.tag}] Your ally" else "Alliance [${t.tag}]", color = if (t.ally || t.me) Friend else SkyBlue, fontSize = 12.sp)
         if (t.besieger != null) {
             GameText("Under attack by ${t.besieger}!", color = Alarm, fontSize = 12.sp)
             WatchButton(c, play, city, t.ref, "${t.besieger} attacks ${t.name}")
@@ -178,9 +188,17 @@ private fun CityCard(c: GameController, play: CityPlay, city: CityState, t: MapC
         val (word, color) = comparison(t.strength, SiegeRules.strength(city))
         GameText(word, color = color, fontSize = 13.sp)
         GameText("${t.towers} towers · ${t.soldiers} soldiers at home", color = Color.White, fontSize = 12.sp)
-        GameText("Loot up to", color = TextDim, fontSize = 11.sp)
-        CostRow(t.loot, true, fontSize = 12)
-        MarchButton(c, play, city, t.ref, steps, t.refusal)
+        if (!t.ally) {
+            GameText("Loot up to", color = TextDim, fontSize = 11.sp)
+            CostRow(t.loot, true, fontSize = 12)
+            MarchButton(c, play, city, t.ref, steps, t.refusal)
+        }
+        val talk = play.talk
+        FlowRow(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (talk.officer && !t.bonded) SmallButton("INVITE", Face.Green, !talk.busy) { talk.order(AllianceOrder.Invite(t.ref)) }
+            if (!t.ai && city.rules.chat) SmallButton("MESSAGE") { c.openChat(ChatRoom.PRIVATE, ChatName(t.ref, t.name)) }
+            if (!t.ai) SmallButton("REPORT") { talk.complaint = Complaint(0, t.ref, t.name, "The name ${t.name}") }
+        }
     }
 }
 
@@ -322,7 +340,7 @@ private fun SmallAttack(c: GameController, play: CityPlay, march: CityMarch) {
 
 @Composable
 private fun ArmyLine(c: GameController, play: CityPlay, m: MapMarch) {
-    val color = if (m.hostile) Alarm else if (m.me) GoldLight else Color.White
+    val color = if (m.hostile) Alarm else if (m.me) GoldLight else if (m.ally) Friend else Color.White
     Column(
         Modifier.fillMaxWidth().padding(vertical = 2.dp).tray(PanelCardBg, 8.dp, rim = if (m.hostile) Alarm else PanelBorderSoft)
             .clickable { c.lookAtArmy(m.id) }.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -384,13 +402,13 @@ private fun OnlineLabels(c: GameController, play: CityPlay) {
         for (t in map.cities) {
             val cell = land.plots.getOrNull(t.plot) ?: continue
             val at = over(cell, 2.9f + 0.1f * t.keep)
-            val text = (if (t.besieger != null) "⚔ " else "") + t.name + (if (t.ai) " (AI)" else "") + " · ${t.keep}"
-            val color = if (t.besieger != null) 0xFFFF8A7A else if (t.me) 0xFFFFD34D else if (t.shieldMs > now) 0xFF7ED8FF else 0xFFFFFFFF
+            val text = (if (t.besieger != null) "⚔ " else "") + (if (t.tag.isNotEmpty()) "[${t.tag}] " else "") + t.name + (if (t.ai) " (AI)" else "") + " · ${t.keep}"
+            val color = if (t.besieger != null) 0xFFFF8A7A else if (t.me) 0xFFFFD34D else if (t.ally) 0xFF8CF29A else if (t.shieldMs > now) 0xFF7ED8FF else 0xFFFFFFFF
             tag(at, text, color.toInt(), if (t.besieger != null) 0xCC3A1517.toInt() else 0xCC101420.toInt())
         }
         for (m in map.marches) {
             val at = c.realm.marchAnchor(m.id) ?: continue
-            val color = if (m.hostile) 0xFFFF8A7A else if (m.me) 0xFFFFD34D else 0xFFD8DEEC
+            val color = if (m.hostile) 0xFFFF8A7A else if (m.me) 0xFFFFD34D else if (m.ally) 0xFF8CF29A else 0xFFD8DEEC
             tag(at, (if (m.besieging) "⚔ " else "") + (if (m.me) "Your army" else m.name) + " · ${m.soldiers}", color.toInt(), 0xB0202838.toInt())
         }
     }

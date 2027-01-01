@@ -107,7 +107,6 @@ import com.marian1x.agesofsiege.game.towerTrait
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 
 @Composable
@@ -208,6 +207,8 @@ private fun Scenes(c: GameController) {
                 Overlay.CITY_TREASURY -> TreasuryDialog(c)
                 Overlay.CITY_MARKET -> MarketDialog(c)
                 Overlay.CITY_SEASON -> SeasonDialog(c)
+                Overlay.CITY_CHAT -> ChatDialog(c)
+                Overlay.CITY_ALLIANCE -> AllianceDialog(c)
                 Overlay.NONE -> Unit
             }
         }
@@ -224,6 +225,7 @@ private fun Scenes(c: GameController) {
             c.city?.takeIf { it.assaults.isNotEmpty() }?.let { AssaultsDialog(c, it) }
         }
         DialogHost(c.letters.firstOrNull()?.takeIf { c.canReadLetters && hud.curtain == null }) { letter -> LetterDialog(letter) { c.letterRead(letter) } }
+        DialogHost(c.city?.talk?.complaint) { what -> c.city?.let { ReportDialog(it.talk, what) } }
         if (hud.screen != Screen.MENU) {
             WaitingForFriend(c)
             if (hud.screen == Screen.GAME) CoopWaiting(c)
@@ -240,7 +242,8 @@ private fun Toasts(c: GameController) {
             for (t in c.hud.toasts) key(t.id) {
                 val shown = remember { MutableTransitionState(false).apply { targetState = true } }
                 LaunchedEffect(t.id) {
-                    delay(3.seconds)
+                    // A whole sentence needs more time than a word.
+                    delay((2200L + t.text.length * 50L).coerceIn(3000L, 6000L))
                     shown.targetState = false
                     delay(260)
                     c.dismissToast(t)
@@ -545,7 +548,7 @@ private fun Hud(c: GameController) {
     var hudWidth by remember { mutableIntStateOf(0) }
     var chipsWidth by remember { mutableIntStateOf(0) }
     var bannerWidth by remember { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(6.dp).onSizeChanged { hudWidth = it.width }) {
+    Box(Modifier.fillMaxSize().stillPadding().padding(6.dp).onSizeChanged { hudWidth = it.width }) {
         if (hud.intro) {
             Panel(Modifier.align(Alignment.Center), accent = Gold, cornerRadius = 16.dp) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -614,6 +617,7 @@ private fun Hud(c: GameController) {
                     )
                     RoundButton("${hud.speed}×", onClick = c::toggleSpeed, highlight = hud.speed > 1, actionLabel = "Toggle speed", size = 36.dp)
                 }
+                if (c.city?.calm == true) ChatButton(c, 36.dp)
                 RoundButton(icon = GameIcon.MENU, onClick = { hud.overlay = Overlay.PAUSE }, actionLabel = "Menu", size = 36.dp)
             }
             Spacer(Modifier.height(4.dp))
@@ -637,6 +641,7 @@ private fun Hud(c: GameController) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         NavButton("MAP", icon = GameIcon.COMPASS, highlight = city.incoming.isNotEmpty()) { c.openRealm() }
                         if (city.city?.rules?.sieges == true) NavButton("ATTACK", icon = GameIcon.SWORDS) { c.openSieges() }
+                        if ((city.city?.rules?.allianceSize ?: 0) > 0) AllianceButton(c, city)
                     }
                 }
             } else if (!hud.inBattle) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

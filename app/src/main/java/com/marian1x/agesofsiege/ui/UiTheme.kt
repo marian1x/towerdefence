@@ -139,7 +139,7 @@ internal fun GameText(
 enum class GameIcon {
     STAR, STAR_OUTLINE, LOCK, TROPHY, SWORDS, SHIELD, CROWN, FLAME, SNOWFLAKE, WINGS,
     PLAY, PAUSE, MENU, CLOSE, BACK, GEAR, SCROLL, CALENDAR, USERS, COMPASS,
-    ROTATE_LEFT, ROTATE_RIGHT, SKULL, GLORY, CHECK, CHEVRON_RIGHT, BOLT, CASTLE, GEM,
+    ROTATE_LEFT, ROTATE_RIGHT, SKULL, GLORY, CHECK, CHEVRON_RIGHT, BOLT, CASTLE, GEM, CHAT,
 }
 
 @Composable
@@ -438,6 +438,16 @@ internal fun DrawScope.drawGameIcon(icon: GameIcon, color: Color) {
                 close()
             }
             drawPath(p, color)
+        }
+        GameIcon.CHAT -> {
+            drawRoundRect(color, Offset(cx - r * 0.95f, cy - r * 0.8f), Size(r * 1.9f, r * 1.3f), CornerRadius(r * 0.42f))
+            drawPath(Path().apply {
+                moveTo(cx - r * 0.5f, cy + r * 0.3f)
+                lineTo(cx - r * 0.62f, cy + r * 0.95f)
+                lineTo(cx + r * 0.16f, cy + r * 0.4f)
+                close()
+            }, color)
+            if (color != Ink) for (i in -1..1) drawCircle(Ink, r * 0.13f, Offset(cx + i * r * 0.46f, cy - r * 0.15f))
         }
         GameIcon.GEM -> {
             val p = Path().apply {

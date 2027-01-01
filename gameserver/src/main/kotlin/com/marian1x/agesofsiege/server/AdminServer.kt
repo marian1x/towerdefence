@@ -1,5 +1,6 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.ChatRoom
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
@@ -301,6 +302,7 @@ class AdminServer internal constructor(
         "worlds" -> worldList()
         "world" -> worldPage(r.need("id"))
         "market" -> marketPage(r.need("id"))
+        "chat" -> chatPage(r.text("id"))
         "finale" -> buildJsonObject { put("finale", json.encodeToJsonElement(world().finalePreview(r.need("id")))) }
         "players" -> playerList()
         "player" -> playerPage(r.need("id"))
@@ -320,6 +322,7 @@ class AdminServer internal constructor(
             put("startedMs", startedMs)
             put("players", total)
             put("parties", parties)
+            put("reports", worlds?.openReports() ?: 0)
             put("online", each(online.sortedBy { it.since }) {
                 put("id", it.playerId); put("name", it.name); put("since", it.since); put("world", it.worldId); put("party", it.party)
             })
@@ -327,6 +330,7 @@ class AdminServer internal constructor(
                 put("day", day); put("players", d.players); put("newPlayers", d.newPlayers); put("sessions", d.sessions); put("playMs", d.playMs)
                 put("raids", d.raids); put("raidsWon", d.raidsWon); put("coopBattles", d.coopBattles); put("peak", d.peak)
                 put("sieges", d.sieges); put("siegesWon", d.siegesWon); put("camps", d.camps); put("campsWon", d.campsWon); put("watched", d.watched)
+                put("messages", d.messages); put("reports", d.reports)
                 put("hunts", d.hunts); put("finds", d.finds); put("forged", d.forged); put("broken", d.broken)
                 put("trades", d.trades); put("tradeCoins", d.tradeCoins); put("tradeFees", d.tradeFees)
             })
@@ -375,6 +379,10 @@ class AdminServer internal constructor(
             put("now", now())
             put("world", buildJsonObject { world(w) })
             w.meta.finale?.let { put("finale", json.encodeToJsonElement(it)) }
+            put("alliances", each(world().allianceCards(id)) {
+                put("id", it.id); put("name", it.name); put("tag", it.tag); put("motto", it.motto); put("leader", it.leader)
+                put("members", it.members); put("strength", it.strength); put("open", it.open)
+            })
             put("ranking", each(ranking) { a ->
                 val c = a.city
                 val p = known[a.owner]
@@ -386,6 +394,7 @@ class AdminServer internal constructor(
                 put("daysActive", c.deeds.daysActive); put("joinedMs", c.deeds.joinedMs)
                 put("strength", SiegeRules.strength(c)); put("marchTo", c.march?.takeIf { !it.returning }?.name); put("siegesWon", c.deeds.siegesWon); put("siegesLost", c.deeds.siegesLost)
                 put("defended", c.deeds.defended); put("sacked", c.deeds.sacked); put("shieldMs", c.shieldMs)
+                put("tag", a.bond?.let { w.meta.alliances[it.id]?.tag })
                 put("lastSeen", p?.lastSeen); put("banned", p?.ban?.active(now()) == true); put("online", p?.id in online)
             })
         }
@@ -410,6 +419,31 @@ class AdminServer internal constructor(
         }
     }
 
+    /** The open rooms of a world, and everything that was reported. Private lines are only here if somebody reported them. */
+    private fun chatPage(id: String): JsonObject {
+        val all = world().overview().worlds
+        val page = world().talkPage(id)
+        val owners = (page.lines.map { it.owner } + page.reports.flatMap { r -> r.by.keys + r.line.owner + r.line.to + r.before.map { it.owner } }).toSet()
+        val known = onLoop { owners.associateWith { players.get(it) } }
+        fun JsonObjectBuilder.line(l: Talk.Line) {
+            put("id", l.id); put("ms", l.ms); put("name", l.name); put("tag", l.tag); put("text", l.text); put("room", l.room.name); put("voice", l.voice.name); put("gone", l.gone)
+            put("playerId", known[l.owner]?.id); put("muted", known[l.owner]?.mute?.active(now()) == true); put("to", l.toName)
+            put("alliance", if (l.room == ChatRoom.ALLIANCE) page.alliances[l.alliance] ?: l.alliance else null)
+        }
+        return buildJsonObject {
+            put("now", now())
+            put("id", id)
+            put("worlds", each(all) { put("id", it.id); put("name", it.meta.name) })
+            put("lines", each(page.lines) { line(it) })
+            put("reports", each(page.reports) { r ->
+                put("id", r.id); put("ms", r.ms); put("world", r.world); put("worldName", all.firstOrNull { it.id == r.world }?.meta?.name ?: "#" + r.world)
+                put("reason", r.reason); put("verdict", r.verdict); put("by", r.by.values.joinToString(", ")); put("count", r.by.size)
+                put("line", buildJsonObject { line(r.line) }); put("before", each(r.before) { line(it) })
+            })
+            put("words", list(page.words.map { JsonPrimitive(it) }))
+        }
+    }
+
     private fun com.marian1x.agesofsiege.core.CityState.heroRaidsWon() = maxOf(deeds.raidsWon, wave - 1)
 
     private fun JsonObjectBuilder.record(p: PlayerRecord) {
@@ -417,6 +451,7 @@ class AdminServer internal constructor(
         put("firstSeen", p.firstSeen); put("lastSeen", p.lastSeen); put("sessions", p.sessions); put("playMs", p.playMs)
         put("warnings", p.warnings); put("note", p.note); put("unread", p.notices.size)
         put("ban", p.ban?.takeIf { it.active(now()) }?.let { json.encodeToJsonElement(it) } ?: JsonNull)
+        put("mute", p.mute?.takeIf { it.active(now()) }?.let { json.encodeToJsonElement(it) } ?: JsonNull)
         put("card", p.card?.let { json.encodeToJsonElement(it) } ?: JsonNull)
     }
 
@@ -460,6 +495,7 @@ class AdminServer internal constructor(
             put("cities", each(cities) { (w, a) ->
                 put("worldId", w.id); put("worldName", w.meta.name); put("phase", w.meta.phase.name)
                 put("hidden", a.hidden); put("suspicious", a.suspicious)
+                a.bond?.let { b -> w.meta.alliances[b.id]?.let { put("alliance", "${it.name} [${it.tag}], ${b.rank.label.lowercase()}") } }
                 val c = a.city
                 put("gold", c.resources.gold); put("wood", c.resources.wood); put("stone", c.resources.stone); put("coins", c.coins)
                 put("keep", c.keepLevel); put("era", c.era.name); put("wave", c.wave)
@@ -549,6 +585,55 @@ class AdminServer internal constructor(
                 val p = player(r.need("id"))
                 onLoop { players.update(p.owner) { it.copy(ban = null) }; players.saveIfDirty() }
                 log.add("unban", "Lifted the ban of ${p.record.shownName}", p.record.id)
+            }
+            "player/mute" -> {
+                val p = player(r.need("id"))
+                val reason = r.need("reason")
+                val hours = r.long("hours") ?: 24L
+                if (hours !in 0..24 * 3650) throw Refusal("That is not a sensible time")
+                onLoop { players.update(p.owner) { it.copy(mute = Ban(reason, now(), if (hours == 0L) 0 else now() + hours * 3_600_000)) } }
+                val span = if (hours == 0L) "for good" else if (hours % 24 == 0L) "for ${hours / 24} ${if (hours == 24L) "day" else "days"}" else "for $hours ${if (hours == 1L) "hour" else "hours"}"
+                letter(p.owner, NoticeKind.PENALTY, "You can't write in the chat $span.\n$reason")
+                log.add("mute", "${p.record.shownName} can't write in the chat $span: $reason", p.record.id)
+            }
+            "player/unmute" -> {
+                val p = player(r.need("id"))
+                onLoop { players.update(p.owner) { it.copy(mute = null) }; players.saveIfDirty() }
+                log.add("unmute", "${p.record.shownName} may write in the chat again", p.record.id)
+            }
+            "chat/line" -> {
+                val id = r.need("world")
+                val gone = r.flag("gone") ?: true
+                val l = world().moderate(id, r.long("line") ?: throw Refusal("\"line\" is missing"), gone)
+                log.add("chat", "${if (gone) "Removed" else "Put back"} a line of ${l.name} in ${worldName(id)}: ${l.text}", onLoop { players.get(l.owner)?.id }.orEmpty(), id)
+            }
+            "chat/report" -> {
+                val remove = r.flag("remove") ?: throw Refusal("\"remove\" is missing")
+                val e = world().decide(r.long("report") ?: throw Refusal("\"report\" is missing"), remove)
+                log.add("report", "${if (remove) "Removed what was reported" else "Nothing wrong with what was reported"}: ${e.line.name}: ${e.line.text}", onLoop { players.get(e.line.owner)?.id }.orEmpty(), e.world)
+            }
+            "chat/words" -> {
+                val words = r.text("words", 20_000).lines().map { it.trim() }.filter { it.isNotEmpty() }
+                world().setWords(words)
+                log.add("words", "The word list has ${words.size} words of its own now")
+            }
+            "chat/say" -> {
+                val id = r.need("world")
+                val text = r.need("text", 200)
+                world().speak(id, text)
+                log.add("chat", "Said in the chat of ${worldName(id)}: $text", worldId = id)
+            }
+            "alliance/rename" -> {
+                val id = r.need("world")
+                val name = world().renameAlliance(id, r.need("alliance"), r.need("name"), r.need("tag"), r.text("motto"))
+                log.add("alliance", "Changed the name or the motto of the alliance $name in ${worldName(id)}", worldId = id)
+            }
+            "alliance/dissolve" -> {
+                val id = r.need("world")
+                val a = world().allianceCards(id).firstOrNull { it.id == r.need("alliance") } ?: throw Refusal("This alliance is gone")
+                confirmed(r, a.name)
+                world().dissolveAlliance(id, a.id)
+                log.add("alliance", "Dissolved the alliance ${a.name} in ${worldName(id)}", worldId = id)
             }
             "player/letter" -> {
                 val p = player(r.need("id"))

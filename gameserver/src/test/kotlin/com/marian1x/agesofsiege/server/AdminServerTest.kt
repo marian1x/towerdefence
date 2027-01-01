@@ -1,6 +1,17 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.AllianceDo
+import com.marian1x.agesofsiege.core.AllianceOrder
+import com.marian1x.agesofsiege.core.AllianceView
 import com.marian1x.agesofsiege.core.Banned
+import com.marian1x.agesofsiege.core.ChatDone
+import com.marian1x.agesofsiege.core.ChatGone
+import com.marian1x.agesofsiege.core.ChatNew
+import com.marian1x.agesofsiege.core.ChatRead
+import com.marian1x.agesofsiege.core.ChatReport
+import com.marian1x.agesofsiege.core.ChatRoom
+import com.marian1x.agesofsiege.core.ChatSay
+import com.marian1x.agesofsiege.core.ChatView
 import com.marian1x.agesofsiege.core.CityDo
 import com.marian1x.agesofsiege.core.CityOrder
 import com.marian1x.agesofsiege.core.CityRead
@@ -102,6 +113,7 @@ class AdminServerTest {
         hub.metrics = metrics
         worlds.metrics = metrics
         worlds.push = { owner, msg -> loop.execute { hub.push(owner, msg) } }
+        worlds.spread = { id, owners, except, msg -> loop.execute { hub.spread(id, owners, except, msg) } }
         auth = AdminAuth(dir, { clock }, rounds = 1000)
         admin = AdminServer(0, dir, loop, hub, players, worlds, metrics, auth = auth, now = { clock })
         admin.start()
@@ -184,6 +196,68 @@ class AdminServerTest {
         val again = AdminAuth(folder.root, { clock }, rounds = 1000)
         assertTrue(again.login("a long new password", "x") is AdminAuth.Login.Ok)
         assertTrue(again.login(first, "x") is AdminAuth.Login.Wrong)
+    }
+
+    @Test
+    fun theKeeperLooksAfterTheChat() {
+        login()
+        post("world/create", """{"name":"Aurora"}""")
+        val ann = Phone("Ann")
+        val bob = Phone("Bob")
+        for (p in listOf(ann, bob)) {
+            p.city("1")
+            post("city/set", """{"world":"1","id":"${idOf(p)}","keep":3,"coins":100}""")
+            p.tell(ChatRead("1"))
+            assertNull(p.next<ChatView>().closed)
+        }
+        ann.tell(ChatSay("1", ChatRoom.WORLD, "buy cheap gold", requestId = "say-1"))
+        val heard = bob.next<ChatNew>().line
+        assertEquals("buy cheap gold", heard.text)
+        ann.tell(ChatSay("1", ChatRoom.PRIVATE, "psst, a secret", to = bob.chat().me, requestId = "say-2"))
+        bob.next<ChatNew>()
+        assertEquals("a private line is nobody's business", listOf("buy cheap gold"), get("chat?id=1").list("lines").map { it.jsonObject.text("text") })
+
+        bob.tell(ChatReport("1", heard.id, "Spam or advertising"))
+        assertNotNull(bob.next<ChatDone>().note)
+        assertEquals(1, get("overview").int("reports"))
+        val report = get("chat?id=1").list("reports").single().jsonObject
+        assertEquals("Spam or advertising", report.text("reason"))
+        post("chat/report", """{"report":${report.getValue("id").jsonPrimitive.content},"remove":true}""")
+        assertEquals(heard.id, bob.next<ChatGone>().id)
+        assertEquals(0, get("overview").int("reports"))
+
+        val id = idOf(ann)
+        assertTrue(refused("player/mute", """{"id":"$id","hours":24}""").contains("reason"))
+        post("player/mute", """{"id":"$id","hours":24,"reason":"No advertising"}""")
+        ann.tell(ChatSay("1", ChatRoom.WORLD, "hello", requestId = "say-3"))
+        var done = ann.next<ChatDone>()
+        while (done.requestId != "say-3") done = ann.next()
+        assertTrue(done.error!!, done.error!!.contains("No advertising"))
+        post("player/unmute", """{"id":"$id"}""")
+        ann.tell(ChatSay("1", ChatRoom.WORLD, "hello zonk", requestId = "say-4"))
+        assertNull(ann.next<ChatDone>().error)
+
+        post("chat/words", """{"words":"zonk"}""")
+        ann.tell(ChatSay("1", ChatRoom.WORLD, "you ZONK", requestId = "say-5"))
+        post("chat/say", """{"world":"1","text":"Welcome to Aurora"}""")
+        assertEquals(listOf("hello zonk", "you ***", "Welcome to Aurora"), List(3) { bob.next<ChatNew>().line.text })
+
+        ann.tell(AllianceDo("1", AllianceOrder.Found("Iron Wolves", "wolf")))
+        assertEquals("WOLF", ann.next<AllianceView>().mine!!.tag)
+        val a = get("world?id=1").list("alliances").single().jsonObject
+        post("alliance/rename", """{"world":"1","alliance":"${a.text("id")}","name":"Silver Wolves","tag":"SW"}""")
+        assertTrue(refused("alliance/dissolve", """{"world":"1","alliance":"${a.text("id")}","confirm":"Iron Wolves"}""").contains("Type"))
+        post("alliance/dissolve", """{"world":"1","alliance":"${a.text("id")}","confirm":"Silver Wolves"}""")
+        assertTrue(get("world?id=1").list("alliances").isEmpty())
+        // The news of the new name may still wait in the queue.
+        var tag = ann.city("1").tag
+        while (tag.isNotEmpty()) tag = ann.next<CityView>().tag
+        assertEquals("", tag)
+    }
+
+    private fun Phone.chat(): ChatView {
+        tell(ChatRead("1"))
+        return next()
     }
 
     @Test

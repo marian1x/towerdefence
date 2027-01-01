@@ -714,4 +714,9 @@ data class CityView(
     val incoming: List<Incoming> = emptyList(),
     /** Who is attacking this city at this moment. */
     val assault: String? = null,
+    /** The own alliance and its short name, "" = none. */
+    val alliance: String = "",
+    val tag: String = "",
+    /** Invitations of alliances, or requests to join the own one, that wait for an answer. */
+    val calls: Int = 0,
 ) : NetMsg()

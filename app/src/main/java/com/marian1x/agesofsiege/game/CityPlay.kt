@@ -55,7 +55,9 @@ import java.util.UUID
  * answer replaces whatever was guessed. Orders without an answer are sent again after a lost connection; the
  * server never carries out the same one twice.
  */
-class CityPlay(private val c: GameController, private val session: PartySession) {
+class CityPlay(private val c: GameController, context: android.content.Context, private val session: PartySession) {
+    /** The chat and the alliances of this world. */
+    val talk = CityTalk(c, context, session) { worldId }
     /** The city as of the last [update], or null until the server has shown it. */
     var city by mutableStateOf<CityState?>(null)
         private set
@@ -192,6 +194,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         }
         if (issue != null) return c.releaseCurtain()
         toldMoves = 0
+        talk.onOnline()
         val world = worldId ?: return session.sendCity(WorldsRead)
         if (pending.isEmpty()) session.sendCity(CityRead(world)) else for ((id, order) in pending) session.sendCity(CityDo(id, order, world))
     }
@@ -247,6 +250,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         mapWanted = -1
         incoming = emptyList()
         assault = null
+        talk.clear()
         dropSiege()
         waiting = false
         pending.clear()
@@ -298,6 +302,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         // Somebody bought or answered something, or our own order is done: the open market is out of date.
         if (market != null && (order == null || order.aboutMarket)) refreshMarket()
         view.error?.let { c.cityRefused(it) }
+        talk.onCity(view, first = city == null)
         view.forged?.let {
             forged = it
             c.cityForged(it)
@@ -397,6 +402,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
             onOnline()
         }
         if (clockOffset != 0L) nowMs = elapsed + clockOffset
+        talk.update()
         val before = city ?: return
         if (raid != null) return
         if (watch != null) return lookOn(elapsed)

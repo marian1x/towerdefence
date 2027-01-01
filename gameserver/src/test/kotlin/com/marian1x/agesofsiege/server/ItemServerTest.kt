@@ -57,15 +57,20 @@ class ItemServerTest {
     fun raidersDropItemsThatWaitOnTheBattlefield() {
         worlds.create("Aurora", 0, "", 100, WorldRules(jewels = 100_000))
         ruler("ann", towers = 6, soldiers = 0)
-        val open = send("ann", CityOrder.StartRaid("raid-0001")).city!!
-        val battle = CityBattle(open)
-        while (!battle.over) battle.step()
-        clock += 60_000
-        val end = send("ann", CityOrder.EndRaid("raid-0001", battle.commands), "request-end")
+        // Every raider has a chance of one in three here, so now and then a whole raid leaves nothing behind.
+        fun raid(n: Int): Pair<CityBattle, CityView> {
+            val battle = CityBattle(send("ann", CityOrder.StartRaid("raid-000$n")).city!!)
+            while (!battle.over) battle.step()
+            clock += 60_000
+            return battle to send("ann", CityOrder.EndRaid("raid-000$n", battle.commands), "request-end$n")
+        }
+        var n = 1
+        var (battle, end) = raid(n)
+        while (end.items.isEmpty() && n < 9) raid(++n).let { battle = it.first; end = it.second }
         assertNull(end.error)
         assertTrue(end.items.isNotEmpty() && end.items.all { it.place == ItemPlace.GROUND && it.source == ItemSource.FOUND })
         assertEquals(end.items.map { it.kind }, end.city!!.report!!.finds)
-        assertEquals("asking again brings nothing new", end.items, send("ann", CityOrder.EndRaid("raid-0001", battle.commands), "request-end").items)
+        assertEquals("asking again brings nothing new", end.items, send("ann", CityOrder.EndRaid("raid-000$n", battle.commands), "request-end$n").items)
         val picked = send("ann", CityOrder.PickUp(end.items.first().id))
         assertNull(picked.error)
         assertEquals(end.items.size - 1, picked.items.count { it.place == ItemPlace.GROUND })

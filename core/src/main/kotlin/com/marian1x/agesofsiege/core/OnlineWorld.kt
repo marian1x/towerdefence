@@ -60,6 +60,10 @@ data class WorldRules(
     val wilds: Int = 100,
     /** Everybody may watch a siege while it is fought. */
     val watching: Boolean = true,
+    /** Rulers may write to each other. */
+    val chat: Boolean = true,
+    /** So many rulers fit into an alliance (0 = there are none). */
+    val allianceSize: Int = 20,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -71,6 +75,7 @@ data class WorldRules(
         jewels.coerceIn(0, 100_000), theft.coerceIn(0, 100),
         market, marketFee.coerceIn(0, 50), marketDays.coerceIn(0, 365),
         research.coerceIn(10, 100_000), events, autoEnd, marchSpeed.coerceIn(10, 100_000), wilds.coerceIn(0, 10_000), watching,
+        chat, allianceSize.coerceIn(0, 50),
     )
 }
 

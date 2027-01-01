@@ -46,14 +46,16 @@ fun main() {
     if (world != null) {
         world.metrics = metrics
         world.push = { owner, msg -> loop.execute { safe { hub.push(owner, msg) } } }
+        world.spread = { id, owners, except, msg -> loop.execute { safe { hub.spread(id, owners, except, msg) } } }
         for (w in world.overview().worlds) println("Online world ${w.id} (${w.meta.name}): ${w.players} cities")
     }
     loop.scheduleAtFixedRate({ safe { hub.tick() } }, Lockstep.TURN_MS, Lockstep.TURN_MS, TimeUnit.MILLISECONDS)
     loop.scheduleAtFixedRate({ safe { hub.housekeeping() } }, 2, 2, TimeUnit.SECONDS)
     if (world != null) loop.scheduleWithFixedDelay({ safe { world.liveOn() } }, 5, 1, TimeUnit.SECONDS)
-    loop.scheduleAtFixedRate({ safe { players.saveIfDirty(); metrics.saveIfDirty() } }, 30, 30, TimeUnit.SECONDS)
+    loop.scheduleAtFixedRate({ safe { players.saveIfDirty(); metrics.saveIfDirty(); world?.saveTalk() } }, 30, 30, TimeUnit.SECONDS)
     Runtime.getRuntime().addShutdownHook(Thread {
         // On the loop, in turn with everything else that touches the players.
+        world?.saveTalk(wait = true)
         runCatching { loop.submit { players.saveIfDirty(); metrics.saveIfDirty() }.get(5, TimeUnit.SECONDS) }
     })
     System.getenv("AOS_ADMIN_PORT")?.toIntOrNull()?.let { adminPort ->

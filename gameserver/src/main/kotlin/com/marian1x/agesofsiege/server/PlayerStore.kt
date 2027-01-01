@@ -30,6 +30,8 @@ data class PlayerRecord(
     /** A name given by the server's keeper, used instead of the phone's. */
     val alias: String = "",
     val ban: Ban? = null,
+    /** May play, but not write to others. */
+    val mute: Ban? = null,
     /** Letters the player hasn't read yet. */
     val notices: List<Notice> = emptyList(),
     val warnings: Int = 0,
@@ -113,6 +115,9 @@ class PlayerStore(private val file: File?, private val now: () -> Long = System:
         update(owner) { it.copy(ban = null) }
         return null
     }
+
+    /** Whether the player may not write in the chat right now. */
+    fun muteOf(owner: String): Ban? = players[owner]?.mute?.takeIf { it.active(now()) }
 
     fun forget(owner: String) {
         players.remove(owner)?.let { ownerById.remove(it.id) }

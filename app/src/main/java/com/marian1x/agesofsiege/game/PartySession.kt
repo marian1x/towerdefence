@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.marian1x.agesofsiege.BuildConfig
+import com.marian1x.agesofsiege.core.AllianceView
 import com.marian1x.agesofsiege.core.Banned
 import com.marian1x.agesofsiege.core.BattleCmd
 import com.marian1x.agesofsiege.core.BattleEnd
@@ -15,6 +16,10 @@ import com.marian1x.agesofsiege.core.BattleHash
 import com.marian1x.agesofsiege.core.BattleLog
 import com.marian1x.agesofsiege.core.BattleReject
 import com.marian1x.agesofsiege.core.BattleStart
+import com.marian1x.agesofsiege.core.ChatDone
+import com.marian1x.agesofsiege.core.ChatGone
+import com.marian1x.agesofsiege.core.ChatNew
+import com.marian1x.agesofsiege.core.ChatView
 import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.Command
 import com.marian1x.agesofsiege.core.GameHello
@@ -142,6 +147,11 @@ class PartySession(private val c: GameController, private val context: Context, 
             is com.marian1x.agesofsiege.core.WatchView -> c.city?.onWatch(msg)
             is MarketView -> c.city?.onMarket(msg)
             is SeasonView -> c.city?.onSeason(msg)
+            is AllianceView -> c.city?.talk?.onAlliances(msg)
+            is ChatView -> c.city?.talk?.onView(msg)
+            is ChatNew -> c.city?.talk?.onNew(msg)
+            is ChatGone -> c.city?.talk?.onGone(msg.worldId, msg.id)
+            is ChatDone -> c.city?.talk?.onDone(msg)
             is Notices -> c.lettersArrived(msg.list)
             is Banned -> onBanned(conn, msg)
             is PartyState -> {

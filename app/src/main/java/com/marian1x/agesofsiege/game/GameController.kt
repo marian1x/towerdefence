@@ -180,7 +180,7 @@ enum class Screen { MENU, GAME, WORLD, CAMPAIGN }
 enum class Overlay {
     NONE, PAUSE, SETTINGS, NEW_GAME, ARMY, CONFIRM_RESTART, MULTIPLAYER, SPECIALIZATION,
     BRIEFING, RESULTS, PERKS, QUESTS, DAILY, LEADERBOARD, BESTIARY, EVOLUTION, ARMORY, CARDS, LOADOUT, CITY_GATE, CITY_KEEP, CITY_SIEGES,
-    CITY_TREASURY, CITY_MARKET, CITY_SEASON,
+    CITY_TREASURY, CITY_MARKET, CITY_SEASON, CITY_CHAT, CITY_ALLIANCE,
 }
 
 /** A coin flying from a fallen raider to the gold counter (screen pixels). */
@@ -1306,7 +1306,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.overlay = Overlay.CITY_GATE
         val session = openParty()
         session.leaveParty()
-        city = CityPlay(this, session)
+        city = CityPlay(this, context, session)
     }
 
     /** The server showed the city for the first time on this visit. */
@@ -1706,6 +1706,32 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.selected = null
         hud.overlay = Overlay.CITY_MARKET
         play.refreshMarket()
+    }
+
+    /** Opens the chat where it was left, or at a [room] and a private talk [with] somebody. */
+    fun openChat(room: com.marian1x.agesofsiege.core.ChatRoom? = null, with: com.marian1x.agesofsiege.core.ChatName? = null) {
+        val play = city ?: return
+        if (!play.calm) return
+        hud.selected = null
+        // A red number leads to what it counts.
+        val talk = play.talk
+        val unread = com.marian1x.agesofsiege.core.ChatRoom.entries.reversed().firstOrNull { it != com.marian1x.agesofsiege.core.ChatRoom.WORLD && talk.unread(it) > 0 }
+        if (room != null) talk.show(room, with) else if (unread != null) talk.show(unread, if (unread == com.marian1x.agesofsiege.core.ChatRoom.PRIVATE) talk.partners().firstOrNull { talk.unread(unread, it.ref) > 0 } else null)
+        hud.overlay = Overlay.CITY_CHAT
+    }
+
+    fun openAlliance() {
+        val play = city ?: return
+        if (!play.calm) return
+        hud.selected = null
+        hud.overlay = Overlay.CITY_ALLIANCE
+        play.talk.refreshAlliance()
+    }
+
+    /** A short word about the chat or the alliance. */
+    internal fun talkNews(text: String, color: Long) {
+        toast(text, color)
+        audio.play("select", 0.5f)
     }
 
     /** The page that the window of the season opens at. */

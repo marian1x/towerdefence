@@ -1,5 +1,20 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.AllianceCard
+import com.marian1x.agesofsiege.core.AllianceOrder
+import com.marian1x.agesofsiege.core.AllianceView
+import com.marian1x.agesofsiege.core.ChatBlock
+import com.marian1x.agesofsiege.core.ChatDone
+import com.marian1x.agesofsiege.core.ChatGone
+import com.marian1x.agesofsiege.core.ChatLine
+import com.marian1x.agesofsiege.core.ChatName
+import com.marian1x.agesofsiege.core.ChatNew
+import com.marian1x.agesofsiege.core.ChatReport
+import com.marian1x.agesofsiege.core.ChatRoom
+import com.marian1x.agesofsiege.core.ChatRules
+import com.marian1x.agesofsiege.core.ChatSay
+import com.marian1x.agesofsiege.core.ChatView
+import com.marian1x.agesofsiege.core.ChatVoice
 import com.marian1x.agesofsiege.core.CityBattle
 import com.marian1x.agesofsiege.core.CityDeeds
 import com.marian1x.agesofsiege.core.CityDo
@@ -54,6 +69,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -97,6 +113,10 @@ class WorldService internal constructor(private val directory: Path?, private va
     internal var metrics: Metrics? = null
     /** Tells a phone (by its owner hash) about a change it didn't ask for. */
     internal var push: (String, NetMsg) -> Unit = { _, _ -> }
+    /** Brings a message to the phones that have the chat of a world: to everybody or to some, but not to others. */
+    internal var spread: (String, Set<String>?, Set<String>, NetMsg) -> Unit = { _, _, _, _ -> }
+    /** Players who are online, and the world they are looking at. Kept by the [Hub]. */
+    internal val visiting = ConcurrentHashMap<String, String>()
     /** An Ark has left and its world is over; told to the keeper's log. */
     internal var ended: (String, SeasonFinale) -> Unit = { _, _ -> }
 
@@ -104,6 +124,12 @@ class WorldService internal constructor(private val directory: Path?, private va
     private val market = Market(
         ::itemId, tell = { store, a -> store.account(a.owner)?.let { if (it.city.raid == null && it.city.siege == null) push(it.owner, look(store, it)) } },
         traded = { coins, fee -> metrics?.trade(coins, fee) },
+    )
+
+    private val talk = Talk(directory?.resolve("chat.json")?.toFile(), clock)
+    private val alliances = Alliances(
+        ::ref, ::byRef, online = { store, owner -> visiting[owner] == store.id }, fine = { talk.filter.fine(it) }, news = ::news,
+        tell = { store, owner -> store.account(owner)?.let { tell(store, it) } }, dissolved = { store, id -> talk.forgetAlliance(store.id, id) },
     )
 
     init {
@@ -170,6 +196,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             store.id, now, store.startMs, a?.city, a?.items.orEmpty(), order?.requestId, error, meta.name, meta.phase, meta.message,
             offers = a?.let { market.waiting(store, it) } ?: 0, trade = a?.trades?.firstOrNull(), launch = launch(store, owner),
             incoming = incoming(store, owner, now), assault = assault(store, owner, now),
+            alliance = alliances.of(store, a)?.name.orEmpty(), tag = alliances.tag(store, a), calls = a?.let { alliances.calls(store, it) } ?: 0,
         )
         if (meta.phase == WorldPhase.ENDED) return view(known).copy(finale = meta.finale, finaleCity = meta.finaleCity)
         if (now < store.startMs) return view(null, "${meta.name} has not opened its gates yet").copy(gone = true)
@@ -339,7 +366,8 @@ class WorldService internal constructor(private val directory: Path?, private va
     internal fun targets(owner: String, worldId: String): TargetsList {
         val store = stores[worldId] ?: return TargetsList(worldId, 0, emptyList())
         val now = clock()
-        val me = store.account(owner)?.let { today(store, it.city, now) } ?: return TargetsList(worldId, 0, emptyList())
+        val mine0 = store.account(owner) ?: return TargetsList(worldId, 0, emptyList())
+        val me = today(store, mine0.city, now)
         val mine = SiegeRules.strength(me)
         if (store.meta.phase != WorldPhase.OPEN || !me.rules.sieges) return TargetsList(worldId, mine, emptyList())
         val busy = besieged(store, now)
@@ -348,7 +376,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         // Whoever fights right now may still look at the list.
         val calm = me.copy(siege = null, raid = null, march = null)
         for (a in store.all) {
-            if (a.owner == owner || !present(a, now)) continue
+            if (a.owner == owner || !present(a, now) || alliances.allied(a, mine0)) continue
             val ref = ref(store, a.owner)
             if (ref in busy) continue
             val c = CityRules.at(a.city, now)
@@ -374,13 +402,17 @@ class WorldService internal constructor(private val directory: Path?, private va
         if (wild != null) {
             if (store.meta.rules.wilds == 0) throw Refusal("There is nothing to win there")
             if (wild.backMs > now) throw Refusal("Nobody is there at the moment")
-        } else if (other != null) SiegeRules.refusal(me.city, CityRules.at(other.city, now), order.ref, now, order.revenge)?.let { throw Refusal(it) }
+        } else if (other != null && alliances.allied(me, other)) throw Refusal("${other.name} is in your alliance")
+        else if (other != null) SiegeRules.refusal(me.city, CityRules.at(other.city, now), order.ref, now, order.revenge)?.let { throw Refusal(it) }
         val goal = wild?.spot ?: spot(store, other!!) ?: throw Refusal("No road leads there")
         val home = spot(store, me) ?: throw Refusal("Your city has no place on the map yet")
         val travel = MarchRules.travelMs(RealmMap.legs(home, goal) { province(store, it) }.sumOf { it.steps }, store.meta.rules)
         val out = me.copy(city = MarchRules.leave(me.city, order.marchId, order.ref, wild?.name ?: other!!.name, travel, order.revenge, now))
         store.commit(out)
-        if (other != null) tell(store, other)
+        if (other != null) {
+            tell(store, other)
+            other.bond?.let { news(store, it.id, "${me.name} marches on ${other.name}!") }
+        }
         return out
     }
 
@@ -400,6 +432,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         }
         val other = byRef(store, order.ref)?.takeIf { it.owner != me.owner && present(it, now) } ?: throw Refusal("This ruler has left the world")
         if (busy) throw Refusal("Somebody else is attacking ${other.name} right now")
+        if (alliances.allied(me, other)) throw Refusal("${other.name} is in your alliance")
         val city = CityRules.at(other.city, now)
         if (!store.meta.rules.sieges) throw Refusal("Rulers of this world live in peace")
         if (SiegeRules.shielded(city, now) && !(there.revenge && SiegeRules.mayRevenge(me.city, order.ref, now))) throw Refusal("${other.name} is under a shield now")
@@ -640,7 +673,8 @@ class WorldService internal constructor(private val directory: Path?, private va
                 towers = c.structures.count { Content.isTower(it.defId) && it.defId != "wall" && c.jobAt(it.x, it.y)?.isSite != true },
                 soldiers = c.troops.size, loot = if (mine) com.marian1x.agesofsiege.core.Cost() else SiegeRules.loot(c),
                 shieldMs = c.shieldMs, besieger = attackers[ref], ai = a.ai != null, me = mine,
-                refusal = if (mine) null else SiegeRules.refusal(calm, c, ref, now, revenge = true),
+                refusal = if (mine) null else if (alliances.allied(a, account)) "${a.name} is in your alliance" else SiegeRules.refusal(calm, c, ref, now, revenge = true),
+                tag = alliances.tag(store, a), ally = !mine && alliances.allied(a, account), bonded = a.bond != null,
             )
         }
         val rules = store.meta.rules
@@ -654,11 +688,11 @@ class WorldService internal constructor(private val directory: Path?, private va
         val mySpot = spot(store, account)
         val toGate = if (mySpot == null || n == home) 0 else
             RealmMap.legs(mySpot, Spot(n, if (n > home) p.westGate else p.eastGate)) { province(store, it) }.sumOf { it.steps }
-        return MapView(worldId, now, p.seed, n, count, home, toGate, cities, wilds, marches(store, n, now, owner, myRef))
+        return MapView(worldId, now, p.seed, n, count, home, toGate, cities, wilds, marches(store, n, now, account, myRef))
     }
 
     /** Every army that passes through province [n]. */
-    private fun marches(store: WorldStore, n: Int, now: Long, owner: String, myRef: String): List<MapMarch> = store.all.mapNotNull { a ->
+    private fun marches(store: WorldStore, n: Int, now: Long, viewer: Account, myRef: String): List<MapMarch> = store.all.mapNotNull { a ->
         if (a.city.march == null || !present(a, now)) return@mapNotNull null
         val c = CityRules.at(a.city, now)
         val m = c.march ?: return@mapNotNull null
@@ -674,7 +708,8 @@ class WorldService internal constructor(private val directory: Path?, private va
             m.id, a.name, m.name, leg.from, leg.to, before / all, if (at == legs.lastIndex) 1f else (before + leg.steps) / all,
             m.leftMs, m.arriveMs, m.turnMs, m.homeMs, c.era,
             m.troops.groupingBy { it.defId }.eachCount().entries.sortedByDescending { it.value }.take(3).map { it.key }, m.troops.size,
-            me = a.owner == owner, hostile = m.ref == myRef && !m.returning, besieging = c.siege != null,
+            me = a.owner == viewer.owner, hostile = m.ref == myRef && !m.returning, besieging = c.siege != null,
+            ally = a.owner != viewer.owner && alliances.allied(a, viewer),
         )
     }
 
@@ -696,7 +731,7 @@ class WorldService internal constructor(private val directory: Path?, private va
      */
     internal fun live(budgetMs: Long) {
         val until = System.nanoTime() + budgetMs * 1_000_000
-        ask { for (s in stores.values.toList()) if (awake(s)) { launches(s); if (awake(s)) populate(s, clock()) } }
+        ask { for (s in stores.values.toList()) if (awake(s)) { launches(s); if (awake(s)) populate(s, clock()); alliances.heal(s) } }
         while (System.nanoTime() < until) {
             val (store, due) = ask {
                 val now = clock()
@@ -729,7 +764,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         } else if (ais.size > wanted) {
             // Nobody marches to a city that vanishes meanwhile.
             val busy = besieged(store, now) + store.all.mapNotNull { a -> a.city.march?.ref?.takeIf { a.ai == null } }
-            ais.filter { ref(store, it.owner) !in busy }.minByOrNull { SiegeRules.strength(it.city) }?.let { store.commit(emptyList(), removed = listOf(it.owner)) }
+            ais.filter { ref(store, it.owner) !in busy }.minWithOrNull(compareBy({ it.bond != null }, { SiegeRules.strength(it.city) }))?.let { store.commit(emptyList(), removed = listOf(it.owner)) }
         }
     }
 
@@ -925,6 +960,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             finale = m.finale, finaleCity = m.finaleCity, offers = market.waiting(store, a), trade = a.trades.firstOrNull(),
             launch = launch(store, account.owner), incoming = incoming(store, account.owner, now),
             assault = assault(store, account.owner, now),
+            alliance = alliances.of(store, a)?.name.orEmpty(), tag = alliances.tag(store, a), calls = alliances.calls(store, a),
         )
     }
 
@@ -982,6 +1018,7 @@ class WorldService internal constructor(private val directory: Path?, private va
 
     /** Deletes everything a player owns in every world. */
     internal fun forget(owner: String) = ask {
+        talk.forget(owner)
         for (s in stores.values) if (s.account(owner) != null) s.commit(emptyList(), removed = listOf(owner))
         refused.remove(owner)
         Unit
@@ -993,6 +1030,175 @@ class WorldService internal constructor(private val directory: Path?, private va
 
     /** Takes something off the market and gives it back; returns its owner. */
     internal fun takeDown(worldId: String, stall: Long): Account = ask { market.takeDown(store(worldId), stall, clock()) }
+
+    // ------------------------------------------------------------ alliances
+
+    internal fun alliances(owner: String, worldId: String, order: AllianceOrder?, reply: (NetMsg) -> Unit) =
+        later(reply, { AllianceView(worldId, error = it) }) { alliances(owner, worldId, order) }
+
+    /** Carries out [order] (null = just look) and shows the alliances afterwards. */
+    internal fun alliances(owner: String, worldId: String, order: AllianceOrder?): AllianceView {
+        val store = stores[worldId] ?: return AllianceView(worldId, error = "This world is closed")
+        val now = maxOf(clock(), store.account(owner)?.city?.updatedMs ?: 0L)
+        return try {
+            val note = order?.let { alliances.order(store, owner, it, now) }
+            alliances.view(store, owner, now, note = note)
+        } catch (e: Refusal) {
+            alliances.view(store, owner, now, error = e.message)
+        }
+    }
+
+    internal fun allianceCards(worldId: String): List<AllianceCard> = ask { alliances.cards(store(worldId), clock()) }
+
+    internal fun renameAlliance(worldId: String, id: String, name: String, tag: String, motto: String): String = ask { alliances.rename(store(worldId), id, name, tag, motto).name }
+
+    internal fun dissolveAlliance(worldId: String, id: String): String = ask { alliances.dissolve(store(worldId), id).name }
+
+    // ------------------------------------------------------------ the chat
+
+    /** News for the chat room of an alliance. */
+    private fun news(store: WorldStore, alliance: String, text: String) {
+        post(store, Talk.Line(0, 0, store.id, ChatRoom.ALLIANCE, alliance, text = text, voice = ChatVoice.NEWS))
+    }
+
+    /** Stores a line and brings it to everybody who can read it. */
+    private fun post(store: WorldStore, draft: Talk.Line) {
+        val line = talk.add(draft)
+        when (line.room) {
+            ChatRoom.WORLD -> spread(store.id, null, talk.blockedBy(line.owner), ChatNew(store.id, shown(store, line, "")))
+            ChatRoom.ALLIANCE -> spread(store.id, alliances.members(store, line.alliance).mapTo(HashSet()) { it.owner }, talk.blockedBy(line.owner), ChatNew(store.id, shown(store, line, "")))
+            ChatRoom.PRIVATE -> for (o in setOf(line.owner, line.to)) spread(store.id, setOf(o), emptySet(), ChatNew(store.id, shown(store, line, o)))
+        }
+    }
+
+    private fun shown(store: WorldStore, l: Talk.Line, reader: String): ChatLine {
+        val mine = l.owner == reader
+        val private = l.room == ChatRoom.PRIVATE
+        return ChatLine(
+            l.id, l.ms, l.room, if (l.owner.isEmpty()) "" else ref(store, l.owner), l.name, l.text, l.tag, l.voice,
+            with = if (private) ref(store, if (mine) l.to else l.owner) else "", withName = if (!private) "" else if (mine) l.toName else l.name,
+        )
+    }
+
+    /** Why [a] can't write here, or null. */
+    private fun silence(store: WorldStore, a: Account, room: ChatRoom? = null): String? = when {
+        !store.meta.rules.chat -> "The chat of this world is closed"
+        room != ChatRoom.ALLIANCE && a.city.keepLevel < ChatRules.KEEP && CityRules.at(a.city, clock()).keepLevel < ChatRules.KEEP -> "You can write as soon as your Keep has level ${ChatRules.KEEP}"
+        else -> null
+    }
+
+    internal fun chat(owner: String, worldId: String, closed: String?, reply: (NetMsg) -> Unit) = later(reply, { ChatView(worldId, closed = it) }) { chat(owner, worldId, closed) }
+
+    /** Everything [owner] can read. [closed] tells why they can't write, if the keeper has forbidden it. */
+    internal fun chat(owner: String, worldId: String, closed: String? = null): ChatView {
+        val store = stores[worldId] ?: return ChatView(worldId, closed = "This world is closed")
+        val a = store.account(owner) ?: return ChatView(worldId, closed = "You have no city in this world")
+        return ChatView(
+            worldId, ref(store, owner), if (store.meta.rules.chat) talk.lines(worldId, owner, a.bond?.id.orEmpty()).map { shown(store, it, owner) } else emptyList(),
+            talk.blocked(owner).map { (o, name) -> ChatName(ref(store, o), name) }, closed ?: silence(store, a),
+        )
+    }
+
+    internal fun say(owner: String, msg: ChatSay, closed: String?, reply: (NetMsg) -> Unit) = later(reply, { ChatDone(msg.worldId, msg.requestId, it) }) { say(owner, msg, closed) }
+
+    internal fun say(owner: String, msg: ChatSay, closed: String? = null): ChatDone {
+        val store = stores[msg.worldId]
+        val a = store?.account(owner) ?: return ChatDone(msg.worldId, msg.requestId, "You have no city in this world")
+        val text = WordFilter.tidy(msg.text)
+        val other = if (msg.room == ChatRoom.PRIVATE) byRef(store, msg.to) else null
+        val error = closed ?: silence(store, a, msg.room) ?: when {
+            msg.room == ChatRoom.ALLIANCE && a.bond == null -> "You are in no alliance"
+            msg.room != ChatRoom.PRIVATE -> null
+            other == null || other.owner == owner -> "This ruler has left the world"
+            other.ai != null -> "${other.name} is an AI ruler and doesn't answer letters"
+            talk.blocks(owner, other.owner) -> "You have blocked ${other.name}"
+            talk.blocks(other.owner, owner) -> "${other.name} doesn't take your messages"
+            else -> null
+        } ?: talk.refusal(owner, text)
+        if (error != null) return ChatDone(msg.worldId, msg.requestId, error)
+        post(
+            store, Talk.Line(
+                0, 0, store.id, msg.room, if (msg.room == ChatRoom.ALLIANCE) a.bond!!.id else "", owner, a.name, alliances.tag(store, a), text,
+                to = other?.owner.orEmpty(), toName = other?.name.orEmpty(),
+            ),
+        )
+        metrics?.message()
+        return ChatDone(msg.worldId, msg.requestId)
+    }
+
+    private val complaints = HashMap<String, ArrayDeque<Long>>()
+
+    internal fun report(owner: String, msg: ChatReport, reply: (NetMsg) -> Unit) = later(reply, { ChatDone(msg.worldId, error = it) }) { report(owner, msg) }
+
+    /** Lays a line, or the name of a ruler or an alliance, before the keeper. */
+    internal fun report(owner: String, msg: ChatReport): ChatDone {
+        fun no(why: String) = ChatDone(msg.worldId, error = why)
+        val store = stores[msg.worldId]
+        val a = store?.account(owner) ?: return no("You have no city in this world")
+        val now = clock()
+        val mine = complaints.getOrPut(owner) { ArrayDeque() }
+        while (mine.isNotEmpty() && now - mine.first() > CityRules.HOUR_MS) mine.removeFirst()
+        if (mine.size >= 10) return no("You have reported a lot already. The keeper will look at it.")
+        val line = if (msg.id != 0L) {
+            talk.line(store.id, msg.id)?.takeIf { it.voice == ChatVoice.PLAYER && it.owner != owner && talk.sees(it, owner, a.bond?.id.orEmpty()) } ?: return no("That line is gone")
+        } else {
+            val alliance = store.meta.alliances[msg.ref]
+            val ruler = if (alliance == null) byRef(store, msg.ref) else null
+            when {
+                alliance != null -> Talk.Line(0, now, store.id, ChatRoom.WORLD, alliance.id, name = alliance.name, tag = alliance.tag, text = "The alliance ${alliance.name} [${alliance.tag}]: ${alliance.motto}")
+                ruler != null && ruler.ai == null -> Talk.Line(0, now, store.id, ChatRoom.WORLD, owner = ruler.owner, name = ruler.name, text = "The name ${ruler.name}")
+                else -> return no("This ruler has left the world")
+            }
+        }
+        mine += now
+        metrics?.reported()
+        if (talk.report(line, owner, a.name, WordFilter.tidy(msg.reason))) hide(store, line.id)
+        return ChatDone(msg.worldId, note = "Thank you. The keeper of the server will look at it.")
+    }
+
+    private fun hide(store: WorldStore, id: Long): Talk.Line? = talk.hide(store.id, id)?.also { spread(store.id, null, emptySet(), ChatGone(store.id, id)) }
+
+    internal fun block(owner: String, msg: ChatBlock, closed: String?, reply: (NetMsg) -> Unit) = later(reply, { ChatView(msg.worldId, closed = it) }) { block(owner, msg, closed) }
+
+    internal fun block(owner: String, msg: ChatBlock, closed: String? = null): ChatView {
+        val store = stores[msg.worldId]
+        val other = store?.let { s -> byRef(s, msg.ref)?.let { it.owner to it.name } ?: talk.blocked(owner).entries.firstOrNull { ref(s, it.key) == msg.ref }?.toPair() }
+        if (other != null && other.first != owner) talk.block(owner, other.first, other.second, msg.on)
+        return chat(owner, msg.worldId, closed)
+    }
+
+    /** Writes the chat to the disk. */
+    internal fun saveTalk(wait: Boolean = false) {
+        runCatching { worker.submit { talk.saveIfDirty() }.let { if (wait) it.get(5, TimeUnit.SECONDS) } }
+    }
+
+    internal class TalkPage(val lines: List<Talk.Line>, val reports: List<Talk.Report>, val words: List<String>, val alliances: Map<String, String>)
+
+    /** What the keeper may read: the open rooms and what was reported, never a private line that wasn't. */
+    internal fun talkPage(worldId: String): TalkPage = ask {
+        TalkPage(if (worldId.isEmpty()) emptyList() else talk.open(worldId).takeLast(400), talk.reports(), talk.words, stores[worldId]?.meta?.alliances?.mapValues { it.value.name }.orEmpty())
+    }
+
+    internal fun openReports(): Int = ask { talk.reports().count { it.verdict.isEmpty() } }
+
+    /** The keeper takes a line away, or lets it be seen again. */
+    internal fun moderate(worldId: String, id: Long, gone: Boolean): Talk.Line = ask {
+        val store = store(worldId)
+        (if (gone) hide(store, id) else talk.hide(worldId, id, gone = false)) ?: throw Refusal("That line is not there any more")
+    }
+
+    internal fun decide(report: Long, remove: Boolean): Talk.Report = ask {
+        val r = talk.decide(report, if (remove) "removed" else "kept") ?: throw Refusal("That report is not there any more")
+        if (r.line.id != 0L) stores[r.world]?.let { if (remove) hide(it, r.line.id) else talk.hide(r.world, r.line.id, gone = false) }
+        r
+    }
+
+    internal fun setWords(words: List<String>): Unit = ask { talk.words = words }
+
+    /** Words of the keeper for everybody in a world. */
+    internal fun speak(worldId: String, text: String): Unit = ask {
+        post(store(worldId), Talk.Line(0, 0, worldId, ChatRoom.WORLD, name = "Server", text = WordFilter.tidy(text), voice = ChatVoice.KEEPER))
+    }
 
     // ------------------------------------------------------------ the end of a season
 

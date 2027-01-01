@@ -218,6 +218,10 @@ data class MapCity(
     val me: Boolean = false,
     /** Why it can't be attacked, or null. */
     val refusal: String? = null,
+    /** Short name of this ruler's alliance, and whether it is the player's own. */
+    val tag: String = "",
+    val ally: Boolean = false,
+    val bonded: Boolean = false,
 )
 
 /** A camp or a ruin on the map. */
@@ -257,6 +261,8 @@ data class MapMarch(
     /** On its way to the city of the player who looks at the map. */
     val hostile: Boolean = false,
     val besieging: Boolean = false,
+    /** An army of the player's own alliance. */
+    val ally: Boolean = false,
 ) {
     val returning: Boolean get() = homeMs > 0
 

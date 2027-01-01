@@ -1,5 +1,7 @@
 package com.marian1x.agesofsiege.server
 
+import com.marian1x.agesofsiege.core.AllianceDo
+import com.marian1x.agesofsiege.core.AllianceRead
 import com.marian1x.agesofsiege.core.BaseGame
 import com.marian1x.agesofsiege.core.Banned
 import com.marian1x.agesofsiege.core.BattleCmd
@@ -8,6 +10,10 @@ import com.marian1x.agesofsiege.core.BattleHash
 import com.marian1x.agesofsiege.core.BattleLog
 import com.marian1x.agesofsiege.core.BattleReject
 import com.marian1x.agesofsiege.core.BattleStart
+import com.marian1x.agesofsiege.core.ChatBlock
+import com.marian1x.agesofsiege.core.ChatRead
+import com.marian1x.agesofsiege.core.ChatReport
+import com.marian1x.agesofsiege.core.ChatSay
 import com.marian1x.agesofsiege.core.CityDo
 import com.marian1x.agesofsiege.core.CityRead
 import com.marian1x.agesofsiege.core.CityRules
@@ -75,6 +81,8 @@ class Hub(
         var worldId = ""
         /** The app understands letters from the server's keeper. */
         var letters = false
+        /** The app has asked for the chat, so it understands new lines. */
+        var talks = false
     }
 
     class Member(val playerId: String, var name: String, var slot: Int) {
@@ -148,6 +156,7 @@ class Hub(
 
     private fun gone(s: Session) {
         val played = now() - s.since
+        s.owner?.let { world?.visiting?.remove(it) }
         s.owner?.let { players.left(it, played) }
         metrics?.left(played)
     }
@@ -165,17 +174,27 @@ class Hub(
         when (msg) {
             is NetMsg.Ping -> Unit
             is CityRead -> {
-                s.worldId = msg.worldId
+                visits(s, msg.worldId)
                 world?.request(s.owner ?: return, s.name, msg.worldId, null, client::send)
             }
             is CityDo -> {
-                s.worldId = msg.worldId
+                visits(s, msg.worldId)
                 world?.request(s.owner ?: return, s.name, msg.worldId, msg, client::send)
             }
             is TargetsRead -> world?.targets(s.owner ?: return, msg.worldId, client::send)
             is MapRead -> world?.map(s.owner ?: return, msg.worldId, msg.province, client::send)
             is SiegeLive -> world?.live(s.owner ?: return, msg)
             is WatchRead -> world?.watch(s.owner ?: return, msg, client::send)
+            is AllianceRead -> world?.alliances(s.owner ?: return, msg.worldId, null, client::send)
+            is AllianceDo -> world?.alliances(s.owner ?: return, msg.worldId, msg.order, client::send)
+            is ChatRead -> {
+                visits(s, msg.worldId)
+                s.talks = true
+                world?.chat(s.owner ?: return, msg.worldId, silenced(s), client::send)
+            }
+            is ChatSay -> world?.say(s.owner ?: return, msg, silenced(s), client::send)
+            is ChatReport -> world?.report(s.owner ?: return, msg, client::send)
+            is ChatBlock -> world?.block(s.owner ?: return, msg, silenced(s), client::send)
             is MarketRead -> world?.market(s.owner ?: return, msg.worldId, client::send)
             is SeasonRead -> world?.season(s.owner ?: return, msg.worldId, client::send)
             is WorldsRead -> world?.list(s.owner ?: return, client::send)
@@ -234,6 +253,17 @@ class Hub(
             else -> Unit
         }
     }
+
+    private fun visits(s: Session, worldId: String) {
+        s.worldId = worldId
+        s.owner?.let { world?.visiting?.put(it, worldId) }
+    }
+
+    /** Why the player may not write, or null. */
+    private fun silenced(s: Session): String? = s.owner?.let(players::muteOf)?.let { "You can't write ${until(it)}: ${it.reason}" }
+
+    private fun until(ban: Ban) =
+        if (ban.untilMs == 0L) "any more" else "for another ${((ban.untilMs - now()) / 3_600_000L).coerceAtLeast(0L).let { if (it >= 48) "${it / 24} days" else "${it + 1} hours" }}"
 
     private fun hello(s: Session, msg: GameHello) {
         if (msg.protocol != MatchRules.PROTOCOL) {
@@ -314,6 +344,14 @@ class Hub(
         val s = sessionOf(owner) ?: return
         if (msg is CityView && msg.worldId != s.worldId) return
         s.client.send(msg)
+    }
+
+    /** Brings [msg] to everybody who has the chat of this world: to all of them, or only to [owners], but never to [except]. */
+    fun spread(worldId: String, owners: Set<String>?, except: Set<String>, msg: NetMsg) {
+        for (s in sessions.values) {
+            val owner = s.owner ?: continue
+            if (s.talks && s.worldId == worldId && owner !in except && (owners == null || owner in owners)) s.client.send(msg)
+        }
     }
 
     /** Brings new letters to a player who is online; the others get them at the next visit. */

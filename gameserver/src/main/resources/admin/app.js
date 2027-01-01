@@ -275,6 +275,7 @@ async function showOverview() {
         head('Overview', h('div.seg', { role: 'group', 'aria-label': 'Days shown' }, [14, 30, 60].map(n =>
             h('button', { type: 'button', 'aria-pressed': String(n === range), onclick: () => { range = n; route(); } }, n + ' days')))),
         o.damaged.map(d => h('section.card.notice.bad', h('b', 'World ' + d.id + ' can\u2019t be opened. '), d.why)),
+        o.reports > 0 && h('section.card.notice', h('b', o.reports === 1 ? 'One report waits for you. ' : num(o.reports) + ' reports wait for you. '), h('a', { href: '#/chat' }, 'Look at the chat')),
         h('div.tiles',
             tile('Online now', num(o.online.length), o.parties ? `${o.parties} ${o.parties === 1 ? 'party' : 'parties'} open` : 'peak today ' + num(today.peak)),
             tile('Players today', num(today.players), 'yesterday ' + num(yesterday.players)),
@@ -283,6 +284,7 @@ async function showOverview() {
             tile('Attacks today', num(today.sieges), today.sieges ? Math.round(100 * today.siegesWon / today.sieges) + '% broke the Keep' : 'between rulers'),
             tile('Camps attacked today', num(today.camps), today.camps ? Math.round(100 * today.campsWon / today.camps) + '% won' : 'none yet'),
             tile('Jewels used today', num(today.forged), today.forged ? num(today.broken) + ' broke' : 'none yet'),
+            tile('Chat lines today', num(today.messages), today.reports ? num(today.reports) + (today.reports === 1 ? ' report' : ' reports') : 'nothing reported'),
             tile('Registered', num(o.players), 'players in total')),
         h('div.cols.two',
             chart('Players per day', ['player', 'players'], days('players'), 'bars'),
@@ -292,6 +294,7 @@ async function showOverview() {
             chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars'),
             chart('Attacks on camps and ruins per day', ['attack', 'attacks'], days('camps'), 'bars'),
             chart('Sieges watched per day', ['time', 'times'], days('watched'), 'bars'),
+            chart('Chat lines per day', ['line', 'lines'], days('messages'), 'bars'),
             chart('Jewels and artifacts found per day', ['find', 'finds'], days('finds'), 'bars'),
             chart('Hunts per day', ['hunt', 'hunts'], days('hunts'), 'bars'),
             chart('Market deals per day', ['deal', 'deals'], days('trades'), 'bars')),
@@ -334,6 +337,9 @@ const RULES = [
     ['Market', [
         ['marketFee', 'Fee', 'percent of the coins paid; they disappear'], ['marketDays', 'Waiting time', 'days until a new ruler may trade'],
         ['market', 'Rulers may trade with each other', null, 'checkbox']]],
+    ['Chat and alliances', [
+        ['allianceSize', 'Size of an alliance', 'rulers; 0 means no new alliances and no alliance page'],
+        ['chat', 'Rulers may write to each other', null, 'checkbox']]],
     ['Season', [
         ['research', 'Speed of great works', 'percent, on top of the building speed; at 100 the Ark leaves after about 170 days at the earliest'],
         ['events', 'Weekly events', null, 'checkbox'],
@@ -394,7 +400,7 @@ function createWorld(defaults, ai) {
 }
 
 async function showWorld(id) {
-    const { world: w, ranking, finale, now } = await call('world?id=' + encodeURIComponent(id));
+    const { world: w, ranking, finale, alliances, now } = await call('world?id=' + encodeURIComponent(id));
     const ended = w.phase === 'ENDED';
     const form = h('form', { onsubmit: e => {
         e.preventDefault();
@@ -425,14 +431,23 @@ async function showWorld(id) {
                     h('button', { type: 'button', onclick: () => giftAll(w) }, 'Gift to everybody'),
                     h('button', { type: 'button', onclick: () => messageAll(w) }, 'Message to everybody'),
                     h('button', { type: 'button', onclick: () => { location.hash = '#/market/' + w.id; } }, 'Market'),
+                    h('button', { type: 'button', onclick: () => { location.hash = '#/chat/' + w.id; } }, 'Chat'),
                     h('button.danger', { type: 'button', onclick: () => { location.hash = '#/finale/' + w.id; } }, 'End the season\u2026'),
                     archiveButton(w)))),
         ended && h('section.card', h('h2', 'The season is over'),
             h('p', 'Every visitor sees the Ark leave the winner\u2019s city, followed by this story.'), finale && story(finale),
             h('div.row', h('button', { type: 'button', onclick: () => ask('Reopen ' + w.name, [], 'Reopen', () => call('world/reopen', { id: w.id }), { text: 'The story is removed and the cities go on where they stopped.' }) }, 'Reopen the season'), archiveButton(w))),
+        alliances.length > 0 && h('section.card', h('h2', `Alliances (${alliances.length})`), table([
+            { title: 'Alliance', cell: a => [h('b', a.name), h('span.dim', ' [' + a.tag + ']')] }, { title: 'Leader', cell: a => a.leader },
+            { title: 'Members', num: true, cell: a => num(a.members) + ' / ' + num(w.rules.allianceSize) }, { title: 'Strength', num: true, cell: a => num(a.strength) },
+            { title: 'New members', cell: a => a.open ? 'Everybody' : 'On request' }, { title: 'Motto', cell: a => a.motto },
+            { title: '', num: true, cell: a => !ended && h('div.row',
+                h('button.small', { type: 'button', onclick: () => ask('Change ' + a.name, [field('Name', 'name', a.name, { required: true, maxLength: 20 }), field('Short name', 'tag', a.tag, { required: true, maxLength: 4 }), field('Motto', 'motto', a.motto, { maxLength: 120 })],
+                    'Save', v => call('alliance/rename', { world: w.id, alliance: a.id, ...v })) }, 'Rename'),
+                h('button.small.danger', { type: 'button', onclick: () => ask('Dissolve ' + a.name, typed(a.name), 'Dissolve', v => call('alliance/dissolve', { world: w.id, alliance: a.id, ...v }), { danger: true, text: 'All members lose their alliance and its chat. This can\u2019t be undone.' }) }, 'Dissolve\u2026')) }], alliances)),
         h('section.card', h('h2', 'Ranking'), table([
             { title: '#', num: true, cell: p => p.hidden ? '\u2013' : ranking.filter(q => !q.hidden).indexOf(p) + 1 },
-            { title: 'Ruler', cell: p => [playerLink(p), ' ', p.ai && tag('AI, ' + levelName(p.ai).toLowerCase()), p.shieldMs > now && tag('shield'), p.online && tag('online', 'good'), p.marchTo && tag('marches to ' + p.marchTo), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
+            { title: 'Ruler', cell: p => [p.tag && h('span.dim', '[' + p.tag + '] '), playerLink(p), ' ', p.ai && tag('AI, ' + levelName(p.ai).toLowerCase()), p.shieldMs > now && tag('shield'), p.online && tag('online', 'good'), p.marchTo && tag('marches to ' + p.marchTo), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
             { title: 'Keep', num: true, cell: p => p.keep }, { title: 'Age', cell: reached }, { title: 'Next raid', num: true, cell: p => num(p.wave) },
             { title: 'Strength', num: true, cell: p => num(p.strength) },
             { title: 'Raids won / lost', num: true, cell: p => num(p.raidsWon) + ' / ' + num(p.raidsLost) },
@@ -458,6 +473,46 @@ async function showMarket(id) {
         h('section.card', h('h2', 'Latest deals'), h('p.dim', 'Something rare for almost nothing between the same two rulers is the sign of a second account.'), table([
             { title: 'When', cell: d => ago(d.ms, now) }, { title: 'Item', cell: d => d.item }, { title: 'Seller', cell: who }, { title: 'Buyer', cell: d => d.buyer },
             { title: 'Price', cell: price }, { title: 'Fee', num: true, cell: d => num(d.fee) }], deals, { empty: 'No deals yet.' })),
+    ];
+}
+
+function mutePlayer(id, name) {
+    ask(name + ' may not write', [
+        field('For how long', 'hours', 24, { choices: [[1, '1 hour'], [24, '1 day'], [72, '3 days'], [168, '1 week'], [720, '30 days'], [0, 'For good']] }),
+        field('Reason', 'reason', '', { required: true, maxLength: 300, hint: 'The player sees this text.' })],
+        'Silence', v => call('player/mute', { id, reason: v.reason, hours: Number(v.hours) }), { danger: true, done: 'Silenced', text: 'The player can still play and read, but not write to anybody.' });
+}
+
+async function showChat(id) {
+    const { worlds, lines, reports, words, now } = await call('chat?id=' + encodeURIComponent(id));
+    if (!id && worlds.length) { location.replace('#/chat/' + worlds[0].id); return []; }
+    const who = l => [l.tag && h('span.dim', '[' + l.tag + '] '), l.playerId ? h('a', { href: '#/player/' + l.playerId }, l.name) : l.name, l.muted && [' ', tag('silenced', 'warn')]];
+    const room = l => l.room === 'WORLD' ? 'Everybody' : l.room === 'ALLIANCE' ? l.alliance : 'Private, to ' + l.to;
+    const open = reports.filter(r => !r.verdict), old = reports.filter(r => r.verdict);
+    const wordForm = h('form', { onsubmit: e => { e.preventDefault(); change('chat/words', values(wordForm), 'Saved'); } },
+        field('Words', 'words', words.join('\n'), { rows: 6, hint: 'One per line. They become stars in the chat and can\u2019t be used in names of alliances, on top of the built-in list. A * at the end also catches longer words: spam*' }),
+        h('button.main', { type: 'submit' }, 'Save'));
+    const sayForm = h('form', { onsubmit: e => { e.preventDefault(); change('chat/say', { world: id, ...values(sayForm) }, 'Said'); } },
+        field('Say something to everybody', 'text', '', { required: true, maxLength: 200, hint: 'Shown in the chat of this world with the name \u201cServer\u201d.' }), h('button.main', { type: 'submit' }, 'Say it'));
+    return [
+        head('Chat', h('div.seg', { role: 'group', 'aria-label': 'World' }, worlds.map(w => h('button', { type: 'button', 'aria-pressed': String(w.id === id), onclick: () => { location.hash = '#/chat/' + w.id; } }, w.name)))),
+        h('section.card', h('h2', `Reports (${open.length} open)`), h('p.dim', 'From all worlds. A line that three players have reported is hidden until you decide. Private lines appear only here, and only if one of the two has reported them.'),
+            open.length === 0 && h('p.dim', 'Nothing was reported.'),
+            open.map(r => h('div.report', h('p.small.dim', `${ago(r.ms, now)}, ${r.worldName}, ${room(r.line)}. ${r.reason}. Reported by ${r.by}`),
+                r.before.map(l => h('p.small.dim', who(l), ': ', l.text)), h('p', h('b', who(r.line), ': '), r.line.text, r.line.gone && [' ', tag('hidden', 'warn')]),
+                h('div.row',
+                    h('button.small.danger', { type: 'button', onclick: () => change('chat/report', { report: r.id, remove: true }, r.line.id ? 'Removed' : 'Closed') }, r.line.id ? 'Remove the line' : 'The report is right'),
+                    h('button.small', { type: 'button', onclick: () => change('chat/report', { report: r.id, remove: false }, 'Closed') }, 'Nothing wrong'),
+                    r.line.playerId && h('button.small', { type: 'button', onclick: () => mutePlayer(r.line.playerId, r.line.name) }, 'Silence the player\u2026')))),
+            old.length > 0 && h('details', h('summary', `Decided (${old.length})`), table([
+                { title: 'When', cell: r => ago(r.ms, now) }, { title: 'Who', cell: r => who(r.line) }, { title: 'Text', cell: r => r.line.text }, { title: 'Reason', cell: r => r.reason }, { title: 'Reports', num: true, cell: r => r.count },
+                { title: 'Decision', cell: r => tag(r.verdict, r.verdict === 'removed' ? 'bad' : 'good') }], old))),
+        h('div.cols', h('section.card', sayForm), h('section.card', wordForm)),
+        h('section.card', h('h2', 'Latest lines'), h('p.dim', 'The room for everybody and those of the alliances, the newest first.'), table([
+            { title: 'When', cell: l => ago(l.ms, now) }, { title: 'Room', cell: room }, { title: 'Who', cell: l => l.voice === 'NEWS' ? h('span.dim', 'News') : who(l) }, { title: 'Text', cell: l => l.text },
+            { title: '', num: true, cell: l => l.voice !== 'NEWS' && h('div.row', h('button.small' + (l.gone ? '' : '.danger'), { type: 'button', onclick: () => change('chat/line', { world: id, line: l.id, gone: !l.gone }, l.gone ? 'It is back' : 'Removed') }, l.gone ? 'Put back' : 'Remove'),
+                l.playerId && !l.muted && h('button.small', { type: 'button', onclick: () => mutePlayer(l.playerId, l.name) }, 'Silence\u2026')) }],
+            [...lines].reverse(), { empty: 'Nobody has said anything yet.', off: l => l.gone })),
     ];
 }
 
@@ -546,7 +601,9 @@ async function showPlayer(id) {
     const send = (path, body, done) => change('player/' + path, { id: p.id, ...body }, done);
     const note = h('textarea', { rows: 3, value: p.note, 'aria-label': 'Private note', maxLength: 2000, placeholder: 'Only you can see this.' });
     return [
-        head(p.name, p.online ? tag('online for ' + span(now - p.onlineSince), 'good') : h('span.dim', 'last seen ' + ago(p.lastSeen, now)), p.ban && tag('banned', 'bad')),
+        head(p.name, p.online ? tag('online for ' + span(now - p.onlineSince), 'good') : h('span.dim', 'last seen ' + ago(p.lastSeen, now)), p.ban && tag('banned', 'bad'), p.mute && tag('silenced', 'warn')),
+        p.mute && h('section.card.notice', h('b', p.mute.untilMs ? 'May not write until ' + time(p.mute.untilMs) + '. ' : 'May not write any more. '), 'Reason: ' + p.mute.reason, ' ',
+            h('button.small', { type: 'button', onclick: () => send('unmute', {}, 'May write again') }, 'Let them write')),
         p.ban && h('section.card.notice.bad', h('b', p.ban.untilMs ? 'Banned until ' + time(p.ban.untilMs) + '. ' : 'Banned for good. '), 'Reason: ' + p.ban.reason, ' ',
             h('button.small', { type: 'button', onclick: () => send('unban', {}, 'The ban is lifted') }, 'Lift the ban')),
         h('div.cols',
@@ -559,6 +616,7 @@ async function showPlayer(id) {
                 h('div.row',
                     h('button', { type: 'button', onclick: () => letter(p, 'NEWS') }, 'Message'),
                     h('button', { type: 'button', onclick: () => letter(p, 'WARNING') }, 'Warn'),
+                    !p.mute && h('button', { type: 'button', onclick: () => mutePlayer(p.id, p.name) }, 'Silence\u2026'),
                     !p.ban && h('button.danger', { type: 'button', onclick: () => banPlayer(p) }, 'Ban\u2026'),
                     p.online && h('button', { type: 'button', onclick: () => send('kick', {}, 'Disconnected') }, 'Disconnect'),
                     h('button', { type: 'button', onclick: () => ask('Rename ' + p.name, field('New name', 'name', p.alias || p.name, { maxLength: 18, hint: 'Leave it empty to give the player\u2019s own name back.' }), 'Rename', v => call('player/rename', { id: p.id, ...v })) }, 'Rename'),
@@ -596,7 +654,7 @@ function city(p, c, eras, maxKeep, kinds, now) {
     const d = c.deeds;
     return h('section.card', h('div.head', h('div.grow', h('h2', 'City in ', h('a', { href: '#/world/' + c.worldId }, c.worldName))),
         c.raidSince && tag('fighting a raid since ' + span(now - c.raidSince), 'warn'), c.siegeSince && tag('attacking ' + c.siegeOf + ' since ' + span(now - c.siegeSince), 'warn'), c.hidden && tag('not ranked'), c.suspicious > 0 && tag(c.suspicious + ' suspicious raids', 'warn')),
-        facts([['Keep', c.keep + ' of ' + maxKeep], ['Age', reached({ ...c, era: eras.find(e => e.id === c.era)?.label })], ['Great work', c.work ? c.work + ', done in ' + span(c.workEnds - now) : 'none'],
+        facts([['Keep', c.keep + ' of ' + maxKeep], c.alliance && ['Alliance', c.alliance], ['Age', reached({ ...c, era: eras.find(e => e.id === c.era)?.label })], ['Great work', c.work ? c.work + ', done in ' + span(c.workEnds - now) : 'none'],
             c.event && ['Event', c.event + ', ' + num(c.points) + ' points'], ['Next raid', num(c.wave)], ['Coins', num(c.coins)],
             ['Gold / wood / stone', `${num(c.gold)} / ${num(c.wood)} / ${num(c.stone)}`], ['Income per hour', `${num(c.income.gold)} / ${num(c.income.wood)} / ${num(c.income.stone)}`],
             ['Raids won / lost', num(Math.max(d.raidsWon, c.wave - 1)) + ' / ' + num(d.raidsLost)], ['Best streak', num(d.bestStreak)], ['Strength', num(c.strength)], ['Shield', c.shieldMs > now ? 'for ' + span(c.shieldMs - now) : 'none'],
@@ -719,7 +777,7 @@ function showLogin() {
 
 // ------------------------------------------------------------ pages
 
-const PAGES = [['', 'Overview', showOverview], ['worlds', 'Worlds', showWorlds], ['players', 'Players', showPlayers], ['scores', 'Leaderboards', showScores], ['log', 'Log', showLog], ['account', 'Account', showAccount]];
+const PAGES = [['', 'Overview', showOverview], ['worlds', 'Worlds', showWorlds], ['players', 'Players', showPlayers], ['chat', 'Chat', showChat], ['scores', 'Leaderboards', showScores], ['log', 'Log', showLog], ['account', 'Account', showAccount]];
 const INNER = { world: ['worlds', showWorld], market: ['worlds', showMarket], finale: ['worlds', showFinale], player: ['players', showPlayer] };
 let turn = 0;
 let shown = '';

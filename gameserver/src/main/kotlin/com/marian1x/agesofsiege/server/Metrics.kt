@@ -27,6 +27,9 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
         val campsWon: Int = 0,
         /** How often somebody began to watch a siege. */
         val watched: Int = 0,
+        /** Lines written in the chat, and how often something was reported. */
+        val messages: Int = 0,
+        val reports: Int = 0,
         /** Old waves fought again, jewels and artifacts that dropped for players, and tries with jewels. */
         val hunts: Int = 0,
         val finds: Int = 0,
@@ -85,6 +88,12 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
 
     @Synchronized
     fun watched() = count { it.copy(watched = it.watched + 1) }
+
+    @Synchronized
+    fun message() = count { it.copy(messages = it.messages + 1) }
+
+    @Synchronized
+    fun reported() = count { it.copy(reports = it.reports + 1) }
 
     @Synchronized
     fun hunt() = count { it.copy(hunts = it.hunts + 1) }

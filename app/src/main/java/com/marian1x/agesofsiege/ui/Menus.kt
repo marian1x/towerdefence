@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,16 +16,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,15 +158,27 @@ private fun SettingsCard(title: String, icon: GameIcon, content: @Composable Col
     }
 }
 
-/** Keeps the heading and any primary actions visible while the body scrolls. */
+/** The keyboard is open. On a phone held sideways it leaves less than half of the height. */
+@Composable
+internal fun typing(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
+/** Room for the bars of the system and the camera, but not for the keyboard: what lies behind a dialog stays where it is. */
+@Composable
+internal fun Modifier.stillPadding(): Modifier = windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+
+/** Keeps the heading and any primary actions visible while the body scrolls. While somebody types, there is only room for the body. */
 @Composable
 internal fun GameDialog(
     title: String,
     width: Int = 440,
     onClose: (() -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
+    /** Stays in place above the part that scrolls. */
+    head: (@Composable ColumnScope.() -> Unit)? = null,
+    scroll: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val slim = typing()
     val enter = remember { Animatable(0f) }
     val leaving = LocalDialogLeaving.current
     LaunchedEffect(leaving) {
@@ -170,7 +190,7 @@ internal fun GameDialog(
         Modifier.fillMaxSize()
             .background(Color(0xFF0C0D2A).copy(alpha = 0.66f * p))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose?.invoke() }
-            .safeDrawingPadding().padding(vertical = 10.dp),
+            .safeDrawingPadding().padding(vertical = if (slim) 3.dp else 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Panel(
@@ -185,7 +205,7 @@ internal fun GameDialog(
             cornerRadius = 18.dp,
         ) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 12.dp)) {
-                Row(
+                if (!slim) Row(
                     Modifier.fillMaxWidth().raised(Face.Blue, 12.dp, 3.dp).padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -197,12 +217,17 @@ internal fun GameDialog(
                         RoundButton(icon = GameIcon.CLOSE, onClick = onClose, actionLabel = "Close dialog", size = 34.dp, face = Face.Red)
                     }
                 }
-                Spacer(Modifier.height(9.dp))
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+                if (!slim) {
+                    Spacer(Modifier.height(9.dp))
+                    head?.invoke(this)
+                }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), content = content)
                 if (footer != null) {
-                    Spacer(Modifier.height(8.dp))
-                    OrnamentalDivider()
-                    Spacer(Modifier.height(8.dp))
+                    if (!slim) {
+                        Spacer(Modifier.height(8.dp))
+                        OrnamentalDivider()
+                    }
+                    Spacer(Modifier.height(if (slim) 4.dp else 8.dp))
                     footer()
                 }
             }

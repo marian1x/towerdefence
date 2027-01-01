@@ -45,6 +45,10 @@ internal data class Account(
     val trades: List<Trade> = emptyList(),
     /** Where the city stands: province * [com.marian1x.agesofsiege.core.RealmMap.PLOTS] + place, -1 = nowhere yet. */
     val plot: Int = -1,
+    /** The alliance of this ruler, those they have asked, and those that have invited them, see [Alliances]. */
+    val bond: Bond? = null,
+    val asks: List<String> = emptyList(),
+    val invites: List<String> = emptyList(),
 )
 
 /** What makes a world different from the others. Changed by the server's keeper only. */
@@ -67,6 +71,7 @@ internal data class WorldMeta(
     val finaleCity: CityState? = null,
     /** Camps and ruins that were taken, by [com.marian1x.agesofsiege.core.Wilds.ref]. */
     val wilds: Map<String, WildState> = emptyMap(),
+    val alliances: Map<String, Alliance> = emptyMap(),
 )
 
 /**
