@@ -30,10 +30,15 @@ import com.marian1x.agesofsiege.core.SeasonFinale
 import com.marian1x.agesofsiege.core.SeasonRules
 import com.marian1x.agesofsiege.core.SeasonStory
 import com.marian1x.agesofsiege.core.SeasonView
+import com.marian1x.agesofsiege.core.SiegeBattle
+import com.marian1x.agesofsiege.core.SiegeLive
+import com.marian1x.agesofsiege.core.SiegeMove
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.SiegeTarget
 import com.marian1x.agesofsiege.core.Spot
 import com.marian1x.agesofsiege.core.TargetsList
+import com.marian1x.agesofsiege.core.WatchRead
+import com.marian1x.agesofsiege.core.WatchView
 import com.marian1x.agesofsiege.core.WildState
 import com.marian1x.agesofsiege.core.Wilds
 import com.marian1x.agesofsiege.core.WorldInfo
@@ -73,6 +78,8 @@ class WorldService internal constructor(private val directory: Path?, private va
         private val ARCHIVED = Regex("world-([A-Za-z0-9_-]{1,48})@(\\d+)")
         /** The app plays a raid at most this many times faster than real time. */
         private const val MAX_SPEED = 3
+        /** An AI stands before the walls for this long, so that others have the time to come and watch. */
+        private const val AI_LOOKS_MS = 40_000L
         private const val TICKS_PER_SECOND = 30
     }
 
@@ -162,7 +169,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         fun view(a: Account?, error: String? = null) = CityView(
             store.id, now, store.startMs, a?.city, a?.items.orEmpty(), order?.requestId, error, meta.name, meta.phase, meta.message,
             offers = a?.let { market.waiting(store, it) } ?: 0, trade = a?.trades?.firstOrNull(), launch = launch(store, owner),
-            incoming = incoming(store, owner, now),
+            incoming = incoming(store, owner, now), assault = assault(store, owner, now),
         )
         if (meta.phase == WorldPhase.ENDED) return view(known).copy(finale = meta.finale, finaleCity = meta.finaleCity)
         if (now < store.startMs) return view(null, "${meta.name} has not opened its gates yet").copy(gone = true)
@@ -230,7 +237,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         }
         updated = rewarded(updated, now)
         store.commit(updated)
-        if (order.order is CityOrder.Recall) city.march?.let { m -> byRef(store, m.ref)?.let { tell(store, it) } }
+        if (order.order is CityOrder.Recall || order.order is CityOrder.BeginSiege) city.march?.let { m -> byRef(store, m.ref)?.let { tell(store, it) } }
         return view(updated)
     }
 
@@ -409,8 +416,89 @@ class WorldService internal constructor(private val directory: Path?, private va
         val siege = me.city.siege?.takeIf { it.id == order.siegeId } ?: throw Refusal("That siege is already over")
         val battle = SiegeRules.replay(siege, order.moves, order.ticks)
         val fast = battle.marched > 0 && tooFast(battle.game.tick, now - siege.startMs)
+        fights[siege.id]?.close(battle.moves, battle.game.tick)
         return settle(store, me.copy(suspicious = me.suspicious + if (fast) 1 else 0), battle, now)
     }
+
+    // ------------------------------------------------------------ watching
+
+    /** A siege as the watchers see it. It lives in memory only: after a restart they see the next one. */
+    private class Fight(val id: String, val owner: String, val attacker: String, val ref: String, val name: String, val startMs: Long, val fort: CityState, val army: com.marian1x.agesofsiege.core.SiegeArmy) {
+        val moves = ArrayList<SiegeMove>()
+        var tick = 0
+        var over = false
+        /** An AI has thought its battle through already; it is shown and booked at its real pace. */
+        var plan: SiegeBattle? = null
+        /** When the AI looks after its city again. */
+        var nextMs = 0L
+        val watchers = HashMap<String, Long>()
+
+        fun close(all: List<SiegeMove>, end: Int) {
+            over = true
+            // Somebody who gave up without a word leaves what was seen so far.
+            if (all.size < moves.size) return
+            moves.clear()
+            moves += all
+            tick = maxOf(tick, end)
+        }
+
+        fun known(now: Long): Int = plan?.let { if (over) it.game.tick else ((now - startMs - AI_LOOKS_MS).coerceAtLeast(0) * TICKS_PER_SECOND / 1000).toInt().coerceAtMost(it.game.tick) } ?: tick
+    }
+
+    /** By the number of the siege. On the worker. */
+    private val fights = HashMap<String, Fight>()
+
+    private fun fight(a: Account): Fight? = a.city.siege?.let { s ->
+        fights.getOrPut(s.id) {
+            fights.values.removeIf { it.startMs < clock() - 20 * 60_000 }
+            Fight(s.id, a.owner, a.name, s.ref, s.name, s.startMs, s.fort, s.army)
+        }
+    }
+
+    /** The phone of an attacker tells how far the battle is. */
+    internal fun live(owner: String, msg: SiegeLive) {
+        runCatching { worker.execute { runCatching { told(owner, msg) } } }
+    }
+
+    internal fun told(owner: String, msg: SiegeLive) {
+        val a = stores[msg.worldId]?.account(owner)?.takeIf { it.city.siege?.id == msg.siegeId } ?: return
+        val f = fight(a) ?: return
+        if (f.over || f.plan != null || msg.from !in 0..f.moves.size || msg.from + msg.moves.size > SiegeRules.MAX_MOVES) return
+        f.moves += msg.moves.drop(f.moves.size - msg.from)
+        f.tick = msg.tick.coerceIn(f.tick, SiegeRules.MAX_TICKS)
+    }
+
+    internal fun watch(owner: String, q: WatchRead, reply: (NetMsg) -> Unit) = later(reply, { WatchView(q.worldId, q.ref, q.siegeId, error = it) }) { watch(owner, q) }
+
+    internal fun watch(owner: String, q: WatchRead): WatchView {
+        val now = clock()
+        val store = stores[q.worldId]
+        fun no(why: String) = WatchView(q.worldId, q.ref, q.siegeId, error = why)
+        if (store == null || store.account(owner) == null || !store.meta.rules.watching) return no("Sieges of this world can't be watched")
+        val first = q.siegeId.isEmpty()
+        val target = q.ref.ifEmpty { ref(store, owner) }
+        val f = if (first) store.all.firstOrNull { a -> a.owner != owner && a.city.siege?.let { it.ref == target && now < it.startMs + SiegeRules.LIMIT_MS } == true }?.let(::fight)
+        else fights[q.siegeId]
+        if (f == null) return no("This fight is over")
+        if (first) metrics?.watched()
+        f.watchers[owner] = now
+        // The keeper may have stopped it, or its time has run out.
+        if (store.account(f.owner)?.city?.siege?.id != f.id || now >= f.startMs + SiegeRules.LIMIT_MS) f.over = true
+        val tick = f.known(now)
+        val moves = f.plan?.moves?.filter { it.tick < tick } ?: f.moves
+        return WatchView(
+            q.worldId, q.ref, f.id, f.attacker, f.name, f.fort.takeIf { first }, f.army.takeIf { first },
+            q.have, moves.drop(q.have), tick, f.over, f.watchers.values.count { it > now - 5_000 },
+        )
+    }
+
+    /** Who storms the city of [owner] right now. */
+    private fun assault(store: WorldStore, owner: String, now: Long): String? {
+        val me = ref(store, owner)
+        return store.all.firstOrNull { a -> a.city.siege?.let { it.begun && it.ref == me && now < it.startMs + SiegeRules.LIMIT_MS } == true }?.name
+    }
+
+    // ------------------------------------------------------------ the end of a siege
 
     /** Books the end of a siege in both cities with a single line of the journal. */
     private fun settle(store: WorldStore, me: Account, battle: com.marian1x.agesofsiege.core.SiegeBattle, now: Long): Account {
@@ -656,6 +744,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             val day = WorldTime.day(store.startMs, time)
             var city = ask { today(store, a.city, time) }
             if (city.deeds.lastDay != day) city = city.copy(deeds = city.deeds.copy(lastDay = day, daysActive = city.deeds.daysActive + 1))
+            if (city.siege != null && finish(store, a, now)) return
             // What was left of a battle when the server stopped.
             city = city.copy(raid = null, siege = null)
             if (city.march?.arrived(time) == true) return strike(store, a.owner, mind.level, time, next)
@@ -713,8 +802,25 @@ class WorldService internal constructor(private val directory: Path?, private va
         ask {
             val me = store.account(owner)?.takeIf { it.city.siege?.id == siege.id } ?: return@ask
             val now = maxOf(clock(), siege.startMs)
-            if (goes) settle(store, me, battle, now) else store.commit(me.copy(city = me.city.copy(siege = null, march = me.city.march?.turned(now))))
+            val ends = siege.startMs + AI_LOOKS_MS + battle.game.tick * 1000L / TICKS_PER_SECOND
+            if (goes && ends > now && now - siege.startMs < 60_000) {
+                // It happens now, so everybody can watch it and nothing is decided before the last blow.
+                val begun = me.copy(city = SiegeRules.begin(me.city), ai = me.ai?.copy(nextMs = ends))
+                store.commit(begun)
+                fight(begun)?.let { it.plan = battle; it.nextMs = next }
+                byRef(store, siege.ref)?.let { tell(store, it) }
+            } else if (goes) settle(store, me, battle, now) else store.commit(me.copy(city = me.city.copy(siege = null, march = me.city.march?.turned(now))))
         }
+    }
+
+    /** Books the battle that the AI [a] has fought before everybody's eyes. */
+    private fun finish(store: WorldStore, a: Account, now: Long): Boolean = ask {
+        val f = a.city.siege?.let { fights[it.id] }
+        val plan = f?.plan
+        if (plan == null || store.account(a.owner) !== a || !awake(store)) return@ask false
+        f.over = true
+        settle(store, a.copy(ai = a.ai?.copy(nextMs = maxOf(f.nextMs, now + 1000))), plan, maxOf(now, a.city.siege!!.startMs))
+        true
     }
 
     /** A battle takes its time even at the highest speed; a fifth is allowed for clocks that differ. */
@@ -818,6 +924,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             store.id, now, m.startMs, CityRules.at(a.city, now), a.items, worldName = m.name, phase = m.phase, message = m.message,
             finale = m.finale, finaleCity = m.finaleCity, offers = market.waiting(store, a), trade = a.trades.firstOrNull(),
             launch = launch(store, account.owner), incoming = incoming(store, account.owner, now),
+            assault = assault(store, account.owner, now),
         )
     }
 

@@ -1529,6 +1529,70 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
     }
 
+    private var watchFromMap = false
+    private var watchSpeed = 1f
+
+    /** Goes to the fight at [ref] as a spectator; "" = the one before this player's own walls. */
+    fun watchSiege(ref: String, title: String) {
+        val play = city ?: return
+        if (hud.curtain != null || !play.calm || play.waiting) return
+        watchFromMap = hud.screen == Screen.WORLD
+        withCurtain("To the battlefield!", title, 0xFFFFA18F, hold = true) {
+            if (city?.askToWatch(ref) != true) releaseCurtain()
+        }
+    }
+
+    internal fun watchRefused(reason: String) {
+        releaseCurtain()
+        cityRefused(reason)
+    }
+
+    internal fun watchOpened(w: com.marian1x.agesofsiege.core.WatchedSiege, fort: com.marian1x.agesofsiege.core.CityState) {
+        travelTo(fort, foe = true)
+        watchSpeed = 1f
+        arrive("${w.attacker} attacks ${w.name}", fort.era.label, 0xFFFFA18F)
+    }
+
+    /** Back to where the spectator came from. */
+    fun leaveWatch() {
+        if (city?.watch == null || hud.curtain != null) return
+        hud.overlay = Overlay.NONE
+        withCurtain("The way home", city?.worldName.orEmpty()) {
+            val own = city?.endWatch() ?: return@withCurtain
+            travelTo(own)
+            if (watchFromMap && city?.map != null) hud.screen = Screen.WORLD
+        }
+    }
+
+    internal fun cityStormed(attacker: String) {
+        audio.play("warhorn", 0.9f, minGapMs = 0)
+        toast("$attacker storms your city!", 0xFFFF8A7A)
+    }
+
+    /**
+     * The battle that is watched stays about a second behind what is known of it, so it runs smoothly although the
+     * news comes in portions; who comes late sees the beginning in a hurry. Returns the speed of this moment.
+     */
+    private fun watchStep(w: com.marian1x.agesofsiege.core.WatchedSiege, dt: Float): Float {
+        if (w.behind > 300) {
+            repeat(120) { if (w.behind > 60) w.step() }
+            game.drainEvents()
+            return 1f
+        }
+        val wanted = if (w.behind == 0) 0f else (w.behind / 40f).coerceIn(0.4f, 4f)
+        watchSpeed += (wanted - watchSpeed) * (dt * 1.5f).coerceAtMost(1f)
+        acc += dt * watchSpeed
+        while (acc >= BaseGame.DT) {
+            if (!w.step()) {
+                acc = 0f
+                break
+            }
+            handleEvents(game.drainEvents())
+            acc -= BaseGame.DT
+        }
+        return watchSpeed
+    }
+
     fun marchToSiege(unitId: String, count: Int) {
         val r = city?.march(unitId, count) ?: return
         if (r is CommandResult.Rejected) cityRefused(r.reason) else audio.play("march", 0.6f)
@@ -2023,7 +2087,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         audio.pause()
         save()
         // A battle in progress pauses itself so the player comes back to the pause menu.
-        if ((battle?.finished == false && !inMatch || (city?.raid?.over ?: city?.siege?.over) == false) && hud.overlay == Overlay.NONE) hud.overlay = Overlay.PAUSE
+        if ((battle?.finished == false && !inMatch || (city?.raid?.over ?: city?.siege?.over) == false && city?.watch == null) && hud.overlay == Overlay.NONE) hud.overlay = Overlay.PAUSE
     }
 
     fun destroy() {
@@ -2773,8 +2837,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 timeScale *= 0.3f
             }
         }
+        val watched = city?.watch
+        if (watched != null && watched.done && city?.watchOver == false) city?.watchFinished()
         if (simulating && b != null && co != null) {
             stepCoop(b, co, dt)
+        } else if (watched != null) {
+            if (simulating) timeScale = watchStep(watched, dt)
         } else if (simulating) {
             acc += dt * timeScale
             var steps = 0

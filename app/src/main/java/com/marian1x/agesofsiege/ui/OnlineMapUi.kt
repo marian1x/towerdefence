@@ -164,7 +164,10 @@ private fun CityCard(c: GameController, play: CityPlay, city: CityState, t: MapC
             if (t.ai) AiTag()
         }
         GameText("${t.era.label} · Keep ${t.keep}", color = TextDim, fontSize = 12.sp)
-        if (t.besieger != null) GameText("Under attack by ${t.besieger}!", color = Alarm, fontSize = 12.sp)
+        if (t.besieger != null) {
+            GameText("Under attack by ${t.besieger}!", color = Alarm, fontSize = 12.sp)
+            WatchButton(c, play, city, t.ref, "${t.besieger} attacks ${t.name}")
+        }
         if (t.shieldMs > play.nowMs) GameText("Shield for ${duration(t.shieldMs - play.nowMs)}", color = SkyBlue, fontSize = 12.sp)
         if (t.me) {
             GameText("${city.troops.size} soldiers at home", color = Color.White, fontSize = 12.sp)
@@ -191,7 +194,10 @@ private fun WildCard(c: GameController, play: CityPlay, city: CityState, w: MapW
             return@Card
         }
         GameText("Level ${w.level}", color = TextDim, fontSize = 12.sp)
-        if (w.besieger != null) GameText("${w.besieger} is fighting here!", color = Alarm, fontSize = 12.sp)
+        if (w.besieger != null) {
+            GameText("${w.besieger} is fighting here!", color = Alarm, fontSize = 12.sp)
+            WatchButton(c, play, city, w.ref, "${w.besieger} at the ${Wilds.name(w.kind)}")
+        }
         val (word, color) = comparison(w.strength, SiegeRules.strength(city))
         GameText(word, color = color, fontSize = 13.sp)
         GameText("Loot", color = TextDim, fontSize = 11.sp)
@@ -200,6 +206,13 @@ private fun WildCard(c: GameController, play: CityPlay, city: CityState, w: MapW
         GameText("An attack here doesn't cost you your shield.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
         MarchButton(c, play, city, w.ref, steps, null)
     }
+}
+
+@Composable
+private fun WatchButton(c: GameController, play: CityPlay, city: CityState, ref: String, title: String) {
+    if (!city.rules.watching) return
+    MenuButton("WATCH", Modifier.fillMaxWidth(), primary = true, enabled = play.online && !play.waiting) { c.watchSiege(ref, title) }
+    Spacer(Modifier.height(3.dp))
 }
 
 /** The way there and the order to go, or what the army does there already. */
@@ -242,6 +255,22 @@ private fun AttackButton(c: GameController, play: CityPlay, march: CityMarch, mo
 /** Where the own army is, and who marches on this city. Shown in the city and on the map. */
 @Composable
 internal fun ArmyChips(c: GameController, play: CityPlay, onMap: Boolean = false) {
+    play.assault?.let { foe ->
+        Row(
+            Modifier.widthIn(max = 300.dp).tray(Color(0xE63A1517), 9.dp, rim = Alarm).padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VectorIcon(GameIcon.SWORDS, color = Alarm, size = 15.dp)
+            Spacer(Modifier.width(6.dp))
+            GameText("$foe storms your city!", color = Alarm, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+            if (play.city?.rules?.watching == true) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.raised(Face.Gold, 8.dp, 2.dp).clickable(enabled = play.online && !play.waiting) { c.watchSiege("", "$foe attacks you") }.padding(start = 9.dp, end = 9.dp, top = 3.dp, bottom = 5.dp),
+                ) { GameText("WATCH", fontFamily = GameFont, fontSize = 12.sp) }
+            }
+        }
+    }
     for (a in play.incoming.take(2)) Row(
         Modifier.widthIn(max = 300.dp).tray(Color(0xE63A1517), 9.dp, rim = Alarm).clickable(enabled = !onMap) { c.openRealm() }.padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,

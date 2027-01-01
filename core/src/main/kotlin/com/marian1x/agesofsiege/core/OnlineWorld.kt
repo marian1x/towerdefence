@@ -58,6 +58,8 @@ data class WorldRules(
     val marchSpeed: Int = 100,
     /** What camps and ruins give, in percent of the normal game (0 = they are empty). */
     val wilds: Int = 100,
+    /** Everybody may watch a siege while it is fought. */
+    val watching: Boolean = true,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -68,7 +70,7 @@ data class WorldRules(
         sieges, shieldDays.coerceIn(0, 365), shieldHours.coerceIn(0, 720), siegeLoot.coerceIn(0, 50),
         jewels.coerceIn(0, 100_000), theft.coerceIn(0, 100),
         market, marketFee.coerceIn(0, 50), marketDays.coerceIn(0, 365),
-        research.coerceIn(10, 100_000), events, autoEnd, marchSpeed.coerceIn(10, 100_000), wilds.coerceIn(0, 10_000),
+        research.coerceIn(10, 100_000), events, autoEnd, marchSpeed.coerceIn(10, 100_000), wilds.coerceIn(0, 10_000), watching,
     )
 }
 

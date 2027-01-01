@@ -712,4 +712,6 @@ data class CityView(
     val launch: RulerLine? = null,
     /** Armies on their way to this city. */
     val incoming: List<Incoming> = emptyList(),
+    /** Who is attacking this city at this moment. */
+    val assault: String? = null,
 ) : NetMsg()

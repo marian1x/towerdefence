@@ -9,8 +9,11 @@ import com.marian1x.agesofsiege.core.NetMsg
 import com.marian1x.agesofsiege.core.SavedStructure
 import com.marian1x.agesofsiege.core.SiegeAction
 import com.marian1x.agesofsiege.core.SiegeBattle
+import com.marian1x.agesofsiege.core.SiegeLive
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.TroopData
+import com.marian1x.agesofsiege.core.WatchRead
+import com.marian1x.agesofsiege.core.WatchedSiege
 import com.marian1x.agesofsiege.core.WorldRules
 import com.marian1x.agesofsiege.core.WorldTime
 import org.junit.Assert.assertEquals
@@ -229,6 +232,103 @@ class SiegeServerTest {
         worlds = WorldService(folder.root.toPath()) { clock }
         assertEquals(10, city("ann").troops.size)
         assertEquals("the map is the same after a restart", before.cities.map { it.ref to it.plot }.toSet(), worlds.map("eve", "1", -1).cities.map { it.ref to it.plot }.toSet())
+    }
+
+    /** Catches up with what the server has told so far. */
+    private fun follow(w: WatchedSiege) {
+        while (w.step()) w.battle.game.events.clear()
+    }
+
+    @Test
+    fun aSiegeIsWatchedWhileItIsFought() {
+        worlds.create("Aurora", 0, "", 100, WorldRules())
+        ruler("ann")
+        ruler("bob", towers = 5)
+        ruler("eve")
+        val ref = target("ann", "bob").ref
+        assertNotNull("nothing to see yet", worlds.watch("eve", WatchRead("1", ref)).error)
+        besiege("ann", "siege-0001", ref)
+        val siege = city("ann").siege!!
+        val first = worlds.watch("eve", WatchRead("1", ref))
+        assertEquals("ann" to "bob", first.attacker to first.name)
+        val seen = WatchedSiege(first, first.fort!!, first.army!!)
+        follow(seen)
+        assertEquals("nobody has marched", 0, seen.battle.game.tick)
+        assertNull(city("bob").let { worlds.answer("bob", "bob", null, "1").assault })
+
+        val real = SiegeBattle(siege.fort, siege.army)
+        for (k in real.kinds) while (real.left(k) > 2) real.act(SiegeAction.March(k, 0))
+        pushed.clear()
+        send("ann", CityOrder.BeginSiege("siege-0001"))
+        assertEquals("Bob is told at once", "ann", (pushed.first { it.first == "bob" }.second as CityView).assault)
+        var sent = 0
+        fun tell(from: Int) {
+            worlds.told("ann", SiegeLive("1", "siege-0001", from, real.moves.drop(from), real.game.tick))
+            sent = real.moves.size
+        }
+        fun look(w: WatchedSiege, who: String) = worlds.watch(who, WatchRead("1", w.ref, w.siegeId, w.have)).also(w::take)
+        repeat(200) { real.step() }
+        tell(0)
+        look(seen, "eve")
+        follow(seen)
+        assertEquals(200, seen.battle.game.tick)
+        assertEquals(real.game.keepHp, seen.battle.game.keepHp)
+        assertEquals(real.game.enemies.map { it.x to it.hp }, seen.battle.game.enemies.map { it.x to it.hp })
+        // The rest goes through another gate; Bob comes late and sees the same, although a message is repeated.
+        for (k in real.kinds) while (real.left(k) > 0) real.act(SiegeAction.March(k, 1))
+        repeat(150) { real.step() }
+        tell(sent)
+        tell(0)
+        val late = worlds.watch("bob", WatchRead("1", "")).let { WatchedSiege(it, it.fort!!, it.army!!) }
+        follow(late)
+        assertEquals(2, look(seen, "eve").watchers)
+        follow(seen)
+        assertEquals(350, late.battle.game.tick)
+        assertEquals(real.game.enemies.map { it.x to it.hp }, late.battle.game.enemies.map { it.x to it.hp })
+        assertEquals(late.battle.damage, seen.battle.damage)
+        while (!real.over) real.step()
+        clock += 4 * 60_000
+        val end = send("ann", CityOrder.EndSiege("siege-0001", real.moves, real.game.tick))
+        assertTrue(look(seen, "eve").over)
+        follow(seen)
+        assertTrue(seen.done)
+        assertEquals(end.city!!.log.first().damage, seen.battle.damage)
+        assertNotNull("and nobody finds it any more", worlds.watch("eve", WatchRead("1", ref)).error)
+        worlds.configure("1") { it.copy(rules = it.rules.copy(watching = false)) }
+        assertNotNull("the keeper can forbid it", worlds.watch("eve", WatchRead("1", ref)).error)
+    }
+
+    @Test
+    fun anAiFightsAtTheRealPace() {
+        worlds.create("Aurora", clock - 10 * WorldTime.DAY_MS, "", 100, WorldRules(), AiRules(count = 6, level = AiLevel.HARD, headStartDays = 4, makeRoom = false))
+        repeat(7) { worlds.live(120_000) }
+        worlds.answer("ann", "ann", null, "1")
+        var attacker: Account? = null
+        for (i in 0 until 400) {
+            clock = maxOf(clock, worlds.ranking("1").mapNotNull { it.ai?.nextMs }.min())
+            worlds.live(1)
+            attacker = worlds.ranking("1").firstOrNull { it.city.siege != null } ?: continue
+            break
+        }
+        val siege = attacker!!.city.siege!!
+        val first = worlds.watch("ann", WatchRead("1", siege.ref))
+        assertEquals(attacker.name, first.attacker)
+        assertEquals("nobody sees what comes", 0, first.tick)
+        val w = WatchedSiege(first, first.fort!!, first.army!!)
+        clock += 50_000
+        w.take(worlds.watch("ann", WatchRead("1", siege.ref, w.siegeId, w.have)))
+        follow(w)
+        assertEquals(300, w.battle.game.tick)
+        assertTrue("still open", worlds.ranking("1").first { it.owner == attacker.owner }.city.siege != null)
+        clock += 4 * 60_000
+        worlds.live(120_000)
+        val after = worlds.ranking("1").first { it.owner == attacker.owner }.city
+        assertNull(after.siege)
+        assertTrue("the army is on its way home", after.march == null || after.march!!.returning)
+        w.take(worlds.watch("ann", WatchRead("1", siege.ref, w.siegeId, w.have)))
+        follow(w)
+        assertTrue(w.done)
+        assertEquals(after.log.first { it.id == siege.id }.damage, w.battle.damage)
     }
 
     @Test

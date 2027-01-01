@@ -218,6 +218,7 @@ private fun Scenes(c: GameController) {
         val calm = play != null && hud.overlay == Overlay.NONE && play.calm && play.report == null
         DialogHost(play?.forged) { c.city?.let { city -> ForgedDialog(city, it) } }
         DialogHost(play?.report?.takeIf { hud.overlay == Overlay.NONE }) { c.city?.let { city -> CityReportDialog(city, it) } }
+        DialogHost(Unit.takeIf { play?.watchOver == true && hud.overlay == Overlay.NONE }) { c.city?.let { city -> WatchResultDialog(c, city) } }
         DialogHost(play?.siegeReport?.takeIf { calm }) { c.city?.let { city -> SiegeReportDialog(city, it) } }
         DialogHost(Unit.takeIf { calm && play?.siegeReport == null && play?.assaults?.isNotEmpty() == true }) {
             c.city?.takeIf { it.assaults.isNotEmpty() }?.let { AssaultsDialog(c, it) }
@@ -318,8 +319,8 @@ private fun WorldOverlay(c: GameController) {
         }
 
         // Active gate indicators during PREP phase (pulsing arrows pointing toward incoming wave gates).
-        if (g.phase == Phase.PREP && !c.hud.intro) {
-            val siege = c.city?.takeIf { it.siege != null }
+        if (g.phase == Phase.PREP && !c.hud.intro && c.city?.watch == null) {
+            val siege = c.city?.takeIf { it.siege != null && it.watch == null }
             val activeGates = if (g.level != null || siege != null) g.gates.indices else 0 until minOf(g.gates.size, Content.gatesFor(g.wave))
             val pulse = 0.75f + 0.25f * sin(tick * 0.1f)
             val margin = 38.dp.toPx()
@@ -603,7 +604,7 @@ private fun Hud(c: GameController) {
         // Top-right compact controls.
         Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!c.inMatch && c.city?.calm != true) {
+                if (!c.inMatch && c.city?.calm != true && c.city?.watch == null) {
                     RoundButton(
                         icon = if (hud.paused) GameIcon.PLAY else GameIcon.PAUSE,
                         highlight = hud.paused,
@@ -729,7 +730,7 @@ private fun Hud(c: GameController) {
                     }
                 }
                 val siege = hud.siege
-                if (siege != null) SiegeBar(c, siege) else if (c.city?.raid == null) BuildBar(c, Modifier)
+                if (c.city?.watch != null) MenuButton("LEAVE", icon = GameIcon.BACK, onClick = c::leaveWatch) else if (siege != null) SiegeBar(c, siege) else if (c.city?.raid == null) BuildBar(c, Modifier)
             }
         }
         AbilityBar(c, Modifier.align(Alignment.BottomEnd))

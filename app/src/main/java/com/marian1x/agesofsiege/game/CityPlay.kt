@@ -34,10 +34,14 @@ import com.marian1x.agesofsiege.core.SeasonView
 import com.marian1x.agesofsiege.core.SiegeAction
 import com.marian1x.agesofsiege.core.SiegeBattle
 import com.marian1x.agesofsiege.core.SiegeEntry
+import com.marian1x.agesofsiege.core.SiegeLive
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.TargetsList
 import com.marian1x.agesofsiege.core.TargetsRead
 import com.marian1x.agesofsiege.core.Trade
+import com.marian1x.agesofsiege.core.WatchRead
+import com.marian1x.agesofsiege.core.WatchView
+import com.marian1x.agesofsiege.core.WatchedSiege
 import com.marian1x.agesofsiege.core.WorldInfo
 import com.marian1x.agesofsiege.core.WorldPhase
 import com.marian1x.agesofsiege.core.WorldsList
@@ -97,11 +101,25 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     /** The raid being fought on this phone. */
     var raid by mutableStateOf<CityBattle?>(null)
         private set
-    /** The siege of another ruler's city being fought on this phone. */
+    /** The siege of another ruler's city being fought on this phone, or the one that is watched. */
     var siege by mutableStateOf<SiegeBattle?>(null)
         private set
     /** Whose city that is. */
     var siegeName by mutableStateOf("")
+        private set
+    /** Somebody else's siege that is on the screen now; [siege] is its battle. */
+    var watch by mutableStateOf<WatchedSiege?>(null)
+        private set
+    /** The watched battle has been fought to its end. */
+    var watchOver by mutableStateOf(false)
+        private set
+    private var watchWanted: String? = null
+    private var watchAskedMs = 0L
+    /** Moves the server knows already, and when it was told last. */
+    private var toldMoves = 0
+    private var toldMs = 0L
+    /** Who storms this city right now. */
+    var assault by mutableStateOf<String?>(null)
         private set
     /** The gate the next soldiers march through. */
     var gate by mutableIntStateOf(0)
@@ -173,6 +191,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
             else -> null
         }
         if (issue != null) return c.releaseCurtain()
+        toldMoves = 0
         val world = worldId ?: return session.sendCity(WorldsRead)
         if (pending.isEmpty()) session.sendCity(CityRead(world)) else for ((id, order) in pending) session.sendCity(CityDo(id, order, world))
     }
@@ -227,6 +246,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         land = null
         mapWanted = -1
         incoming = emptyList()
+        assault = null
         dropSiege()
         waiting = false
         pending.clear()
@@ -293,7 +313,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
             if (view.error == null && !stopped) report = shown.report
         }
         // A siege ends when the server has checked it, or when its time ran out there.
-        val besieger = siege != null && shown.siege?.id != siegeId
+        val besieger = siege != null && watch == null && shown.siege?.id != siegeId
         if (besieger) {
             val fought = shown.log.firstOrNull { it.id == siegeId && it.attack }
             dropSiege()
@@ -302,6 +322,8 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         }
         city = shown
         incoming = view.incoming
+        if (view.assault != null && assault == null) c.cityStormed(view.assault!!)
+        assault = view.assault
         val new = view.incoming.filter { it.arriveMs !in warned }
         if (new.isNotEmpty()) c.armyApproaches(new.first(), view.nowMs)
         warned = view.incoming.mapTo(HashSet()) { it.arriveMs }
@@ -361,6 +383,10 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     private fun dropSiege() {
         siege = null
         siegeId = null
+        watch = null
+        watchOver = false
+        watchWanted = null
+        toldMoves = 0
     }
 
     /** Called a few times a second: income grows and finished buildings appear without asking the server. */
@@ -373,7 +399,9 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         if (clockOffset != 0L) nowMs = elapsed + clockOffset
         val before = city ?: return
         if (raid != null) return
+        if (watch != null) return lookOn(elapsed)
         if (siege != null) {
+            tellLive(elapsed)
             val since = before.siege?.startMs ?: nowMs
             if (!waiting && nowMs > since + SiegeRules.LIMIT_MS - 5_000) endSiege()
             return
@@ -389,6 +417,66 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         }
         if (incoming.any { nowMs > it.arriveMs + MarchRules.WAIT_MS }) incoming = incoming.filter { nowMs <= it.arriveMs + MarchRules.WAIT_MS }
         if (c.hud.screen == Screen.WORLD && elapsed - mapAskedMs > 4_000) readMap()
+    }
+
+    // ------------------------------------------------------------ watching, and being watched
+
+    /** Tells the server how the siege of this player goes, for everybody who watches. */
+    private fun tellLive(elapsed: Long) {
+        val battle = siege?.takeIf { it.started } ?: return
+        val id = siegeId ?: return
+        if (waiting || !session.online || elapsed - toldMs < 1_000 || city?.rules?.watching != true) return
+        toldMs = elapsed
+        session.sendCity(SiegeLive(worldId ?: return, id, toldMoves, battle.moves.drop(toldMoves), battle.game.tick))
+        toldMoves = battle.moves.size
+    }
+
+    /** Asks for the fight at [ref], "" = at this city. */
+    fun askToWatch(ref: String): Boolean {
+        val world = worldId ?: return false
+        if (!calm || waiting || !session.online) return false
+        watchWanted = ref
+        session.sendCity(WatchRead(world, ref))
+        return true
+    }
+
+    private fun lookOn(elapsed: Long) {
+        val w = watch ?: return
+        if (w.closed || !session.online || elapsed - watchAskedMs < 1_000) return
+        watchAskedMs = elapsed
+        session.sendCity(WatchRead(worldId ?: return, w.ref, w.siegeId, w.have))
+    }
+
+    fun onWatch(view: WatchView) {
+        if (over || view.worldId != worldId) return
+        val w = watch
+        if (w != null) {
+            // A server that has forgotten the siege will not tell any more about it.
+            w.take(if (view.error == null) view else view.copy(from = w.have, over = true))
+            return
+        }
+        if (watchWanted == null || view.ref != watchWanted) return
+        watchWanted = null
+        val fort = view.fort
+        val army = view.army
+        if (view.error != null || fort == null || army == null || !calm) return c.watchRefused(view.error ?: "This fight is over")
+        val seen = WatchedSiege(view, fort, army)
+        watch = seen
+        watchOver = false
+        siege = seen.battle
+        siegeName = seen.name
+        c.watchOpened(seen, fort)
+    }
+
+    internal fun watchFinished() {
+        watchOver = true
+    }
+
+    /** Back to the own city. */
+    internal fun endWatch(): CityState? {
+        if (watch == null) return null
+        dropSiege()
+        return city
     }
 
     // ------------------------------------------------------------ the map
@@ -452,6 +540,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     /** Why no order can be given at the moment, or null. */
     private fun busy(): String? = when {
         !session.online -> "No connection to the online world"
+        watch != null -> "You are watching a fight"
         raid != null || siege != null || waiting -> "Finish the battle first"
         locked -> message.ifBlank { "$worldName is being looked after. Please come back a little later." }
         pending.size >= 40 || forging -> "One moment, please"
@@ -574,7 +663,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     /** Sends up to [count] soldiers of one kind through the chosen gate. */
     fun march(unitId: String, count: Int): CommandResult {
         val battle = siege ?: return CommandResult.Rejected("There is no siege")
-        if (waiting) return CommandResult.Rejected("The siege is over")
+        if (waiting || watch != null) return CommandResult.Rejected("The siege is over")
         val first = !battle.started
         var sent = 0
         var refused: CommandResult = CommandResult.Rejected("Nobody of them is left")
@@ -592,13 +681,13 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     }
 
     fun smoke(x: Float, y: Float): CommandResult =
-        if (waiting) CommandResult.Rejected("The siege is over") else siege?.act(SiegeAction.Smoke(x, y)) ?: CommandResult.Rejected("There is no siege")
+        if (waiting || watch != null) CommandResult.Rejected("The siege is over") else siege?.act(SiegeAction.Smoke(x, y)) ?: CommandResult.Rejected("There is no siege")
 
     /** The siege is decided, or the player leaves: the server fights it again and tells the result. */
     fun endSiege() {
         val battle = siege ?: return
         val id = siegeId ?: return
-        if (waiting) return
+        if (waiting || watch != null) return
         waiting = true
         send(CityOrder.EndSiege(id, battle.moves.toList(), battle.game.tick))
     }

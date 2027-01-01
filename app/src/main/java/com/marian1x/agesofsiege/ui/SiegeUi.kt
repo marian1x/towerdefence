@@ -65,6 +65,10 @@ internal fun SiegeBanner(c: GameController, siege: SiegeInfo) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.CASTLE, color = GoldLight, size = 18.dp)
                 Spacer(Modifier.width(6.dp))
+                if (play.watch != null) {
+                    Box(Modifier.raised(Face.Red, 6.dp, 1.5.dp).padding(start = 6.dp, end = 6.dp, top = 1.dp, bottom = 3.dp)) { GameText("LIVE", fontFamily = GameFont, fontSize = 11.sp) }
+                    Spacer(Modifier.width(7.dp))
+                }
                 GameText(play.siegeName, fontFamily = GameFont, fontSize = 17.sp, maxLines = 1)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.width(130.dp)) {
@@ -77,8 +81,11 @@ internal fun SiegeBanner(c: GameController, siege: SiegeInfo) {
                 Spacer(Modifier.width(10.dp))
                 GameText("${siege.seconds / 60}:${"%02d".format(siege.seconds % 60)}", fontFamily = GameFont, fontSize = 15.sp, color = if (siege.seconds < 30) Rose else TextDim)
             }
+            val watch = play.watch
             GameText(
-                if (!siege.started) "Look around, choose a gate and send your soldiers. Break half of the Keep to win."
+                if (watch != null) (if (siege.started) "${watch.attacker} attacks with ${siege.fighting} soldiers in the field" else "${watch.attacker} looks for the best way in. The fight hasn't begun yet.") +
+                    (if (watch.watchers > 1) " · ${watch.watchers} are watching" else "")
+                else if (!siege.started) "Look around, choose a gate and send your soldiers. Break half of the Keep to win."
                 else "${siege.fighting} soldiers in the field",
                 color = TextDim, fontSize = 11.sp,
             )
@@ -128,6 +135,23 @@ internal fun SiegeBar(c: GameController, siege: SiegeInfo) {
                 GameText("blinds towers", fontSize = 9.sp, color = Color.White, maxLines = 1)
             }
         }
+    }
+}
+
+/** The end of a siege that was watched. */
+@Composable
+internal fun WatchResultDialog(c: GameController, play: CityPlay) {
+    val w = play.watch ?: return
+    val b = w.battle
+    val fought = b.started
+    GameDialog(if (!fought) "No fight today" else if (b.won) "${w.attacker} wins!" else "${w.name} held out!", width = 380, onClose = c::leaveWatch) {
+        if (!fought) GameText("${w.attacker} left without a fight.", color = Color.White, fontSize = 14.sp) else {
+            ReportLine(GameIcon.CASTLE, "${b.damage}% of the Keep was broken", if (b.won) Warm else Success)
+            val fallen = b.game.fallenInvaders.size
+            ReportLine(GameIcon.SWORDS, "$fallen of ${b.marched} soldiers of ${w.attacker} fell", GoldLight)
+        }
+        Spacer(Modifier.height(12.dp))
+        MenuButton("CONTINUE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK, onClick = c::leaveWatch)
     }
 }
 

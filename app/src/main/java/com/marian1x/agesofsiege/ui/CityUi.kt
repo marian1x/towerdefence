@@ -527,6 +527,10 @@ internal fun CityMenu(c: GameController, play: CityPlay) {
             GameText(if (raid.hunt) "You can end a hunt at any time. Nothing is lost." else "Giving up counts as a lost raid: the raiders take ${play.city?.rules?.plunder ?: 10}% of your store.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(6.dp))
             MenuButton(if (raid.hunt) "END THE HUNT" else "GIVE UP THE RAID", Modifier.fillMaxWidth(), danger = !raid.hunt, onClick = c::retreatFromRaid)
+        } else if (play.watch != null) {
+            GameText("You are only watching. You can leave at any time.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+            Spacer(Modifier.height(6.dp))
+            MenuButton("LEAVE", Modifier.fillMaxWidth(), icon = GameIcon.BACK, onClick = c::leaveWatch)
         } else if (siege != null) {
             GameText(
                 if (siege.started) "Your soldiers come home with what they have won so far. If you close the app instead, the siege is lost."

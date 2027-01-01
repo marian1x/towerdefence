@@ -326,7 +326,7 @@ class AdminServer internal constructor(
             put("days", each(metrics.days(60)) { (day, d) ->
                 put("day", day); put("players", d.players); put("newPlayers", d.newPlayers); put("sessions", d.sessions); put("playMs", d.playMs)
                 put("raids", d.raids); put("raidsWon", d.raidsWon); put("coopBattles", d.coopBattles); put("peak", d.peak)
-                put("sieges", d.sieges); put("siegesWon", d.siegesWon); put("camps", d.camps); put("campsWon", d.campsWon)
+                put("sieges", d.sieges); put("siegesWon", d.siegesWon); put("camps", d.camps); put("campsWon", d.campsWon); put("watched", d.watched)
                 put("hunts", d.hunts); put("finds", d.finds); put("forged", d.forged); put("broken", d.broken)
                 put("trades", d.trades); put("tradeCoins", d.tradeCoins); put("tradeFees", d.tradeFees)
             })

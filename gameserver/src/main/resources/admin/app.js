@@ -291,6 +291,7 @@ async function showOverview() {
             chart('Raids per day', ['raid', 'raids'], days('raids'), 'bars'),
             chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars'),
             chart('Attacks on camps and ruins per day', ['attack', 'attacks'], days('camps'), 'bars'),
+            chart('Sieges watched per day', ['time', 'times'], days('watched'), 'bars'),
             chart('Jewels and artifacts found per day', ['find', 'finds'], days('finds'), 'bars'),
             chart('Hunts per day', ['hunt', 'hunts'], days('hunts'), 'bars'),
             chart('Market deals per day', ['deal', 'deals'], days('trades'), 'bars')),
@@ -326,7 +327,8 @@ const RULES = [
         ['siegeLoot', 'Loot', 'percent of the store if the whole Keep falls'], ['theft', 'Stolen jewels', 'percent of such victories that take a jewel from outside the vault'], ['sieges', 'Rulers may attack each other', null, 'checkbox']]],
     ['Map and armies', [
         ['marchSpeed', 'Speed of armies', 'percent; at 100 an army needs 10 seconds per cell, about 1 to 5 minutes to a neighbour'],
-        ['wilds', 'Loot of camps and ruins', 'percent; 0 takes all of them off the map']]],
+        ['wilds', 'Loot of camps and ruins', 'percent; 0 takes all of them off the map'],
+        ['watching', 'Everybody may watch sieges live', null, 'checkbox']]],
     ['Jewels and artifacts', [
         ['jewels', 'How often they drop', 'percent; 100 is one jewel per 3,000 raiders, 0 is never']]],
     ['Market', [
