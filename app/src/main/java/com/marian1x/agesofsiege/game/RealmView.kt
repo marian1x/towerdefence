@@ -96,11 +96,8 @@ class RealmView internal constructor(
     private var homeModel: Model? = null
     private var allyModel: Model? = null
 
-    private class Army(val models: List<Model>) {
-        val kits = IntArray(models.size)
-        val vehicles = BooleanArray(models.size)
-        var era: Era? = null
-        var skin: ArmorySkin? = null
+    private class Army(val era: Era, val models: List<Model>) {
+        var skinOf: String? = null
         var t = Random.nextFloat() * 2f
     }
     private val armies = HashMap<Int, Army>()
@@ -600,10 +597,9 @@ class RealmView internal constructor(
             val progress = ((if (m.returning) 1f - place else place) * last).coerceAtMost(if (m.b >= 1f && !m.returning) (last - 0.55f).coerceAtLeast(0f) else last)
                 // Allies who meet before a lair stand in a row, out of the reach of the beast.
                 .let { if (waits && m.to == map.boss?.cell && map.boss?.backMs == 0L) it.coerceAtMost((last - 0.95f - 0.55f * gathered++).coerceAtLeast(0f)) else it }
-            val army = marchers.getOrPut(m.id) {
-                Army(m.kinds.map(eraVisuals::troopModel).ifEmpty { listOf("swordsman") }.map { models.acquire(it, 4, r3d.realmScene, foe = !m.me) })
+            val army = marchers.of(m.id, m.era, null) {
+                m.kinds.ifEmpty { listOf("swordsman") }.map { models.acquire(eraVisuals.troopModel(it, m.era), 4, r3d.realmScene, foe = !m.me) }
             }
-            equipArmy(army, m.era, null)
             positionArmy(army, route, progress, dt, hidden = false, pose = if (m.besieging) "attack-melee-right" else if (waits) "idle" else null, size = 1.25f)
             val p = pathPoint(route, progress)
             marchPlaces[m.id] = floatArrayOf(p[0], heightAt(p[0], p[1]) + 1.25f, p[1])
@@ -774,7 +770,6 @@ class RealmView internal constructor(
     }
 
     private fun releaseArmy(army: Army) {
-        for (kit in army.kits) if (kit != 0) r3d.destroyEntity(kit)
         army.models.forEach(models::release)
     }
 
@@ -784,13 +779,10 @@ class RealmView internal constructor(
             alive += e.id
             val enemy = camp.mp?.isOpponent(e.owner) == true
             val era = if (enemy) Era.MEDIEVAL else camp.evolution.era
-            val army = armies.getOrPut(e.id) {
-                val defs = e.troops.take(3).map { if (enemy) "rival" else eraVisuals.troopModel(it.defId) }
-                    .ifEmpty { listOf(if (enemy) "rival" else "swordsman") }
-                Army(defs.map { models.acquire(it, 4, r3d.realmScene) })
+            val army = armies.of(e.id, era, if (enemy) null else profile.skin(ArmorySlot.TROOPS)) {
+                e.troops.take(3).map { it.defId }.ifEmpty { listOf("swordsman") }
+                    .map { models.acquire(if (enemy) "rival" else eraVisuals.troopModel(it, era), 4, r3d.realmScene) }
             }
-            val skin = if (enemy) null else profile.skin(ArmorySlot.TROOPS)
-            equipArmy(army, era, skin)
             val hereCell = e.path[e.progress.toInt().coerceIn(0, e.path.lastIndex)]
             val hidden = enemy && !camp.world.isExplored(hereCell % World.W, hereCell / World.W)
             positionArmy(army, e.path, e.progress, dt, hidden)
@@ -811,24 +803,30 @@ class RealmView internal constructor(
         }
     }
 
-    private fun equipArmy(army: Army, era: Era, skin: ArmorySkin?) {
-        if (army.era == era && army.skin == skin) return
-        army.models.forEachIndexed { index, model ->
-            if (army.kits[index] != 0) r3d.destroyEntity(army.kits[index])
-            army.kits[index] = eraVisuals.equip(model, era, r3d.realmScene, skin)
-            army.vehicles[index] = eraVisuals.isVehicle(model, era)
+    /** The army [id] of this [era], made when it is first seen and again when its ruler enters a new age. */
+    private fun <K> HashMap<K, Army>.of(id: K, era: Era, skin: ArmorySkin?, make: () -> List<Model>): Army {
+        this[id]?.takeIf { it.era != era }?.let {
+            releaseArmy(it)
+            remove(id)
         }
-        army.era = era
-        army.skin = skin
+        val army = getOrPut(id) { Army(era, make()) }
+        val look = skin?.name.orEmpty()
+        if (army.skinOf != look) {
+            army.skinOf = look
+            army.models.forEach { eraVisuals.dress(it, skin) }
+        }
+        return army
     }
 
     private fun updateRivalMarch(camp: Campaign, era: Era, march: RivalMarch?, id: Int, soldiers: Int, dt: Float, alive: MutableSet<Int>) {
         if (march == null || !camp.world.isExplored(march.cell % World.W, march.cell / World.W)) return
         alive += id
-        val army = armies.getOrPut(id) {
-            Army(List(soldiers) { models.acquire("rival", 4, r3d.realmScene) })
+        val army = armies.of(id, era, null) {
+            List(soldiers) {
+                if (era == Era.MEDIEVAL) models.acquire("rival", 4, r3d.realmScene)
+                else models.acquire(eraVisuals.troopModel(if (it == 2) "bowman" else "swordsman", era), 4, r3d.realmScene, foe = true)
+            }
         }
-        equipArmy(army, era, null)
         positionArmy(army, march.route, march.progress, dt, false)
     }
 
@@ -843,10 +841,8 @@ class RealmView internal constructor(
         if (moving) { dx /= len; dz /= len } else { dx = 0f; dz = 1f }
         val yaw = atan2(dx, dz)
         army.models.forEachIndexed { k, m ->
-            val kit = army.kits[k]
             if (hidden) {
                 r3d.setTransform(m.root, here[0], -20f, here[1], scale = 0f)
-                if (kit != 0) r3d.setTransform(kit, here[0], -20f, here[1], scale = 0f)
                 return@forEachIndexed
             }
             // Small column: leader in front, two followers behind and to the sides.
@@ -855,13 +851,8 @@ class RealmView internal constructor(
             val x = here[0] - dx * back + dz * side
             val z = here[1] - dz * back - dx * side
             val height = heightAt(x, z)
-            if (kit != 0) r3d.setTransform(kit, x, height, z, yaw = yaw, scale = size)
-            if (army.vehicles[k]) {
-                r3d.setTransform(m.root, x, -20f, z, scale = 0f)
-            } else {
-                r3d.setTransform(m.root, x, height, z, yaw = yaw, scale = size)
-                m.animate(pose ?: if (moving) "walk" else "idle", army.t + k * 0.21f)
-            }
+            r3d.setTransform(m.root, x, height, z, yaw = yaw, scale = size)
+            m.animate(pose ?: if (moving) "walk" else "idle", army.t + k * 0.21f)
         }
     }
 

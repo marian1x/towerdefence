@@ -202,7 +202,7 @@ private fun RealmLabels(c: GameController) {
         val canvas = drawContext.canvas.nativeCanvas
 
         fun tag(x: Float, y: Float, z: Float, text: String, color: Int, fill: Int = 0xCC101420.toInt()) {
-            if (!r3d.worldToScreen(x, y, z, pos)) return
+            if (!r3d.worldToPicture(x, y, z, pos)) return
             val w = paint.measureText(text) / 2 + 7f * density
             rect.set(pos[0] - w, pos[1] - 15f * density, pos[0] + w, pos[1] + 4f * density)
             bg.color = fill

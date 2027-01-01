@@ -24,6 +24,58 @@
   ],
   "height": 1.0
  },
+ "archer_crew_cyberpunk": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "archer_crew_gunpowder": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "archer_crew_industrial": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "archer_crew_modern": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
  "arrow": {
   "height": 0.08
  },
@@ -212,6 +264,31 @@
   ],
   "height": 1.0
  },
+ "knight_cyberpunk": {
+  "animations": [],
+  "height": 1.0
+ },
+ "knight_gunpowder": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "knight_industrial": {
+  "animations": [],
+  "height": 1.0
+ },
+ "knight_modern": {
+  "animations": [],
+  "height": 1.0
+ },
  "lumber_1": {
   "height": 0.711
  },
@@ -347,6 +424,58 @@
   "height": 1.463
  },
  "swordsman": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "swordsman_cyberpunk": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "swordsman_gunpowder": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "swordsman_industrial": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "swordsman_modern": {
   "animations": [
    "attack-melee-right",
    "die",

@@ -10,34 +10,25 @@ import com.marian1x.agesofsiege.engine.Model
 import com.marian1x.agesofsiege.engine.ModelLibrary
 import com.marian1x.agesofsiege.engine.Renderer3D
 
-/** Shares equipment and architecture meshes between the base and realm scenes. */
+/** What the soldiers and the skyline of every age look like, in the base and in the realm. */
 internal class EraVisuals(private val renderer: Renderer3D, private val models: ModelLibrary) {
-    private data class KitKey(val era: Era, val modelName: String, val accent: Int)
-    private val kits = HashMap<KitKey, Mesh>()
     private val skylines = HashMap<Era, Mesh>()
     /** Plain paint for the older ages; the lights of the last one shine. */
     private val neonMi = renderer.litInstance(0xFFFFFF, renderer.neonMaterial)
 
-    fun troopModel(defId: String): String = when (defId) {
-        "bowman" -> "archer_crew"
-        "knight" -> "knight"
-        "pikeman" -> "pikeman"
-        else -> "swordsman"
+    /** Every age has its own soldiers (tools/blender/ages.py); pikemen only fight in the campaign. */
+    fun troopModel(defId: String, era: Era): String {
+        val name = when (defId) {
+            "bowman" -> "archer_crew"
+            "knight" -> "knight"
+            "pikeman" -> return "pikeman"
+            else -> "swordsman"
+        }
+        return if (era == Era.MEDIEVAL) name else "${name}_${era.name.lowercase()}"
     }
 
-    fun equip(model: Model, era: Era, scene: Scene = renderer.scene, skin: ArmorySkin? = null): Int {
-        tint(model, era, skin)
-        if (era == Era.MEDIEVAL && skin == null) return 0
-        val accent = skin?.color ?: era.accentRgb
-        val mesh = kits.getOrPut(KitKey(era, model.name, accent)) {
-            renderer.upload(MeshBuilder().apply {
-                if (era == Era.MEDIEVAL) {
-                    box(-0.15f, 0.49f, -0.22f, 0.15f, 0.61f, 0.24f, accent)
-                } else troopKit(era, model.name, accent)
-            })
-        }
-        return add(mesh, scene)
-    }
+    /** Soldiers keep their own colours unless they wear a skin of the Armory. */
+    fun dress(model: Model, skin: ArmorySkin?) = tint(model, Era.MEDIEVAL, skin)
 
     fun skyline(era: Era, scene: Scene): Int {
         if (era == Era.MEDIEVAL) return 0
@@ -73,76 +64,8 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
         }
     }
 
-    fun isVehicle(model: Model, era: Era) = model.name == "knight" && era.index >= Era.INDUSTRIAL.index
-
-    private fun MeshBuilder.troopKit(era: Era, modelName: String, accent: Int) {
-        if (modelName == "knight" && era.index >= Era.INDUSTRIAL.index) {
-            vehicleKit(era, accent)
-            return
-        }
-        val heavy = modelName == "knight"
-        val ranged = modelName == "archer_crew"
-        val width = if (heavy) 0.45f else 0.34f
-        val pack = when (era) {
-            Era.GUNPOWDER -> 0x614033
-            Era.INDUSTRIAL -> 0x3D5363
-            Era.MODERN -> 0x334647
-            else -> 0xE6EAFB
-        }
-        box(-width / 2f, 0.34f, -0.30f, width / 2f, 0.69f, -0.10f, pack, accent)
-        when (era) {
-            Era.MEDIEVAL -> Unit
-            Era.GUNPOWDER -> {
-                prism(8, 0.18f, 0.15f, 0.86f, 0.98f, pack, 0xBD824F)
-                box(-0.15f, 0.87f, 0.04f, 0.15f, 0.90f, 0.28f, pack)
-            }
-            Era.INDUSTRIAL -> {
-                cbox(width + 0.16f, 0.25f, 0.57f, 0.72f, pack, accent)
-                for (side in listOf(-1f, 1f)) push {
-                    translate(side * width * 0.46f, 0f, -0.24f)
-                    prism(6, 0.074f, 0.058f, 0.48f, 0.82f, pack, accent)
-                }
-            }
-            Era.MODERN -> {
-                cbox(width + 0.16f, 0.27f, 0.57f, 0.70f, pack, accent)
-                box(0.10f, 0.65f, -0.27f, 0.14f, 1.14f, -0.23f, 0x354A4A, accent)
-                prism(8, 0.19f, 0.17f, 0.83f, 0.99f, pack)
-            }
-            Era.CYBERPUNK -> {
-                for (side in listOf(-1f, 1f)) push {
-                    translate(side * (width + 0.11f) * 0.55f, 0f, -0.12f)
-                    prism(6, 0.10f, 0.075f, 0.42f, if (heavy) 0.88f else 0.73f, pack, neon(0x58DDEB))
-                    ico(0.065f, neon(accent), 0, cy = 0.66f)
-                }
-                box(-0.18f, 0.81f, 0.12f, 0.18f, 0.87f, 0.19f, neon(0x74E8EF))
-            }
-        }
-        if (ranged) {
-            box(-0.24f, 0.44f, -0.31f, -0.16f, 0.98f, -0.21f, pack, accent)
-        } else if (heavy) {
-            box(-0.29f, 0.52f, -0.14f, 0.29f, 0.66f, 0.13f, pack, accent)
-        }
-    }
-
-    private fun MeshBuilder.vehicleKit(era: Era, accent: Int) {
-        val hull = if (era == Era.CYBERPUNK) 0xE6EAFB else if (era == Era.MODERN) 0x59644E else 0x6A6261
-        val hover = era == Era.CYBERPUNK
-        val trim = if (hover) 0xC6D0F2 else accent
-        for (side in listOf(-1f, 1f)) push {
-            translate(side * 0.39f, 0f, 0f)
-            cbox(0.23f, 1.15f, if (hover) 0.18f else 0.02f, 0.30f, if (hover) 0x8E9CC6 else 0x263244, if (hover) 0xE6EAFB else 0x626678)
-            if (hover) cbox(0.25f, 1.0f, 0.13f, 0.18f, neon(0x4FDCFF))
-        }
-        cbox(0.73f, 1.01f, 0.22f, 0.45f, hull, trim)
-        if (hover) box(-0.3f, 0.3f, 0.505f, 0.3f, 0.36f, 0.52f, neon(accent))
-        if (era == Era.INDUSTRIAL) {
-            cbox(0.50f, 0.57f, 0.45f, 0.76f, hull, 0x9C8C77)
-            box(0.1f, 0.75f, -0.27f, 0.21f, 0.92f, -0.13f, 0x373743)
-        } else {
-            prism(6, 0.32f, 0.22f, 0.42f, 0.67f, hull, trim)
-        }
-        box(-0.06f, 0.50f, 0.16f, 0.06f, 0.63f, 0.80f, if (hover) neon(accent) else 0x283544, trim)
-    }
+    /** Vehicles have no skeleton: they roll and recoil as a whole. */
+    fun isVehicle(model: Model) = !model.hasAnimation("idle")
 
     companion object {
         fun MeshBuilder.structureKit(era: Era, defId: String, w: Int, h: Int, top: Float) {

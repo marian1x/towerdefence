@@ -218,7 +218,7 @@ fun CampaignMapScreen(c: GameController) {
             var prev: Offset? = null
             for (i in Levels.all.indices) {
                 val a = c.levelAnchor(i)
-                if (!c.r3d.worldToScreen(a[0], a[1] - 1.1f, a[2], tmp)) { prev = null; continue }
+                if (!c.r3d.worldToPicture(a[0], a[1] - 1.1f, a[2], tmp)) { prev = null; continue }
                 val p = Offset(tmp[0], tmp[1])
                 prev?.let {
                     val drawing = cel != null && i == cel.toIndex
@@ -251,10 +251,10 @@ fun CampaignMapScreen(c: GameController) {
             for ((k, secret) in Secrets.all.withIndex()) {
                 if (!profile.isUnlocked(secret)) continue
                 val a = c.levelAnchor(c.secretNeighbour(k))
-                if (!c.r3d.worldToScreen(a[0], a[1] - 1.1f, a[2], tmp)) continue
+                if (!c.r3d.worldToPicture(a[0], a[1] - 1.1f, a[2], tmp)) continue
                 val from = Offset(tmp[0], tmp[1])
                 val b = c.secretAnchor(k)
-                if (!c.r3d.worldToScreen(b[0], b[1] - 1.1f, b[2], tmp)) continue
+                if (!c.r3d.worldToPicture(b[0], b[1] - 1.1f, b[2], tmp)) continue
                 drawLine(
                     SecretColor.copy(alpha = 0.85f), from, Offset(tmp[0], tmp[1]), strokeWidth = 4f, cap = StrokeCap.Round,
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 13f)),
@@ -273,7 +273,7 @@ fun CampaignMapScreen(c: GameController) {
                     .offset {
                         c.frame.intValue
                         val a = c.levelAnchor(i)
-                        if (c.r3d.worldToScreen(a[0], a[1], a[2], tmp)) IntOffset((tmp[0] - flagW / 2).roundToInt(), (tmp[1] - flagH).roundToInt())
+                        if (c.r3d.worldToPicture(a[0], a[1], a[2], tmp)) IntOffset((tmp[0] - flagW / 2).roundToInt(), (tmp[1] - flagH).roundToInt())
                         else IntOffset(-10_000, -10_000)
                     }
                     .width(74.dp)

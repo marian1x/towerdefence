@@ -110,6 +110,7 @@ class Renderer3D(context: Context) {
     /** Camera shake offset in world units (applied to eye and target). */
     var shake = 0f
     val fovDeg = 32.0
+    private val markerLayer: MarkerLayer
 
     init {
         Filament.init()
@@ -132,6 +133,7 @@ class Renderer3D(context: Context) {
         buildFoliageMaterial()
         buildClothMaterial()
         buildDecalMaterial()
+        markerLayer = MarkerLayer(this)
         MaterialBuilder.shutdown()
         defaultLit = litInstance(0xFFFFFF)
 
@@ -599,6 +601,8 @@ class Renderer3D(context: Context) {
             maxScale = 1.0f
             quality = View.QualityLevel.MEDIUM
         }
+        // At a reduced resolution the glow would otherwise pick up what lies beside the picture: colored lights at its edges.
+        view.guardBandOptions = view.guardBandOptions.apply { enabled = true }
         view.vignetteOptions = view.vignetteOptions.apply {
             enabled = true
             midPoint = 0.78f
@@ -866,7 +870,7 @@ class Renderer3D(context: Context) {
     private val basisBuf = arrayOf(eyeBuf, fwdBuf, rightBuf, upBuf)
     private val rayBuf = FloatArray(6)
     private var basisValid = false
-    private val tanHalfCache = tan(Math.toRadians(fovDeg / 2)).toFloat()
+    internal val tanHalfFov = tan(Math.toRadians(fovDeg / 2)).toFloat()
 
     fun eye(): FloatArray {
         val pitch = Math.toRadians(camPitchDeg.toDouble()).toFloat()
@@ -917,7 +921,7 @@ class Renderer3D(context: Context) {
     fun screenRay(sx: Float, sy: Float): FloatArray {
         val b = basis()
         val e = b[0]; val f = b[1]; val r = b[2]; val u = b[3]
-        val tanHalf = tanHalfCache
+        val tanHalf = tanHalfFov
         val aspect = width.toFloat() / height.coerceAtLeast(1)
         val nx = 2f * sx / width - 1f
         val ny = 1f - 2f * sy / height
@@ -942,13 +946,39 @@ class Renderer3D(context: Context) {
     }
 
     /** World point -> screen pixel; false if behind the camera. */
-    fun worldToScreen(x: Float, y: Float, z: Float, out: FloatArray): Boolean {
+    fun worldToScreen(x: Float, y: Float, z: Float, out: FloatArray): Boolean =
+        project(if (basisValid) basisBuf else basis(), shake, x, y, z, out)
+
+    /**
+     * The same for texts of the user interface. They reach the screen a little earlier than the 3D picture of the same
+     * moment, so they follow the picture drawn before; this keeps them in place while the camera moves.
+     */
+    fun worldToPicture(x: Float, y: Float, z: Float, out: FloatArray): Boolean =
+        if (framesDrawn < 2) worldToScreen(x, y, z, out) else project(shownView.basis, shownView.shake, x, y, z, out)
+
+    private class DrawnView {
+        val basis = Array(4) { FloatArray(3) }
+        var shake = 0f
+    }
+
+    private var shownView = DrawnView()
+    private var latestView = DrawnView()
+
+    private fun rememberView() {
+        val v = shownView
+        shownView = latestView
+        latestView = v
         val b = if (basisValid) basisBuf else basis()
+        for (i in b.indices) b[i].copyInto(v.basis[i])
+        v.shake = shake
+    }
+
+    private fun project(b: Array<FloatArray>, shake: Float, x: Float, y: Float, z: Float, out: FloatArray): Boolean {
         val e = b[0]; val f = b[1]; val r = b[2]; val u = b[3]
         val vx = x - (e[0] + shake); val vy = y - e[1]; val vz = z - e[2]
         val depth = vx * f[0] + vy * f[1] + vz * f[2]
         if (depth <= 0.1f) return false
-        val tanHalf = tanHalfCache
+        val tanHalf = tanHalfFov
         val aspect = width.toFloat() / height.coerceAtLeast(1)
         val px = (vx * r[0] + vy * r[1] + vz * r[2]) / (depth * tanHalf * aspect)
         val py = (vx * u[0] + vy * u[1] + vz * u[2]) / (depth * tanHalf)
@@ -966,12 +996,20 @@ class Renderer3D(context: Context) {
     var ready by mutableStateOf(false)
         private set
 
+    /** Draws the flat markers over the battlefield, once for every picture. */
+    var drawMarkers: ((MarkerLayer) -> Unit)? = null
+
     fun render(frameTimeNanos: Long) {
         basisValid = false
         updateCamera()
         val sc = swapChain ?: return
         if (!uiHelper.isReadyToRender) return
         if (renderer.beginFrame(sc, frameTimeNanos)) {
+            val draw = drawMarkers.takeIf { !showingRealm }
+            markerLayer.begin()
+            draw?.invoke(markerLayer)
+            markerLayer.end()
+            rememberView()
             renderer.render(view)
             renderer.endFrame()
             if (++framesDrawn >= 6 && !ready) ready = true
@@ -980,6 +1018,7 @@ class Renderer3D(context: Context) {
 
     fun destroy() {
         uiHelper.detach()
+        markerLayer.destroy()
         for (e in entities.toList()) destroyEntity(e)
         for (m in meshes) {
             engine.destroyVertexBuffer(m.vb)

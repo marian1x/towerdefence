@@ -22,9 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
@@ -246,7 +243,7 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
 /** 400 percent -> "4×", 250 -> "2.5×". */
 private fun times(percent: Int): String = (if (percent % 100 == 0) "${percent / 100}" else "${percent / 10 / 10f}") + "×"
 
-private fun progress(job: CityJob, now: Long): Float =
+internal fun progress(job: CityJob, now: Long): Float =
     ((now - job.startMs).toFloat() / (job.endsMs - job.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
 
 /** Top centre of the calm city: the next raid and the button that calls it. */
@@ -550,29 +547,22 @@ internal fun CityMenu(c: GameController, play: CityPlay) {
     }
 }
 
-/** Progress bars with the time left, floating above everything the builders work on. */
+/** The time left above everything the builders work on; the bars below are drawn by [BattleMarkers]. */
 internal fun DrawScope.drawCityJobs(c: GameController, pos: FloatArray, text: Paint) {
     val play = c.city?.takeIf { it.calm } ?: return
-    val city = play.city ?: return
-    val w = 46.dp.toPx()
-    val h = 6.dp.toPx()
-    val line = 1.4.dp.toPx()
-    for (job in city.jobs) {
+    for (job in play.city?.jobs ?: return) {
         val s = if (job.isKeep) c.game.keep else c.game.structureAt(job.x, job.y) ?: continue
-        if (!c.r3d.worldToScreen(s.cx, c.markerHeight(s) + 0.25f, s.cy, pos)) continue
-        val left = pos[0] - w / 2
-        val top = pos[1]
-        drawRoundRect(Ink, Offset(left - line, top - line), Size(w + 2 * line, h + 2 * line), CornerRadius(h))
-        drawRoundRect(Face.Gold.top, Offset(left, top), Size(w * progress(job, play.nowMs), h), CornerRadius(h / 2))
+        if (!c.r3d.worldToPicture(s.cx, c.markerHeight(s) + 0.25f, s.cy, pos)) continue
         val label = duration(job.endsMs - play.nowMs)
+        val y = pos[1] - 5.dp.toPx()
         val canvas = drawContext.canvas.nativeCanvas
         text.textSize = 11.sp.toPx()
         text.style = Paint.Style.STROKE
         text.strokeWidth = text.textSize * 0.26f
         text.color = 0xFF14142E.toInt()
-        canvas.drawText(label, pos[0], top - 4.dp.toPx(), text)
+        canvas.drawText(label, pos[0], y, text)
         text.style = Paint.Style.FILL
         text.color = 0xFFFFE070.toInt()
-        canvas.drawText(label, pos[0], top - 4.dp.toPx(), text)
+        canvas.drawText(label, pos[0], y, text)
     }
 }

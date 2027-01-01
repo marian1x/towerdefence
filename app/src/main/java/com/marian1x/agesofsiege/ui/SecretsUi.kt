@@ -68,7 +68,7 @@ internal fun SecretFlags(c: GameController, pulse: Float) {
                 .offset {
                     c.frame.intValue
                     val a = c.secretAnchor(k)
-                    if (c.r3d.worldToScreen(a[0], a[1], a[2], tmp)) IntOffset((tmp[0] - w / 2).roundToInt(), (tmp[1] - h).roundToInt())
+                    if (c.r3d.worldToPicture(a[0], a[1], a[2], tmp)) IntOffset((tmp[0] - w / 2).roundToInt(), (tmp[1] - h).roundToInt())
                     else IntOffset(-10_000, -10_000)
                 }
                 .width(84.dp)

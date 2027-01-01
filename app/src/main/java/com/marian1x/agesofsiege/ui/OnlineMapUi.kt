@@ -449,7 +449,7 @@ private fun OnlineLabels(c: GameController, play: CityPlay) {
         val canvas = drawContext.canvas.nativeCanvas
         val now = play.clockMs
         fun tag(at: FloatArray, text: String, color: Int, fill: Int = 0xCC101420.toInt()) {
-            if (!c.r3d.worldToScreen(at[0], at[1], at[2], pos)) return
+            if (!c.r3d.worldToPicture(at[0], at[1], at[2], pos)) return
             val w = paint.measureText(text) / 2 + 6f * density
             rect.set(pos[0] - w, pos[1] - 13f * density, pos[0] + w, pos[1] + 4f * density)
             bg.color = fill

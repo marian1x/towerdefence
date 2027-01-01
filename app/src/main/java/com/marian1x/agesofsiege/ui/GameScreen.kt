@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -68,12 +69,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -269,7 +270,7 @@ private fun Toasts(c: GameController) {
     }
 }
 
-// ------------------------------------------------------------------ overlay (health bars, badges, gates, numbers)
+// ------------------------------------------------------------------ overlay (texts; bars and badges are drawn by BattleMarkers)
 
 @Composable
 private fun WorldOverlay(c: GameController) {
@@ -283,220 +284,52 @@ private fun WorldOverlay(c: GameController) {
         }
     }
     val pos = remember { FloatArray(2) }
-    val prevPt = remember { FloatArray(2) }
     val markerPath = remember { Path() }
+    val density = LocalDensity.current.density
+    DisposableEffect(c, density) {
+        val markers = BattleMarkers(c, density)
+        c.r3d.drawMarkers = markers::draw
+        onDispose { c.r3d.drawMarkers = null }
+    }
     Canvas(Modifier.fillMaxSize()) {
         val tick = c.frame.intValue // redraw every frame
         val r = c.r3d
         val g = c.game
-        val barW = 36.dp.toPx()
-        val barH = 5.dp.toPx()
-        val line = 1.75.dp.toPx()
-
-        // Subtle animated enemy path preview from active gates during PREP or Wall mazing.
-        val buildingWall = (c.hud.mode as? InputMode.Build)?.defId == "wall"
-        if ((g.phase == Phase.PREP || buildingWall) && !c.hud.intro) {
-            val paths = c.activeGatePaths()
-            val animPhase = (tick * 0.045f) % 1f
-            for (path in paths) {
-                var hasPrev = false
-                for ((idx, pt) in path.withIndex()) {
-                    if (!r.worldToScreen(pt.first, 0.08f, pt.second, pos)) {
-                        hasPrev = false
-                        continue
-                    }
-                    if (hasPrev) {
-                        val a = Offset(prevPt[0], prevPt[1])
-                        val b = Offset(pos[0], pos[1])
-                        drawLine(Color(0x38120E14), a, b, strokeWidth = 3.2.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(Color(0x55FFCA4F), a, b, strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                        if (idx % 3 == 0) {
-                            val dot = a + (b - a) * animPhase
-                            drawCircle(Color(0xAAFFE594), 2.4.dp.toPx(), dot)
-                        }
-                    }
-                    prevPt[0] = pos[0]
-                    prevPt[1] = pos[1]
-                    hasPrev = true
-                }
-            }
-        }
-
-        // Active gate indicators during PREP phase (pulsing arrows pointing toward incoming wave gates).
-        if (g.phase == Phase.PREP && !c.hud.intro && c.city?.watch == null) {
-            val siege = c.city?.takeIf { it.siege != null && it.watch == null }
-            val activeGates = if (g.level != null || siege != null) g.gates.indices else 0 until minOf(g.gates.size, Content.gatesFor(g.wave))
+        // The gates of a city under siege carry letters.
+        val siege = c.city?.takeIf { it.siege != null && it.watch == null }
+        if (siege != null && g.phase == Phase.PREP && !c.hud.intro) {
             val pulse = 0.75f + 0.25f * sin(tick * 0.1f)
             val margin = 38.dp.toPx()
-            val badgeR = 13.dp.toPx()
-            for (gi in activeGates) {
+            for (gi in g.gates.indices) {
                 val (gx, gy) = g.gates[gi]
-                if (!r.worldToScreen(gx + 0.5f, 1.0f, gy + 0.5f, pos)) continue
-                val onScreen = pos[0] in margin..(size.width - margin) && pos[1] in margin..(size.height - margin)
+                if (!r.worldToPicture(gx + 0.5f, 1.0f, gy + 0.5f, pos)) continue
                 val cx = pos[0].coerceIn(margin, size.width - margin)
                 val cy = pos[1].coerceIn(margin, size.height - margin)
-                val radius = badgeR * (if (siege == null) 0.92f + 0.12f * pulse else if (siege.gate == gi) 1.05f + 0.2f * pulse else 0.9f)
-                drawCircle(if (siege == null) Color(0xDD7A1F1A) else if (siege.gate == gi) Face.Green.bottom else Color(0xDD2A2F5C), radius, Offset(cx, cy))
+                val chosen = siege.gate == gi
+                val radius = 13.dp.toPx() * (if (chosen) 1.05f + 0.2f * pulse else 0.9f)
+                drawCircle(if (chosen) Face.Green.bottom else Color(0xDD2A2F5C), radius, Offset(cx, cy))
                 drawCircle(GoldLight.copy(alpha = 0.9f), radius, Offset(cx, cy), style = Stroke(2.dp.toPx()))
-                if (!onScreen) {
+                if (cx != pos[0] || cy != pos[1]) {
                     val ang = atan2(pos[1] - cy, pos[0] - cx)
-                    val tip = Offset(cx + cos(ang) * (radius + 8.dp.toPx()), cy + sin(ang) * (radius + 8.dp.toPx()))
-                    val l = Offset(cx + cos(ang + 0.55f) * radius, cy + sin(ang + 0.55f) * radius)
-                    val rr = Offset(cx + cos(ang - 0.55f) * radius, cy + sin(ang - 0.55f) * radius)
                     val tri = markerPath.apply {
                         rewind()
-                        moveTo(tip.x, tip.y)
-                        lineTo(l.x, l.y)
-                        lineTo(rr.x, rr.y)
+                        moveTo(cx + cos(ang) * (radius + 8.dp.toPx()), cy + sin(ang) * (radius + 8.dp.toPx()))
+                        lineTo(cx + cos(ang + 0.55f) * radius, cy + sin(ang + 0.55f) * radius)
+                        lineTo(cx + cos(ang - 0.55f) * radius, cy + sin(ang - 0.55f) * radius)
                         close()
                     }
                     drawPath(tri, GoldLight)
                 }
-                if (siege != null) {
-                    textPaint.textSize = radius * 1.25f
-                    textPaint.style = Paint.Style.FILL
-                    textPaint.color = 0xFFFFF3C4.toInt()
-                    textPaint.alpha = 255
-                    drawContext.canvas.nativeCanvas.drawText(gateName(gi), cx, cy + radius * 0.44f, textPaint)
-                    continue
-                }
-                // Small skull/sword diamond inside badge.
-                val d = radius * 0.44f
-                val dia = markerPath.apply {
-                    rewind()
-                    moveTo(cx, cy - d); lineTo(cx + d, cy); lineTo(cx, cy + d); lineTo(cx - d, cy); close()
-                }
-                drawPath(dia, GoldLight)
-            }
-        }
-
-        // Ground shadow ellipses beneath flying enemies so airborne height reads clearly.
-        for (e in g.enemies) {
-            if (!e.alive || !e.def.flying) continue
-            if (!r.worldToScreen(e.x, 0.04f, e.y, pos)) continue
-            val rw = 14.dp.toPx() * e.def.scale
-            val rh = 7.dp.toPx() * e.def.scale
-            drawOval(Color(0x66060508), Offset(pos[0] - rw, pos[1] - rh), Size(rw * 2f, rh * 2f))
-        }
-
-        // Enemy health bars + trait / status pips.
-        for (e in g.enemies) {
-            if (!e.alive || e.hp >= e.maxHp) continue
-            if (!r.worldToScreen(e.x, GameController.enemyVisualScale(e.def) * 1.05f + 0.12f, e.y, pos)) continue
-            val w = barW * (0.85f + 0.25f * e.def.scale)
-            val left = pos[0] - w / 2
-            // Ink trough, glossy fill: green, then amber, then red.
-            drawRoundRect(Ink, Offset(left - line, pos[1] - line), Size(w + 2 * line, barH + 2 * line), CornerRadius(line * 1.6f))
-            val f = (e.hp / e.maxHp).coerceIn(0f, 1f)
-            val face = if (f > 0.5f) Face.Green else if (f > 0.25f) Face.Gold else Face.Red
-            drawRoundRect(face.bottom, Offset(left, pos[1]), Size(w * f, barH), CornerRadius(line * 0.6f))
-            drawRoundRect(face.top, Offset(left, pos[1]), Size(w * f, barH * 0.5f), CornerRadius(line * 0.6f))
-
-            // Left status pips: chilled ice, burning flame, brittle violet.
-            var leftCursor = left - barH * 1.05f
-            if (e.slowTimer > 0f) {
-                val center = Offset(leftCursor, pos[1] + barH * 0.5f)
-                drawCircle(Color(0xDD0B253A), barH * 0.78f, center)
-                drawCircle(if (e.deepSlowTimer > 0f) Color(0xFF4CD6FF) else Color(0xFF90EAFF), barH * 0.46f, center)
-                leftCursor -= barH * 1.55f
-            }
-            if (e.burnTimer > 0f) {
-                val center = Offset(leftCursor, pos[1] + barH * 0.5f)
-                drawCircle(Color(0xDD3D1208), barH * 0.78f, center)
-                drawCircle(Color(0xFFFF7A2E), barH * 0.48f, center)
-                leftCursor -= barH * 1.55f
-            }
-            if (e.brittleTimer > 0f || e.armorShred > 0f) {
-                val center = Offset(leftCursor, pos[1] + barH * 0.5f)
-                drawCircle(Color(0xDD28143A), barH * 0.78f, center)
-                drawCircle(Color(0xFFD5A6FF), barH * 0.46f, center)
-            }
-            // Right trait pips: heavy armor shield or flying wing dot.
-            var rightCursor = left + w + barH * 1.05f
-            if (e.def.armor == Armor.HEAVY) {
-                val c0 = Offset(rightCursor, pos[1] + barH * 0.5f)
-                drawCircle(Color(0xDD1E222E), barH * 0.78f, c0)
-                drawCircle(Color(0xFFC8D2E0), barH * 0.44f, c0)
-                rightCursor += barH * 1.55f
-            }
-            if (e.def.flying) {
-                val c0 = Offset(rightCursor, pos[1] + barH * 0.5f)
-                drawCircle(Color(0xDD2E2038), barH * 0.78f, c0)
-                drawCircle(Color(0xFFFFB76B), barH * 0.44f, c0)
-            }
-        }
-        // Wounded soldiers of the player's squads.
-        if (c.hud.inBattle) for (t in g.troops) {
-            if (!t.alive || t.hp >= t.maxHp) continue
-            if (!r.worldToScreen(t.x, 0.95f, t.y, pos)) continue
-            val w = barW * 0.62f
-            val h = barH * 0.8f
-            val left = pos[0] - w / 2
-            val f = (t.hp / t.maxHp).coerceIn(0f, 1f)
-            drawRoundRect(Ink, Offset(left - line, pos[1] - line), Size(w + 2 * line, h + 2 * line), CornerRadius(line * 1.6f))
-            drawRoundRect(Face.Blue.bottom, Offset(left, pos[1]), Size(w * f, h), CornerRadius(line * 0.6f))
-            drawRoundRect(Face.Blue.top, Offset(left, pos[1]), Size(w * f, h * 0.5f), CornerRadius(line * 0.6f))
-        }
-        // Veterancy pips + ready-to-specialize crown + affordable-upgrade indicator above towers.
-        val mySlot = c.hud.coop?.slot ?: 0
-        val purse = g.purse(mySlot)
-        val badgePulse = 0.85f + 0.15f * sin(tick * 0.12f)
-        for (s in g.structures.values) {
-            if (s.kind != StructureKind.TOWER) continue
-            if (!r.worldToScreen(s.cx, c.markerHeight(s), s.cy, pos)) continue
-            if (s.rank >= 2) {
-                val n = s.rank - 1
-                val gap = 7.dp.toPx()
-                for (i in 0 until n) {
-                    val x = pos[0] + (i - (n - 1) / 2f) * gap
-                    drawChevron(Offset(x, pos[1]), 3.3.dp.toPx())
-                }
-            }
-            val mine = c.hud.coop == null || s.owner == mySlot
-            if (!mine || c.hud.intro || c.city?.calm == false) continue
-            val canSpec = !s.towerDef.isSupport && s.level >= Content.SPECIALIZATION_LEVEL && s.specialization == null
-            if (canSpec) {
-                // Pulsing golden crown badge when a Level 3 tower can pick a specialization.
-                val cy = pos[1] - 13.dp.toPx() - (badgePulse - 0.85f) * 8.dp.toPx()
-                val cr = 8.dp.toPx() * badgePulse
-                drawCircle(Color(0xDD241B0A), cr, Offset(pos[0], cy))
-                drawCircle(GoldLight, cr, Offset(pos[0], cy), style = Stroke(1.6.dp.toPx()))
-                val cw = cr * 0.62f
-                val ch = cr * 0.48f
-                val crown = markerPath.apply {
-                    rewind()
-                    moveTo(pos[0] - cw, cy + ch * 0.65f)
-                    lineTo(pos[0] - cw, cy - ch * 0.35f)
-                    lineTo(pos[0] - cw * 0.38f, cy + ch * 0.1f)
-                    lineTo(pos[0], cy - ch * 0.72f)
-                    lineTo(pos[0] + cw * 0.38f, cy + ch * 0.1f)
-                    lineTo(pos[0] + cw, cy - ch * 0.35f)
-                    lineTo(pos[0] + cw, cy + ch * 0.65f)
-                    close()
-                }
-                drawPath(crown, GoldLight)
-            } else if (c.hud.selected?.id != s.id && c.hud.mode !is InputMode.Build && c.city == null) {
-                val up = g.upgradeCost(s)
-                if (up != null && purse.canAfford(up)) {
-                    // Subtle green upward pip when an upgrade is affordable.
-                    val ux = pos[0] + 13.dp.toPx()
-                    val uy = pos[1] - 4.dp.toPx()
-                    val ur = 5.5.dp.toPx()
-                    drawCircle(Color(0xDD11281B), ur, Offset(ux, uy))
-                    drawCircle(Success, ur, Offset(ux, uy), style = Stroke(1.2.dp.toPx()))
-                    val arrow = markerPath.apply {
-                        rewind()
-                        moveTo(ux - ur * 0.42f, uy + ur * 0.18f)
-                        lineTo(ux, uy - ur * 0.36f)
-                        lineTo(ux + ur * 0.42f, uy + ur * 0.18f)
-                    }
-                    drawPath(arrow, Success, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
-                }
+                textPaint.textSize = radius * 1.25f
+                textPaint.style = Paint.Style.FILL
+                textPaint.color = 0xFFFFF3C4.toInt()
+                textPaint.alpha = 255
+                drawContext.canvas.nativeCanvas.drawText(gateName(gi), cx, cy + radius * 0.44f, textPaint)
             }
         }
         drawCityJobs(c, pos, textPaint)
         for (t in c.floatingTexts) {
-            if (!r.worldToScreen(t.x, t.y, t.z, pos)) continue
+            if (!r.worldToPicture(t.x, t.y, t.z, pos)) continue
             val a = (t.life / t.maxLife).coerceIn(0f, 1f)
             // Numbers pop in large, then settle while they rise and fade.
             val pop = 1f + 0.55f * ((a - 0.78f) / 0.22f).coerceIn(0f, 1f)
@@ -529,16 +362,6 @@ private fun WorldOverlay(c: GameController) {
 }
 
 private const val INK_ARGB = 0xFF14142E.toInt()
-
-private fun DrawScope.drawChevron(center: Offset, s: Float) {
-    val p = Path().apply {
-        moveTo(center.x - s, center.y - s * 0.4f)
-        lineTo(center.x, center.y + s * 0.6f)
-        lineTo(center.x + s, center.y - s * 0.4f)
-    }
-    drawPath(p, Color(0xFF000000), style = Stroke(width = s * 1.2f, cap = StrokeCap.Round))
-    drawPath(p, GoldLight, style = Stroke(width = s * 0.62f, cap = StrokeCap.Round))
-}
 
 // ------------------------------------------------------------------ HUD
 
@@ -1181,6 +1004,27 @@ private fun BuildIcon(id: String, era: Era, modifier: Modifier) {
 /** Orders to towers make no sense in the city of somebody else. */
 private fun ownTowers(c: GameController) = c.city?.siege == null
 
+/** What else stands where the finger was: a tap takes it instead. */
+@Composable
+private fun NearbyRow(c: GameController, ids: List<Int>, selected: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (id in ids) {
+            val s = c.game.structures[id] ?: continue
+            val on = id == selected
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .tray(if (on) Gold.copy(alpha = 0.55f) else SteelBottom, 7.dp, rim = if (on) GoldLight else PanelBorderSoft)
+                    .clickable { UiSound.click(); c.select(id) },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (s.kind == StructureKind.KEEP) VectorIcon(GameIcon.CASTLE, size = 20.dp)
+                else BuildIcon(s.defId, if (c.hud.inBattle) Era.MEDIEVAL else c.game.era, Modifier.size(30.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun SelectionPanel(c: GameController, s: SelectedInfo) {
     Panel(Modifier.width(206.dp), accent = Gold.copy(alpha = 0.75f), cornerRadius = 13.dp) {
@@ -1200,7 +1044,7 @@ private fun SelectionPanel(c: GameController, s: SelectedInfo) {
             val nearby = c.hud.nearbyStructures
             if (nearby.size > 1 && s.id in nearby) {
                 Spacer(Modifier.height(4.dp))
-                NavButton("NEXT NEARBY", icon = GameIcon.SWORDS) { c.selectNextNearby() }
+                NearbyRow(c, nearby, s.id)
             }
             if (s.maxLevel > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {

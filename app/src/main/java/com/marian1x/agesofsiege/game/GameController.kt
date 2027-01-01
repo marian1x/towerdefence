@@ -389,7 +389,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         /** Marksmen on the towers of the Keep. */
         val guards: List<Piece> = emptyList(),
     ) {
-        val crew get() = head?.model?.name == "archer_crew"
+        val crew get() = head?.model?.name?.startsWith("archer_crew") == true
         var animTime = Random.nextFloat() * 3f
         /** 1 -> 0 after being selected: a short squash-and-stretch so the player sees what was picked. */
         var pop = 0f
@@ -436,11 +436,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         var frozen = false
     }
 
-    private class TroopVisual(val model: Model, val scale: Float) {
-        var era: Era? = null
-        var skin: ArmorySkin? = null
-        var kit = 0
-        var vehicle = false
+    private class TroopVisual(val model: Model, val scale: Float, val era: Era) {
+        /** Null until it has been dressed for the first time. */
+        var skinOf: String? = null
+        val vehicle = !model.hasAnimation("idle")
         var animTime = Random.nextFloat() * 2f
         var yaw = 0f
         var x = 0f
@@ -2432,7 +2431,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     private fun headModelName(s: Structure): String? = when (s.defId) {
-        "archer" -> "archer_crew"
+        "archer" -> eraVisuals.troopModel("bowman", if (battle != null) Era.MEDIEVAL else campaign.evolution.era)
         "ballista" -> "ballista_head"
         "catapult" -> "catapult_head"
         "repeater" -> "repeater_head"
@@ -2497,7 +2496,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }?.also { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
 
     private fun guards(s: Structure): List<Piece> =
-        if (s.kind != StructureKind.KEEP || !showingCity || beast != null) emptyList() else List(game.keepArchers) { modelPiece("archer_crew", 6) }
+        if (s.kind != StructureKind.KEEP || !showingCity || beast != null) emptyList() else List(game.keepArchers) { modelPiece(eraVisuals.troopModel("bowman", if (battle != null) Era.MEDIEVAL else campaign.evolution.era), 6) }
 
     private fun createStructureVisual(s: Structure): StructureVisual {
         val monster = beast
@@ -2621,7 +2620,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (visual.aura != 0) r3d.destroyEntity(visual.aura)
     }
 
-    private fun enemyModelName(defId: String) = when (defId) {
+    private fun enemyModelName(defId: String, era: Era) = when (defId) {
         "outrider", "brute", "warlord" -> defId
         "wagon" -> "raider"
         "shieldbearer" -> "rival"
@@ -2629,8 +2628,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         "harpy" -> "outrider"
         "ram" -> "brute"
         // The soldiers of another ruler look like one's own.
-        "siege_levy" -> "pikeman"
-        "siege_swordsman", "siege_bowman", "siege_knight" -> eraVisuals.troopModel(defId.removePrefix("siege_"))
+        "siege_levy" -> if (era == Era.MEDIEVAL) "pikeman" else eraVisuals.troopModel("militia", era)
+        "siege_swordsman", "siege_bowman", "siege_knight" -> eraVisuals.troopModel(defId.removePrefix("siege_"), era)
         else -> "raider"
     }
 
@@ -2836,7 +2835,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         enemyVisuals.clear()
         for (v in troopVisuals.values) {
             models.release(v.model)
-            if (v.kit != 0) r3d.destroyEntity(v.kit)
         }
         troopVisuals.clear()
         for (c in corpses) models.release(c.model)
@@ -3135,15 +3133,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         for (t in game.troops) {
             if (!t.alive) continue
             alive += t.id
-            val v = troopVisuals.getOrPut(t.id) {
-                TroopVisual(models.acquire(eraVisuals.troopModel(t.def.id), 8, foe = foeCity), TROOP_SCALE).also { it.yaw = t.heading }
+            // A new age brings new soldiers.
+            troopVisuals[t.id]?.takeIf { it.era != era }?.let {
+                models.release(it.model)
+                troopVisuals.remove(t.id)
             }
-            if (v.era != era || v.skin != skin) {
-                if (v.kit != 0) r3d.destroyEntity(v.kit)
-                v.kit = eraVisuals.equip(v.model, era, skin = skin)
-                v.vehicle = eraVisuals.isVehicle(v.model, era)
-                v.era = era
-                v.skin = skin
+            val v = troopVisuals.getOrPut(t.id) {
+                TroopVisual(models.acquire(eraVisuals.troopModel(t.def.id, era), 8, foe = foeCity), TROOP_SCALE, era).also { it.yaw = t.heading }
+            }
+            val look = skin?.name.orEmpty()
+            if (v.skinOf != look) {
+                v.skinOf = look
+                eraVisuals.dress(v.model, skin)
             }
             v.x = t.prevX + (t.x - t.prevX) * alpha
             v.z = t.prevY + (t.y - t.prevY) * alpha
@@ -3152,18 +3153,25 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             while (dy < -Math.PI) dy += (2 * Math.PI).toFloat()
             v.yaw += dy * min(1f, dt * 10f)
             v.animTime += dt
-            if (v.kit != 0) {
-                val lift = if (v.vehicle && era == Era.CYBERPUNK) 0.075f * sin(v.animTime * 6f) else 0f
-                r3d.setTransform(v.kit, v.x, lift, v.z, yaw = v.yaw, scale = v.scale)
+            // Guns kick, engines shake, hover pads float.
+            val guns = v.vehicle || era != Era.MEDIEVAL && t.def.id == "bowman"
+            val kick = if (guns && t.sinceAttack < 0.25f) (1f - t.sinceAttack / 0.25f) else 0f
+            val lift = when {
+                !v.vehicle -> 0f
+                era == Era.CYBERPUNK -> 0.05f + 0.035f * sin(v.animTime * 2.6f)
+                t.moving -> 0.012f * kotlin.math.abs(sin(v.animTime * 17f))
+                else -> 0f
             }
-            if (v.vehicle) {
-                r3d.setTransform(v.model.root, v.x, -40f, v.z, scale = 0f)
-                continue
-            }
+            val back = kick * (if (v.vehicle) 0.09f else 0.05f)
             // Trained squads stand a little taller.
-            r3d.setTransform(v.model.root, v.x, 0f, v.z, yaw = v.yaw, scale = v.scale * (1f + 0.1f * (t.might - 1f)))
-            marks.shadow(v.x, v.z, 0.3f)
+            r3d.setTransform(
+                v.model.root, v.x - sin(v.yaw) * back, lift, v.z - cos(v.yaw) * back, yaw = v.yaw,
+                scale = v.scale * (1f + 0.1f * (t.might - 1f)), pitch = if (v.vehicle) -0.07f * kick else 0f,
+            )
+            marks.shadow(v.x, v.z, if (v.vehicle) 0.5f else 0.3f)
+            if (v.vehicle) continue
             when {
+                guns && !t.moving -> v.model.animate("idle", v.animTime)
                 t.sinceAttack < 0.5f && t.def.id == "bowman" -> v.model.animate("holding-both-shoot", t.sinceAttack, loop = false)
                 t.sinceAttack < 0.5f -> v.model.animate("attack-melee-right", t.sinceAttack, loop = false)
                 t.moving -> v.model.animate(if (t.def.id == "knight") "sprint" else "walk", v.animTime)
@@ -3174,8 +3182,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         while (it.hasNext()) {
             val (id, v) = it.next()
             if (id !in alive) {
-                if (v.kit != 0) r3d.destroyEntity(v.kit)
-                if (id in troopDiedIds && !v.vehicle) {
+                if (id in troopDiedIds) {
+                    if (v.vehicle) fx.burst(v.x, 0.4f, v.z, 14, 0x4A4A4E, speed = 0.7f, up = 1.4f, size = 0.2f, life = 1.3f, gravity = -0.1f, grow = true)
                     corpses += Corpse(v.model, v.x, v.z, v.yaw, v.scale)
                 } else models.release(v.model)
                 troopDiedIds.remove(id)
@@ -3271,7 +3279,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                         guard.root, s.cx + side * KeepArt.CORNER, (KeepArt.towerTop(s.level) + 0.06f) * lift, s.cy + row * KeepArt.CORNER,
                         yaw = keepAim, scale = 0.46f,
                     )
-                    if (keepShotAge < 0.6f) guard.model?.animate("holding-both-shoot", keepShotAge, loop = false) else guard.model?.animate("idle", v.animTime + i)
+                    if (keepShotAge < 0.6f && v.era == Era.MEDIEVAL) guard.model?.animate("holding-both-shoot", keepShotAge, loop = false) else guard.model?.animate("idle", v.animTime + i)
                 }
             }
             val head = v.head ?: continue
@@ -3283,7 +3291,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             if (v.crew) {
                 // Archer on the battlements: shoot animation right after firing, idle otherwise.
                 r3d.setTransform(head.root, s.cx, v.headY * lift, s.cy, yaw = s.aim, scale = 0.5f)
-                if (s.sinceShot < 0.6f) head.model?.animate("holding-both-shoot", s.sinceShot, loop = false)
+                if (s.sinceShot < 0.6f && v.era == Era.MEDIEVAL) head.model?.animate("holding-both-shoot", s.sinceShot, loop = false)
                 else head.model?.animate("idle", v.animTime)
             } else if (s.defId == "dragon") {
                 // The dragon breathes, looks around and lunges when it spits fire.
@@ -3317,7 +3325,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             if (!e.alive) continue
             alive += e.id
             val v = enemyVisuals.getOrPut(e.id) {
-                EnemyVisual(models.acquire(enemyModelName(e.def.id), 12), e.def).also {
+                EnemyVisual(models.acquire(enemyModelName(e.def.id, visualEra), 12), e.def).also {
                     it.lastHp = e.hp
                     it.yaw = e.heading
                 }
@@ -3325,7 +3333,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             // Era-specific enemy tinting so Gunpowder..Cyberpunk raiders visually evolve alongside the base.
             if (v.tintedEra != visualEra) {
                 v.tintedEra = visualEra
-                val (tr, tg, tb) = when (visualEra) {
+                val (tr, tg, tb) = if (e.def.id.startsWith("siege_")) Triple(1f, 1f, 1f) else when (visualEra) {
                     Era.MEDIEVAL -> Triple(1.0f, 1.0f, 1.0f)
                     Era.GUNPOWDER -> Triple(1.12f, 0.90f, 0.76f)
                     Era.INDUSTRIAL -> Triple(0.76f, 0.84f, 0.92f)
@@ -4606,49 +4614,59 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (play != null && hud.realmSel != null) audio.play("toggle", 0.4f)
     }
 
-    private data class TapCandidate(val id: Int, val hit: Float, val distance: Float)
+    private class TapCandidate(val id: Int, val score: Float, val rank: Float)
 
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+
+    /**
+     * Takes the building whose middle line is closest to the finger, measured in its own widths: in a crowded city a
+     * tall tower in front no longer wins over the house seen beside it. Another tap at the same place takes the next one.
+     */
     private fun selectFromTap(sx: Float, sy: Float) {
         val ray = r3d.screenRay(sx, sy)
-        val maxDistance = 32f * density
-        val position = FloatArray(2)
+        val yaw = Math.toRadians(r3d.camYawDeg.toDouble()).toFloat()
         val candidates = ArrayList<TapCandidate>()
-        for (structure in game.structures.values) {
-            val visual = structureVisuals[structure.id] ?: continue
-            val baseHit = rayHitPiece(ray, visual.base, structure.cx, 0f, structure.cy)
-            val headHit = visual.head?.let {
-                val scale = if (visual.crew) 0.5f else 1f
-                rayHitPiece(ray, it, structure.cx, visual.headY, structure.cy, structure.aim, scale)
-            } ?: Float.POSITIVE_INFINITY
-            val hit = min(baseHit, headHit)
-            var distance = Float.POSITIVE_INFINITY
-            if (structure.kind != StructureKind.WALL &&
-                r3d.worldToScreen(structure.cx, structureTop(structure) * 0.5f, structure.cy, position)
-            ) {
-                val dx = sx - position[0]
-                val dy = sy - position[1]
-                distance = dx * dx + dy * dy
-            }
-            if (hit.isFinite() || distance <= maxDistance * maxDistance) {
-                candidates += TapCandidate(structure.id, hit, distance)
-            }
+        for (s in game.structures.values) {
+            val visual = structureVisuals[s.id] ?: continue
+            val hit = min(
+                rayHitPiece(ray, visual.base, s.cx, 0f, s.cy),
+                visual.head?.let { rayHitPiece(ray, it, s.cx, visual.headY, s.cy, s.aim, if (visual.crew) 0.5f else 1f) } ?: Float.POSITIVE_INFINITY,
+            )
+            if (!r3d.worldToScreen(s.cx, 0.1f, s.cy, screenPos)) continue
+            val (x0, y0) = screenPos
+            val half = max(s.w, s.h) * 0.5f
+            if (!r3d.worldToScreen(s.cx + cos(yaw) * half, 0.1f, s.cy - sin(yaw) * half, screenPos)) continue
+            val halfPx = max(1f, hypot(screenPos[0] - x0, screenPos[1] - y0))
+            if (!r3d.worldToScreen(s.cx, structureTop(s) * 0.9f, s.cy, screenPos)) continue
+            val dx = screenPos[0] - x0
+            val dy = screenPos[1] - y0
+            val along = (((sx - x0) * dx + (sy - y0) * dy) / max(1f, dx * dx + dy * dy)).coerceIn(0f, 1f)
+            val away = hypot(sx - x0 - dx * along, sy - y0 - dy * along)
+            var score = away / halfPx
+            if (score > 2.4f && away > 34f * density) continue
+            if (!hit.isFinite()) score += 0.3f
+            if (s.kind == StructureKind.WALL) score += 0.6f
+            // Of two that are equally close the one in front wins.
+            candidates += TapCandidate(s.id, score, score + 0.04f * hypot(s.cx - ray[0], s.cy - ray[2]))
         }
-        candidates.sortWith(compareBy(TapCandidate::hit, TapCandidate::distance, TapCandidate::id))
-        hud.nearbyStructures = candidates.map { it.id }
-        val selected = candidates.firstOrNull()?.let { game.structures[it.id] }
-        hud.selected = selected?.let(::info)
-        if (selected != null) audio.play("select", 0.5f)
+        candidates.sortBy { it.rank }
+        val near = candidates.filter { it.score < 1.6f }.ifEmpty { candidates.take(1) }
+        val again = hypot(sx - lastTapX, sy - lastTapY) < 14f * density
+        lastTapX = sx
+        lastTapY = sy
+        val under = near.filter { it.score < 0.9f }
+        val now = under.indexOfFirst { it.id == hud.selected?.id }
+        val pick = if (again && now >= 0) under[(now + 1) % under.size] else near.firstOrNull()
+        hud.nearbyStructures = (near + candidates).distinct().take(5).map { it.id }.let { ids -> if (pick == null || pick.id in ids) ids else ids.take(4) + pick.id }
+        hud.selected = pick?.let { game.structures[it.id] }?.let(::info)
+        if (pick != null) audio.play("select", 0.5f)
     }
 
-    fun selectNextNearby() {
-        val selected = hud.selected ?: return
-        val ids = hud.nearbyStructures.filter(game.structures::containsKey)
-        val index = ids.indexOf(selected.id)
-        hud.nearbyStructures = ids
-        if (ids.size < 2 || index < 0) return
-        val next = game.structures[ids[(index + 1) % ids.size]] ?: return
-        hud.selected = info(next)
-        audio.play("select", 0.5f)
+    /** Takes a building from the row of neighbours in the panel. */
+    fun select(id: Int) {
+        hud.selected = info(game.structures[id] ?: return)
+        refreshHud()
     }
 
     /** Height of the visible base or the crew / weapon mounted above it. */

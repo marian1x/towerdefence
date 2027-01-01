@@ -14,6 +14,7 @@ import bpy
 
 sys.path.insert(0, os.path.dirname(__file__))
 import common as c  # noqa: E402
+import ages  # noqa: E402
 from kit import *  # noqa: E402,F403
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -840,10 +841,16 @@ def unpose(arm, obj):
 FIGURES = dict(archer_crew=archer_crew, swordsman=swordsman, knight=knight, pikeman=pikeman, villager=villager, villager_f=villager_f,
                raider=raider, outrider=outrider, brute=brute, warlord=warlord, rival=rival, shaman=shaman,
                beast_troll=troll, beast_colossus=colossus, beast_dragon=dragon)
+ages.setup(globals())
+FIGURES.update(ages.SOLDIERS)
+FIGURES.update(ages.VEHICLES)
 
 
 def build(name):
-    """Swaps the skeleton's own meshes for ours."""
+    """Swaps the skeleton's own meshes for ours. Vehicles have no skeleton."""
+    if name in ages.VEHICLES:
+        obj = FIGURES[name]().finish(name, ao=0.7, reach=0.3)
+        return obj, obj
     before = set(bpy.data.objects)
     objs = c.imp("chars", "character-soldier")
     arm = next(o for o in objs if o.type == 'ARMATURE')
@@ -867,6 +874,10 @@ def main():
         for i, name in enumerate(names):
             for row, (pose, frame) in enumerate((("idle" if name.startswith("beast") else "walk", 5), ("holding-both-shoot" if name == "archer_crew" else "attack-melee-right", 3))):
                 arm, _ = build(name)
+                if name in ages.VEHICLES:
+                    arm.location = c.gl((i % 6) * 0.95, 0, (i // 6) * 2.3 + row * 1.1)
+                    arm.rotation_euler = (0, 0, math.radians(40 if row else -40))
+                    continue
                 act = next(a for a in bpy.data.actions if a.name.split(".")[0] == pose)
                 arm.animation_data_create()
                 for t in list(arm.animation_data.nla_tracks):
@@ -891,7 +902,7 @@ def main():
         for a in list(bpy.data.actions):
             if a.name not in KEEP_ACTIONS:
                 bpy.data.actions.remove(a)
-        c.export_glb(os.path.join(OUT, name + ".glb"), animations=True, vertex_colors=True)
+        c.export_glb(os.path.join(OUT, name + ".glb"), animations=name not in ages.VEHICLES, vertex_colors=True)
         meta[name] = {"animations": sorted(a.name for a in bpy.data.actions), "height": 1.0}
         print("BUILT", name, "tris", sum(len(p.vertices) - 2 for p in obj.data.polygons), meta[name]["animations"])
     with open(META, "w") as f:
