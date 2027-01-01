@@ -1,5 +1,8 @@
 package com.marian1x.agesofsiege.engine
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.view.Surface
 import android.view.SurfaceView
@@ -956,6 +959,13 @@ class Renderer3D(context: Context) {
 
     // ------------------------------------------------------------ frame
 
+    /** Frames sent to the screen so far. Filament leaves frames out while it is still busy with earlier ones. */
+    var framesDrawn = 0
+        private set
+    /** A few frames have gone to the screen: the first ones wait for their shaders. */
+    var ready by mutableStateOf(false)
+        private set
+
     fun render(frameTimeNanos: Long) {
         basisValid = false
         updateCamera()
@@ -964,6 +974,7 @@ class Renderer3D(context: Context) {
         if (renderer.beginFrame(sc, frameTimeNanos)) {
             renderer.render(view)
             renderer.endFrame()
+            if (++framesDrawn >= 6 && !ready) ready = true
         }
     }
 

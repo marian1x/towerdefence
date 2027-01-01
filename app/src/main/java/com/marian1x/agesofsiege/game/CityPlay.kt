@@ -151,7 +151,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
             rules < CityRules.VERSION -> "Your app is newer than the game server. Please try again later."
             else -> null
         }
-        if (issue != null) return
+        if (issue != null) return c.releaseCurtain()
         val world = worldId ?: return session.sendCity(WorldsRead)
         if (pending.isEmpty()) session.sendCity(CityRead(world)) else for ((id, order) in pending) session.sendCity(CityDo(id, order, world))
     }
@@ -215,6 +215,7 @@ class CityPlay(private val c: GameController, private val session: PartySession)
 
     fun onView(view: CityView) {
         if (over || view.worldId != worldId) return
+        c.releaseCurtain()
         val finale = view.finale
         if (finale != null) {
             over = true

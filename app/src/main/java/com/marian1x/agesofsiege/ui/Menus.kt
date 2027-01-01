@@ -2,6 +2,7 @@ package com.marian1x.agesofsiege.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,10 +40,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -159,8 +160,12 @@ internal fun GameDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(170, easing = FastOutSlowInEasing)) }
-    val p = enter.value
+    val leaving = LocalDialogLeaving.current
+    LaunchedEffect(leaving) {
+        if (leaving) enter.animateTo(0f, tween(DIALOG_OUT_MS, easing = FastOutSlowInEasing))
+        else enter.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
+    }
+    val p = enter.value.coerceIn(0f, 1f)
     Box(
         Modifier.fillMaxSize()
             .background(Color(0xFF0C0D2A).copy(alpha = 0.66f * p))
@@ -169,7 +174,12 @@ internal fun GameDialog(
         contentAlignment = Alignment.Center,
     ) {
         Panel(
-            modifier = Modifier.scale(0.97f + 0.03f * p).alpha(p)
+            modifier = Modifier.graphicsLayer {
+                scaleX = 0.9f + 0.1f * enter.value
+                scaleY = scaleX
+                translationY = (1f - enter.value) * 22.dp.toPx()
+                alpha = p
+            }
                 .widthIn(max = width.dp).fillMaxWidth(0.92f)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             cornerRadius = 18.dp,
@@ -209,6 +219,8 @@ fun MainMenu(c: GameController) {
     val currentLevel = c.profile.currentLevel()
     val playedToday = c.profile.daily.containsKey(c.today())
     val questsReady = c.profile.quests.count { it.done && !it.claimed }
+    // The buttons come in one after the other, once the cover over the scene is going.
+    val shown = c.sceneReady && (c.hud.curtain == null || c.hud.curtainOpening)
 
     Box(
         Modifier.fillMaxSize().background(
@@ -221,7 +233,7 @@ fun MainMenu(c: GameController) {
         )
     ) {
         Row(
-            Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp),
+            Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp).entrance(shown, 2, fromTop = true),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -253,12 +265,12 @@ fun MainMenu(c: GameController) {
                 .widthIn(max = 430.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Center,
         ) {
-            GameTitleEmblem()
+            GameTitleEmblem(Modifier.entrance(shown, 0))
             Spacer(Modifier.height(12.dp))
-            CampaignHeroButton(stars, Levels.all.size * 3, currentLevel) { c.enterCampaign() }
+            Box(Modifier.entrance(shown, 1)) { CampaignHeroButton(stars, Levels.all.size * 3, currentLevel) { c.enterCampaign() } }
 
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.entrance(shown, 2), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 HomeAction(
                     "Offline Evolution", R.drawable.ic_build_house, Face.Purple, Modifier.weight(1.25f),
                     subtitle = if (c.hasSave) "Continue · ${c.hud.era.shortLabel}" else "Found a realm",
@@ -270,13 +282,13 @@ fun MainMenu(c: GameController) {
                 }
             }
             Spacer(Modifier.height(7.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.entrance(shown, 3), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 HomeAction("Play with Friends", R.drawable.ic_unit_knight, Face.Blue, Modifier.weight(1.25f), subtitle = "Co-op, Race & Realm") {
                     c.hud.overlay = Overlay.MULTIPLAYER
                 }
             }
             Spacer(Modifier.height(7.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.entrance(shown, 4), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 HomeAction(
                     "Daily & Weekly", R.drawable.ic_enemy_warlord, Face.Panel, Modifier.weight(1.25f),
                     subtitle = if (playedToday) "Daily done · Gauntlet open" else "Daily · Weekly Gauntlet",

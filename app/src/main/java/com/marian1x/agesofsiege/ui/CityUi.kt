@@ -88,7 +88,7 @@ internal fun CityGateDialog(c: GameController) {
             if (worlds != null) {
                 if (problem != null) Spacer(Modifier.height(8.dp))
                 if (worlds.isEmpty()) GameText("No server is open at the moment. Please come back later.", color = GoldLight, fontSize = 14.sp)
-                for (w in worlds) WorldRow(play, w)
+                for (w in worlds) WorldRow(c, play, w)
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,7 +101,7 @@ internal fun CityGateDialog(c: GameController) {
 
 /** One online world: what it is like, and the way in. */
 @Composable
-private fun WorldRow(play: CityPlay, w: WorldInfo) {
+private fun WorldRow(c: GameController, play: CityPlay, w: WorldInfo) {
     val now = play.nowMs
     val ended = w.phase == WorldPhase.ENDED
     val mine = w.myKeep > 0 && !ended
@@ -134,7 +134,7 @@ private fun WorldRow(play: CityPlay, w: WorldInfo) {
         }
         if (play.canEnter(w)) {
             Spacer(Modifier.width(10.dp))
-            MenuButton(if (ended) "WATCH THE END" else if (mine) "ENTER" else "JOIN", primary = !ended) { play.enter(w) }
+            MenuButton(if (ended) "WATCH THE END" else if (mine) "ENTER" else "JOIN", primary = !ended) { c.visitWorld(w) }
         }
     }
 }

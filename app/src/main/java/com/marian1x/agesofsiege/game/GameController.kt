@@ -151,8 +151,14 @@ data class WaveBannerNotice(val id: Long, val title: String, val subtitle: Strin
 /** A big animated shout in the middle of the battlefield (multi-kills, Treasure Wagons). */
 data class Callout(val id: Long, val title: String, val subtitle: String, val color: Long, val level: Int = 0)
 
-/** Castle gates that close over the screen while the scene changes (battle start, back to the map). */
-data class Curtain(val id: Long, val title: String, val subtitle: String, val accent: Long)
+/** What covers the screen while the scene changes: castle gates on the way into a battle or a city, clouds on the way up and out. */
+enum class CurtainStyle { GATES, CLOUDS }
+
+/** [shut]: the scene has already changed, so the cover is there at once and only opens. */
+data class Curtain(
+    val id: Long, val title: String, val subtitle: String, val accent: Long,
+    val style: CurtainStyle = CurtainStyle.GATES, val shut: Boolean = false,
+)
 
 /**
  * Campaign map after a win: the won banner stamps its new stars, the road to the newly opened battle draws
@@ -299,6 +305,10 @@ class HudState {
     var spoils by mutableStateOf<Map<com.marian1x.agesofsiege.core.Boon, Int>>(emptyMap())
     /** Multi-kill or treasure shout (auto-dismissed by the UI). */
     var callout by mutableStateOf<Callout?>(null)
+    /** The gates stay shut until the server has answered (at most a few seconds). */
+    var curtainHold by mutableStateOf(false)
+    /** The gates have started to open: the scene behind them may begin its own entrance. */
+    var curtainOpening by mutableStateOf(false)
     /** Scene-change gates (null when the screen is open). */
     var curtain by mutableStateOf<Curtain?>(null)
     /** Campaign map progress animation (null when idle). */
@@ -715,15 +725,41 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     /** Closes the gates, runs [action] behind them (the heavy scene swap), then opens on the new scene. */
-    fun withCurtain(title: String, subtitle: String, accent: Long = 0xFFFFD34D, action: () -> Unit) {
+    fun withCurtain(title: String, subtitle: String, accent: Long = 0xFFFFD34D, hold: Boolean = false, action: () -> Unit) =
+        cover(Curtain(curtainId++, title, subtitle, accent), hold, action)
+
+    /** Clouds drift over the screen, [action] changes the scene behind them, and they part again. */
+    private fun withClouds(action: () -> Unit) {
+        // A second tap while the clouds are still moving changes nothing.
+        if (hud.curtain == null) cover(Curtain(curtainId++, "", "", 0xFFFFFFFF, CurtainStyle.CLOUDS), false, action)
+    }
+
+    private fun cover(curtain: Curtain, hold: Boolean, action: () -> Unit) {
         if (hud.curtain != null || curtainAction != null) {
             action()
             return
         }
         curtainAction = action
         curtainSince = System.nanoTime()
-        hud.curtain = Curtain(curtainId++, title, subtitle, accent)
-        audio.play("whoosh", 0.45f, rate = 0.75f, minGapMs = 0)
+        hud.curtainHold = hold
+        hud.curtainOpening = false
+        hud.curtain = curtain
+        audio.play("whoosh", 0.45f, rate = if (curtain.style == CurtainStyle.GATES) 0.75f else 1f, minGapMs = 0)
+    }
+
+    /** The server has changed the scene: waiting gates may open now; without any, they open on the new scene. */
+    private fun arrive(title: String, subtitle: String, accent: Long = 0xFFFFD34D, style: CurtainStyle = CurtainStyle.GATES) {
+        releaseCurtain()
+        if (hud.curtain != null) return
+        curtainSince = System.nanoTime()
+        hud.curtainOpening = false
+        hud.curtain = Curtain(curtainId++, title, subtitle, accent, style, shut = true)
+        if (style == CurtainStyle.GATES) audio.play("wall", 0.45f, rate = 0.8f, minGapMs = 0)
+    }
+
+    /** The answer the gates were waiting for is here. */
+    internal fun releaseCurtain() {
+        hud.curtainHold = false
     }
 
     /** The UI reports the gates are shut: swap the scene now. */
@@ -731,8 +767,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (hud.curtain?.id != id) return
         val action = curtainAction ?: return
         curtainAction = null
-        audio.play("wall", 0.45f, rate = 0.8f, minGapMs = 0)
-        audio.haptic(20, 90)
+        if (hud.curtain?.style == CurtainStyle.GATES) {
+            audio.play("wall", 0.45f, rate = 0.8f, minGapMs = 0)
+            audio.haptic(20, 90)
+        }
         action()
     }
 
@@ -1285,9 +1323,20 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         r3d.camTargetX = 14f
         r3d.camTargetZ = 8.6f
         audio.play("bong", 0.5f)
+        arrive(city?.worldName.orEmpty().ifBlank { "Online City" }, state.era.label, 0xFF000000L or state.era.accentRgb.toLong())
+    }
+
+    /** Through the gates into an online world; they stay shut until the server has shown the city. */
+    fun visitWorld(w: com.marian1x.agesofsiege.core.WorldInfo) {
+        if (city?.canEnter(w) != true || hud.curtain != null) return
+        withCurtain(w.name, if (w.myKeep > 0) "Your Keep: level ${w.myKeep}" else "A new city", hold = true) { city?.enter(w) ?: releaseCurtain() }
     }
 
     fun leaveCity() {
+        if (showingCity) withClouds(::leaveCityNow) else leaveCityNow()
+    }
+
+    private fun leaveCityNow() {
         city = null
         closeParty()
         hud.overlay = Overlay.NONE
@@ -1309,6 +1358,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     internal fun cityLost() {
         closeCityView()
         hud.overlay = Overlay.CITY_GATE
+        arrive("", "", style = CurtainStyle.CLOUDS)
     }
 
     /** The season of an online world is over: the Ark leaves from the city of the [winner]. */
@@ -1396,11 +1446,13 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** The attacker stands before another city: the whole scene changes to it. */
     internal fun citySiegeOpened(siege: com.marian1x.agesofsiege.core.CitySiege) {
         travelTo(siege.fort, foe = true)
+        arrive("Siege of ${siege.name}", siege.fort.era.label, 0xFFFFA18F)
         audio.play("warhorn", 0.8f, minGapMs = 0)
     }
 
     internal fun citySiegeClosed(own: com.marian1x.agesofsiege.core.CityState, result: com.marian1x.agesofsiege.core.SiegeEntry?) {
         travelTo(own)
+        arrive("Home again", if (result == null) "" else if (result.won) "Victory over ${result.name}" else "${result.name} held out")
         if (result != null) audio.play(if (result.won) "victory" else "defeat", 0.8f, minGapMs = 0)
     }
 
@@ -1435,8 +1487,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun attackCity(ref: String, revenge: Boolean) {
-        val r = city?.openSiege(ref, revenge) ?: return
-        if (r is CommandResult.Rejected) cityRefused(r.reason)
+        if (hud.curtain != null || city == null) return
+        withCurtain("The army marches", "To the walls of another ruler", 0xFFFFA18F, hold = true) {
+            val r = city?.openSiege(ref, revenge)
+            if (r !is CommandResult.Ok) releaseCurtain()
+            if (r is CommandResult.Rejected) cityRefused(r.reason)
+        }
     }
 
     fun marchToSiege(unitId: String, count: Int) {
@@ -1453,7 +1509,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun leaveSiege() {
         hud.overlay = Overlay.NONE
-        city?.endSiege()
+        withCurtain("The way home", "The army returns", hold = true) { city?.endSiege() ?: releaseCurtain() }
     }
 
     // ------------------------------------------------------------ jewels, artifacts and skins
@@ -1875,6 +1931,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             leaveBattle()
             return
         }
+        withClouds(::leaveMatchNow)
+    }
+
+    private fun leaveMatchNow() {
         mp?.close()
         mp = null
         clearVisuals()
@@ -1982,6 +2042,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** Starts a brand-new campaign (also used by Restart). */
     fun newGame(settings: CampaignSettings) {
+        if (hud.curtain == null) withCurtain("A new realm", "${settings.tempo.label} · ${settings.difficulty.label}") { newGameNow(settings) }
+    }
+
+    private fun newGameNow(settings: CampaignSettings) {
         clearVisuals()
         campaign = Campaign(System.currentTimeMillis() and 0xffffff, settings)
         buildWorld()
@@ -1999,6 +2063,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun continueGame() {
+        val era = campaign.evolution.era
+        if (hud.curtain == null) withCurtain("Your realm", era.label, 0xFF000000L or era.accentRgb.toLong(), action = ::continueGameNow)
+    }
+
+    private fun continueGameNow() {
         hud.overlay = Overlay.NONE
         hud.screen = Screen.GAME
         if (battle == null) buildWorld()
@@ -2169,7 +2238,11 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun embarkNextGalaxy() {
-        if (!campaign.evolution.arkLaunched) return
+        if (!campaign.evolution.arkLaunched || hud.curtain != null) return
+        withCurtain("Galaxy ${roman(campaign.evolution.galaxy + 1)}", "A new world awaits", 0xFFF0ABFC, action = ::embarkNow)
+    }
+
+    private fun embarkNow() {
         clearVisuals()
         campaign = campaign.createNextGalaxy()
         buildWorld()
@@ -2187,7 +2260,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         refreshHud()
     }
 
-    fun toMainMenu() {
+    fun toMainMenu() = withClouds {
         save()
         hud.overlay = Overlay.NONE
         hud.screen = Screen.MENU
@@ -4409,15 +4482,21 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** Rise from the base to the 3D realm. */
     fun openRealm() {
-        if (city != null) return
+        if (city != null || hud.curtain != null) return
         hud.overlay = Overlay.NONE
-        hud.screen = Screen.WORLD
+        cam.depart(up = true)
+        withClouds { hud.screen = Screen.WORLD }
     }
 
     /** Drop back down into the base. */
     fun openBase() {
-        hud.screen = Screen.GAME
+        if (hud.curtain != null) return
+        cam.depart(up = false)
+        withClouds { hud.screen = Screen.GAME }
     }
+
+    /** The 3D world is on the screen; until then the loading picture covers it. */
+    val sceneReady: Boolean get() = r3d.ready
 
     /** Moves the realm camera to a cell (e.g. a report or a landmark). */
     fun focusRealmCell(x: Int, y: Int) = cam.focusRealmCell(x, y)

@@ -26,6 +26,8 @@ internal class CameraController(private val r3d: Renderer3D) {
     /** Distance the camera is easing toward (rising into the realm / dropping into the base). */
     var zoomTo: Float? = null
     private var zoomOverscroll = 0f
+    /** Distance to come back to while the camera leaves a view (see [depart]). */
+    private var leftDist: Float? = null
 
     // Camera feel: yaw chosen by the player, pan velocity for a short glide after the finger lifts.
     var gameYaw by mutableFloatStateOf(0f)
@@ -201,6 +203,13 @@ internal class CameraController(private val r3d: Renderer3D) {
         glide(game, dt)
     }
 
+    /** The camera begins its climb to the realm, or its dive toward the base, before the clouds close. */
+    fun depart(up: Boolean) {
+        if (up == r3d.showingRealm) return
+        leftDist = zoomTo ?: r3d.camDistance
+        zoomTo = if (up) MAX_ZOOM else RealmView.MIN_DIST
+    }
+
     fun syncView(screen: Screen, campaign: Campaign, realmSel: Pair<Int, Int>?) {
         if (screen != Screen.MENU) leaveMenu()
         val wantRealm = screen == Screen.WORLD || screen == Screen.CAMPAIGN
@@ -208,7 +217,8 @@ internal class CameraController(private val r3d: Renderer3D) {
         val from = if (r3d.showingRealm) realmRig else baseRig
         from.x = r3d.camTargetX
         from.z = r3d.camTargetZ
-        from.dist = zoomTo ?: r3d.camDistance
+        from.dist = leftDist ?: zoomTo ?: r3d.camDistance
+        leftDist = null
         from.yaw = gameYaw
         r3d.showRealm(wantRealm)
         panVelX = 0f

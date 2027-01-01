@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -16,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -49,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +72,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -75,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -109,6 +115,7 @@ fun GameScreen(c: GameController) {
     val hud = c.hud
     BackHandler(enabled = hud.screen != Screen.MENU || hud.overlay != Overlay.NONE) {
         when {
+            hud.curtain != null -> Unit // the scene is changing
             hud.overlay == Overlay.ARMORY -> c.closeArmory()
             hud.overlay == Overlay.CARDS -> c.collectCards()
             hud.overlay == Overlay.LOADOUT -> c.closeLoadout()
@@ -129,13 +136,24 @@ fun GameScreen(c: GameController) {
     }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { c.r3d.surfaceView }, modifier = Modifier.fillMaxSize())
-        c.launch?.let {
-            ArkLaunchScreen(c, it)
-            return@Box
-        }
+        val show = c.launch
+        if (show != null) ArkLaunchScreen(c, show) else Scenes(c)
+        SceneCurtain(c)
+    }
+}
+
+/** The screen of the moment with its dialogs and messages. */
+@Composable
+private fun Scenes(c: GameController) {
+    val hud = c.hud
+    Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = hud.screen,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+            transitionSpec = {
+                val inward = initialState == Screen.MENU
+                (fadeIn(tween(260, delayMillis = 60)) + scaleIn(tween(320), initialScale = if (inward) 0.96f else 1.04f)) togetherWith
+                    (fadeOut(tween(180)) + scaleOut(tween(220), targetScale = if (inward) 1.06f else 0.96f))
+            },
             label = "screenTransition",
         ) { screen ->
             when (screen) {
@@ -164,54 +182,52 @@ fun GameScreen(c: GameController) {
                 Screen.CAMPAIGN -> CampaignMapScreen(c)
             }
         }
-        when (hud.overlay) {
-            Overlay.PAUSE -> c.city?.let { CityMenu(c, it) } ?: PauseMenu(c)
-            Overlay.SETTINGS -> SettingsPanel(c)
-            Overlay.NEW_GAME -> NewGamePanel(c)
-            Overlay.CONFIRM_RESTART -> ConfirmRestart(c)
-            Overlay.ARMY -> ArmyPanel(c)
-            Overlay.MULTIPLAYER -> MultiplayerPanel(c)
-            Overlay.SPECIALIZATION -> hud.selected?.let { SpecializationDialog(c, it) }
-            Overlay.BRIEFING -> hud.briefing?.let { BriefingDialog(c, it) }
-            Overlay.RESULTS -> hud.summary?.let { ResultsDialog(c, it) }
-            Overlay.PERKS -> PerksDialog(c)
-            Overlay.QUESTS -> QuestsDialog(c)
-            Overlay.DAILY -> DailyDialog(c)
-            Overlay.LEADERBOARD -> LeaderboardDialog(c)
-            Overlay.BESTIARY -> BestiaryDialog(hud.bestiaryEnemyId ?: "raider") { hud.overlay = Overlay.NONE }
-            Overlay.EVOLUTION -> EvolutionDialog(c)
-            Overlay.ARMORY -> ArmoryDialog(c)
-            Overlay.CARDS -> CardReveal(c)
-            Overlay.LOADOUT -> LoadoutDialog(c)
-            Overlay.CITY_GATE -> CityGateDialog(c)
-            Overlay.CITY_KEEP -> CityKeepDialog(c)
-            Overlay.CITY_SIEGES -> CitySiegesDialog(c)
-            Overlay.CITY_TREASURY -> TreasuryDialog(c)
-            Overlay.CITY_MARKET -> MarketDialog(c)
-            Overlay.CITY_SEASON -> SeasonDialog(c)
-            Overlay.NONE -> Unit
-        }
-        if (hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro) {
-            SpoilsDialog(c)
-        }
-        c.city?.let { play ->
-            if (hud.screen == Screen.GAME) {
-                CitySettling(play)
-                play.forged?.let { ForgedDialog(play, it) }
-                play.report?.let { if (hud.overlay == Overlay.NONE) CityReportDialog(play, it) }
-                if (hud.overlay == Overlay.NONE && play.calm && play.report == null) {
-                    val result = play.siegeReport
-                    if (result != null) SiegeReportDialog(play, result) else if (play.assaults.isNotEmpty()) AssaultsDialog(c, play)
-                }
+        DialogHost(hud.overlay.takeIf { it != Overlay.NONE }) { overlay ->
+            when (overlay) {
+                Overlay.PAUSE -> c.city?.let { CityMenu(c, it) } ?: PauseMenu(c)
+                Overlay.SETTINGS -> SettingsPanel(c)
+                Overlay.NEW_GAME -> NewGamePanel(c)
+                Overlay.CONFIRM_RESTART -> ConfirmRestart(c)
+                Overlay.ARMY -> ArmyPanel(c)
+                Overlay.MULTIPLAYER -> MultiplayerPanel(c)
+                Overlay.SPECIALIZATION -> held(hud.selected)?.let { SpecializationDialog(c, it) }
+                Overlay.BRIEFING -> held(hud.briefing)?.let { BriefingDialog(c, it) }
+                Overlay.RESULTS -> held(hud.summary)?.let { ResultsDialog(c, it) }
+                Overlay.PERKS -> PerksDialog(c)
+                Overlay.QUESTS -> QuestsDialog(c)
+                Overlay.DAILY -> DailyDialog(c)
+                Overlay.LEADERBOARD -> LeaderboardDialog(c)
+                Overlay.BESTIARY -> BestiaryDialog(hud.bestiaryEnemyId ?: "raider") { hud.overlay = Overlay.NONE }
+                Overlay.EVOLUTION -> EvolutionDialog(c)
+                Overlay.ARMORY -> ArmoryDialog(c)
+                Overlay.CARDS -> CardReveal(c)
+                Overlay.LOADOUT -> LoadoutDialog(c)
+                Overlay.CITY_GATE -> CityGateDialog(c)
+                Overlay.CITY_KEEP -> CityKeepDialog(c)
+                Overlay.CITY_SIEGES -> CitySiegesDialog(c)
+                Overlay.CITY_TREASURY -> TreasuryDialog(c)
+                Overlay.CITY_MARKET -> MarketDialog(c)
+                Overlay.CITY_SEASON -> SeasonDialog(c)
+                Overlay.NONE -> Unit
             }
         }
-        c.letters.firstOrNull()?.let { if (c.canReadLetters) LetterDialog(it) { c.letterRead(it) } }
+        val choosing = hud.screen == Screen.GAME && hud.overlay == Overlay.NONE && hud.spoilsOffer.isNotEmpty() && c.battle?.finished == false && !hud.intro
+        DialogHost(Unit.takeIf { choosing }) { if (hud.spoilsOffer.isNotEmpty()) SpoilsDialog(c) }
+        val play = c.city?.takeIf { hud.screen == Screen.GAME && hud.curtain == null }
+        if (play != null) CitySettling(play)
+        val calm = play != null && hud.overlay == Overlay.NONE && play.calm && play.report == null
+        DialogHost(play?.forged) { c.city?.let { city -> ForgedDialog(city, it) } }
+        DialogHost(play?.report?.takeIf { hud.overlay == Overlay.NONE }) { c.city?.let { city -> CityReportDialog(city, it) } }
+        DialogHost(play?.siegeReport?.takeIf { calm }) { c.city?.let { city -> SiegeReportDialog(city, it) } }
+        DialogHost(Unit.takeIf { calm && play?.siegeReport == null && play?.assaults?.isNotEmpty() == true }) {
+            c.city?.takeIf { it.assaults.isNotEmpty() }?.let { AssaultsDialog(c, it) }
+        }
+        DialogHost(c.letters.firstOrNull()?.takeIf { c.canReadLetters && hud.curtain == null }) { letter -> LetterDialog(letter) { c.letterRead(letter) } }
         if (hud.screen != Screen.MENU) {
             WaitingForFriend(c)
             if (hud.screen == Screen.GAME) CoopWaiting(c)
             Toasts(c)
         }
-        SceneCurtain(c)
     }
 }
 
@@ -220,19 +236,28 @@ fun GameScreen(c: GameController) {
 private fun Toasts(c: GameController) {
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 96.dp), contentAlignment = Alignment.TopCenter) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            for (t in c.hud.toasts) {
+            for (t in c.hud.toasts) key(t.id) {
+                val shown = remember { MutableTransitionState(false).apply { targetState = true } }
                 LaunchedEffect(t.id) {
                     delay(3.seconds)
+                    shown.targetState = false
+                    delay(260)
                     c.dismissToast(t)
                 }
-                Panel(accent = Color(t.color).copy(alpha = 0.7f), cornerRadius = 10.dp) {
-                    GameText(
-                        t.text,
-                        color = Color(t.color),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    )
+                AnimatedVisibility(
+                    shown,
+                    enter = fadeIn(tween(160)) + slideInVertically(spring(dampingRatio = 0.7f, stiffness = 600f)) { -it } + scaleIn(tween(160), initialScale = 0.85f),
+                    exit = fadeOut(tween(200)) + shrinkVertically(tween(240)) + scaleOut(tween(200), targetScale = 0.9f),
+                ) {
+                    Panel(accent = Color(t.color).copy(alpha = 0.7f), cornerRadius = 10.dp) {
+                        GameText(
+                            t.text,
+                            color = Color(t.color),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -515,7 +540,11 @@ private fun DrawScope.drawChevron(center: Offset, s: Float) {
 @Composable
 private fun Hud(c: GameController) {
     val hud = c.hud
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(6.dp)) {
+    // The wave banner stands in the middle, but makes room for the resources when their numbers grow long.
+    var hudWidth by remember { mutableIntStateOf(0) }
+    var chipsWidth by remember { mutableIntStateOf(0) }
+    var bannerWidth by remember { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(6.dp).onSizeChanged { hudWidth = it.width }) {
         if (hud.intro) {
             Panel(Modifier.align(Alignment.Center), accent = Gold, cornerRadius = 16.dp) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -535,7 +564,7 @@ private fun Hud(c: GameController) {
         }
         // Top-left resources.
         Column(Modifier.align(Alignment.TopStart)) {
-            if (hud.siege == null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (hud.siege == null) Row(Modifier.onSizeChanged { chipsWidth = it.width }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 ResourceChip(ResourceKind.GOLD, hud.gold, pulse = hud.goldPulse)
                 if (!hud.goldOnly) {
                     ResourceChip(ResourceKind.WOOD, hud.wood)
@@ -550,7 +579,11 @@ private fun Hud(c: GameController) {
         // Top-center compact wave banner + boss bar + FTUE tutorial prompt + wave start notice.
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
             val siege = hud.siege
-            if (c.city?.calm == true) CityBanner(c, Modifier.padding(start = 110.dp)) else if (siege != null) SiegeBanner(c, siege) else WaveBanner(c, Modifier)
+            if (c.city?.calm == true) CityBanner(c, Modifier.padding(start = 110.dp)) else if (siege != null) SiegeBanner(c, siege) else WaveBanner(
+                c,
+                Modifier.onSizeChanged { bannerWidth = it.width }
+                    .offset { IntOffset((chipsWidth + 6.dp.roundToPx() - (hudWidth - bannerWidth) / 2).coerceAtLeast(0), 0) },
+            )
             if (hud.spoils.isNotEmpty()) SpoilsStrip(hud.spoils, Modifier.padding(top = 3.dp).widthIn(max = 330.dp))
             BossBar(c, Modifier.padding(top = 4.dp))
             hud.tutorialStep?.let { step ->

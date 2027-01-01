@@ -8,19 +8,28 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.ui.GameScreen
+import com.marian1x.agesofsiege.ui.LoadingVeil
 import com.marian1x.agesofsiege.update.AppUpdater
 import com.marian1x.agesofsiege.update.UpdateCheckWorker
 
 class MainActivity : ComponentActivity() {
-    private lateinit var controller: GameController
+    /** Null while the loading picture is drawn for the first time: building the 3D world takes a moment. */
+    private var controller by mutableStateOf<GameController?>(null)
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional – only for update alerts */ }
@@ -29,14 +38,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         hideSystemBars()
-        controller = GameController(this)
         // Make sure nothing is lost if the update replaces the app while it is running.
-        AppUpdater.beforeInstall = { controller.save() }
+        AppUpdater.beforeInstall = { controller?.save() }
         UpdateCheckWorker.schedule(this)
         askForNotificationsOnce()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                GameScreen(controller)
+                LaunchedEffect(Unit) {
+                    repeat(3) { withFrameNanos { } }
+                    controller = GameController(this@MainActivity).also { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) it.start() }
+                }
+                Box {
+                    controller?.let { GameScreen(it) }
+                    LoadingVeil(ready = controller?.sceneReady == true)
+                }
             }
         }
     }
@@ -44,19 +59,19 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
-        controller.start()
+        controller?.start()
         AppUpdater.onResume(this)
     }
 
     override fun onPause() {
         // Time is paused while the app is in the background (offline = paused); progress is saved.
-        controller.stop()
+        controller?.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
         if (isFinishing) AppUpdater.beforeInstall = null
-        controller.destroy()
+        controller?.destroy()
         super.onDestroy()
     }
 
