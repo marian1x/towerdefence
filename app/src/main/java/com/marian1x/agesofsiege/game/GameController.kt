@@ -2307,7 +2307,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val towerTrim = s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0)
         val keepTrim = isKeep && s.level > 1 && worn == null && (!showingCity || game.keepArchers == 0)
         val detail = if (ring != null || hasEraDetail || skin != null || towerTrim || keepTrim) {
-            val detailMi = if (trim > 0 || (s.level >= 4 && !isKeep) || hasEraDetail) metalTowerMaterial else towerMaterial
+            val detailMi = if (!hasEraDetail && (trim > 0 || (s.level >= 4 && !isKeep))) metalTowerMaterial else towerMaterial
             meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra-$skin-$foeCity", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
                     if (s.towerDef.trap) TowerArt.trapDetail(this, s.level, s.specialization, trim)
@@ -2331,7 +2331,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (keepTrim) {
                     for (x in listOf(-0.88f, 0.88f)) for (z in listOf(-0.88f, 0.88f)) push {
                         translate(x, 0f, z)
-                        prism(6, 0.17f, 0.13f, 0.04f, 0.48f + 0.22f * s.level.coerceAtMost(5), Palette.STONE, skin?.color ?: if (foeCity) FOE_COLOR else visualEra.accentRgb)
+                        KeepArt.turret(this, 0.4f + 0.18f * s.level.coerceAtMost(5), 0xB4B2AE, skin?.color ?: if (foeCity) FOE_COLOR else visualEra.accentRgb, 0.19f)
                     }
                 }
                 if (ring != null) ring(0.46f, 0.53f, 0.035f, 24, ring)

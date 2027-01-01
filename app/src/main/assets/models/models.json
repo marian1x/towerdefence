@@ -52,10 +52,10 @@
   "height": 1.88
  },
  "barracks_1": {
-  "height": 0.8
+  "height": 0.801
  },
  "barracks_2": {
-  "height": 1.0
+  "height": 1.001
  },
  "barracks_3": {
   "height": 1.419
@@ -149,13 +149,13 @@
   "height": 1.48
  },
  "house_1": {
-  "height": 0.77
+  "height": 0.795
  },
  "house_2": {
-  "height": 1.07
+  "height": 1.146
  },
  "house_3": {
-  "height": 1.299
+  "height": 1.136
  },
  "keep": {
   "height": 2.719
@@ -174,10 +174,10 @@
   "height": 1.0
  },
  "lumber_1": {
-  "height": 0.71
+  "height": 0.711
  },
  "lumber_2": {
-  "height": 0.71
+  "height": 0.711
  },
  "lumber_3": {
   "height": 0.989
@@ -231,16 +231,16 @@
   "height": 1.0
  },
  "realm_cache": {
-  "height": 0.389
+  "height": 0.43
  },
  "realm_camp": {
-  "height": 0.296
+  "height": 0.495
  },
  "realm_rival_castle": {
   "height": 2.719
  },
  "realm_ruins": {
-  "height": 0.55
+  "height": 0.542
  },
  "repeater_1": {
   "headY": 0.414,

@@ -39,11 +39,13 @@ def rim(k, r, y, h, level, n=8):
 
 def planks(k, r, y, n=5):
     """Wooden deck: round floor with plank seams."""
-    k.lathe([(r, y - 0.03), (r, y)], WOOD_L, n=24)
-    for i in range(1, n):
-        x = -r + 2 * r * i / n
-        half = math.sqrt(max(r * r - x * x, 0)) - 0.01
-        k.box(x - 0.004, y - 0.01, -half, x + 0.004, y + 0.002, half, WOOD_D, bevel=0.001)
+    n += 3
+    for i in range(n):
+        x0, x1 = -r + 2 * r * i / n + 0.004, -r + 2 * r * (i + 1) / n - 0.004
+        z0, z1 = (math.sqrt(max(r * r - x * x, 0.0004)) - 0.006 for x in (x0, x1))
+        yy = y + k.rnd.uniform(0.001, 0.005)
+        k.faces([(x0, yy, z0), (x1, yy, z1), (x1, yy, -z1), (x0, yy, -z0)], [[0, 1, 2, 3]], [lin(k.rnd.choice((WOOD_L, 0xB98A54, 0xC39058, 0xA67A48))) * k.rnd.uniform(0.85, 1.1)])
+    k.lathe([(r, y - 0.028), (r, y - 0.001)], WOOD_D, n=24)
 
 
 def archer(level):
@@ -88,7 +90,7 @@ def ballista(level):
     for sx in (-1, 1):
         for sz in (-1, 1):
             with k.at(sx * 0.32, 0, sz * 0.32, yaw=45 * sx * sz):
-                k.box(-0.085, 0.06, -0.085, 0.085, y - 0.06, 0.085, STONE, top=0.86, bevel=0.022)
+                k.pier(-0.078, 0.06, -0.078, 0.078, y - 0.09, 0.078, STONE, size=0.11)
                 k.box(-0.095, 0.05, -0.095, 0.095, 0.15, 0.095, STONE_L, bevel=0.02)
     for i in range(4):
         with k.at(yaw=i * 90):
@@ -100,11 +102,11 @@ def ballista(level):
                 k.hull([(px, 0.13 + (y - 0.29) / 2 + py, pz) for px, py in ((0, 0.07), (0.06, 0), (0, -0.07), (-0.06, 0)) for pz in (0.38, 0.4)], GOLD, mat=GLOSS)
     # Wide timber deck on beams.
     k.slab(0.44, 0.12, y - 0.1, y - 0.035, WOOD_D)
-    k.slab(0.46, 0.12, y - 0.035, y, WOOD_L)
-    for i in range(1, 7):
-        x = -0.46 + 0.92 * i / 7
-        z = 0.455 if abs(x) < 0.33 else 0.36
-        k.box(x - 0.005, y - 0.01, -z, x + 0.005, y + 0.003, z, WOOD_D, bevel=0.001)
+    k.slab(0.46, 0.12, y - 0.035, y, WOOD_D)
+    for i in range(9):
+        x0, x1 = -0.455 + 0.91 * i / 9 + 0.004, -0.455 + 0.91 * (i + 1) / 9 - 0.004
+        z = 0.45 if max(abs(x0), abs(x1)) < 0.35 else 0.35
+        k.faces([(x0, y + 0.003, z), (x1, y + 0.003, z), (x1, y + 0.003, -z), (x0, y + 0.003, -z)], [[0, 1, 2, 3]], [lin(k.rnd.choice((WOOD_L, 0xB98A54, 0xC39058, 0xA67A48))) * k.rnd.uniform(0.85, 1.1)])
     for sx in (-1, 1):
         for sz in (-1, 1):
             with k.at(sx * 0.35, y - 0.02, sz * 0.35, yaw=45):
@@ -129,7 +131,9 @@ def catapult(level):
     for i in range(n):
         with k.at(yaw=i * 45):
             blue = i % 2 == 0
-            k.box(-0.13, 0.09, 0.36, 0.13, y - 0.08, 0.435 - 0.02, BLUE if blue else STONE_L, bevel=0.018, top=0.96)
+            if blue:
+                k.box(-0.13, 0.09, 0.36, 0.13, y - 0.08, 0.415, BLUE, bevel=0.012, top=0.96)
+            k.wall(-0.15, 0.09, 0.15, y - 0.08, 0.402, STONE, size=0.11)
             if blue and level >= 2:
                 k.ball(0.03, GOLD, 0, (0.09 + y - 0.08) / 2, 0.415, n=8)
         with k.at(yaw=i * 45 + 22.5):
@@ -214,7 +218,8 @@ def frost(level):
     y = (0.42, 0.54, 0.66)[level - 1]
     plinth(k)
     k.lathe([(0.36, 0.05), (0.27, 0.2), (0.25, y - 0.12), (0.36, y - 0.02), (0.37, y + 0.02)], STONE, n=24)
-    k.lathe([(0.262, y - 0.17), (0.275, y - 0.13)], GOLD, n=24, mat=GLOSS)
+    k.bricks(0.268, 0.2, y - 0.14, color=STONE, taper=0.014)
+    k.lathe([(0.276, y - 0.17), (0.289, y - 0.13)], GOLD, n=24, mat=GLOSS)
     k.sector_ring(0.28, 0.385, y, y + 0.05, BLUE)
     # Claws holding the crystal.
     for i in range(4):
@@ -242,7 +247,8 @@ def brazier(level):
     y = (0.42, 0.52, 0.64)[level - 1]
     plinth(k)
     k.lathe([(0.35, 0.05), (0.24, 0.18), (0.21, y - 0.16), (0.27, y - 0.1)], STONE, n=20)
-    k.lathe([(0.235, y - 0.2), (0.25, y - 0.16)], GOLD, n=20, mat=GLOSS)
+    k.bricks(0.238, 0.18, y - 0.17, color=STONE, taper=0.022)
+    k.lathe([(0.24, y - 0.2), (0.258, y - 0.16)], GOLD, n=20, mat=GLOSS)
     for i in range(4):
         with k.at(yaw=i * 90 + 45):
             k.beam((0, 0.08, 0.38), (0, y - 0.02, 0.3), 0.085, BLUE, bevel=0.02)
@@ -277,7 +283,10 @@ def repeater(level):
     for i in range(n):
         with k.at(yaw=i * 60):
             z = 0.36
-            k.box(-0.14, 0.12, 0.27, 0.14, y - 0.11, z - 0.005, BLUE if i % 2 == 0 else STONE_L, bevel=0.02, top=0.88)
+            if i % 2 == 0:
+                k.box(-0.14, 0.12, 0.27, 0.14, y - 0.11, z - 0.005, BLUE, bevel=0.012, top=0.88)
+            else:
+                k.pier(-0.13, 0.1, 0.24, 0.13, y - 0.11, z - 0.01, STONE_L)
             if i % 2 == 0:
                 for dy in (0.0, 0.08):
                     if 0.17 + dy < y - 0.16:
@@ -363,35 +372,36 @@ def keep():
     for i in range(4):
         with k.at(yaw=i * 90):
             k.box(-0.6, y0, 0.6, 0.6, 0.62, 0.78, SAND, bevel=0.02)
-            k.box(-0.6, 0.56, 0.585, 0.6, 0.62, 0.805, STONE_L, bevel=0.018)
+            k.box(-0.6, 0.56, 0.585, 0.6, 0.62, 0.805, STONE_L, bevel=0.012)
+            k.paving(-0.5, 0.59, 0.5, 0.715, 0.62, STONE)
             for j in range(5):
                 x = -0.4 + j * 0.2
-                k.box(x - 0.06, 0.61, 0.715, x + 0.06, 0.74, 0.8, SAND_L, bevel=0.016)
-            for _ in range(7):
-                x, yy = k.rnd.uniform(-0.5, 0.4), k.rnd.uniform(y0 + 0.03, 0.48)
-                k.box(x, yy, 0.77, x + k.rnd.uniform(0.08, 0.13), yy + 0.05, 0.79, k.rnd.choice((SAND_D, SAND_L)), bevel=0.008)
+                k.battlement(x - 0.06, x + 0.06, 0.61, 0.72, 0.8, 0.13, SAND_L)
+            k.wall(-0.58, y0 + 0.01, 0.58, 0.555, 0.78, SAND, size=0.17, row=0.1, holes=[(-0.34, 0, 0.34, 1)] if i == 0 else [])
             if i:
-                k.cloth(-0.22, 0.55, 0.785, 0.16, 0.3)
-                k.cloth(0.22, 0.55, 0.785, 0.16, 0.3)
+                k.cloth(-0.22, 0.55, 0.8, 0.16, 0.3)
+                k.cloth(0.22, 0.55, 0.8, 0.16, 0.3)
     # Corner towers under blue witch hats.
     for sx in (-1, 1):
         for sz in (-1, 1):
             with k.at(sx * 0.7, 0, sz * 0.7):
                 h = 0.98
                 k.lathe([(0.27, 0.08), (0.25, 0.24), (0.215, 0.3), (0.2, h - 0.14)], SAND, n=20, colors=[STONE_D, STONE_L, SAND])
-                k.bricks(0.212, 0.34, h - 0.2, 7, color=SAND, taper=0.01)
+                k.bricks(0.212, 0.34, h - 0.2, 7, color=SAND, taper=0.01, size=0.15)
                 k.lathe([(0.2, h - 0.16), (0.255, h - 0.06), (0.26, h + 0.03)], STONE_L, n=20, colors=[STONE_D, STONE_L])
                 k.lathe([(0.212, h - 0.2), (0.222, h - 0.165)], GOLD, n=20, mat=GLOSS)
                 k.cone_roof(0.3, h + 0.02, 0.5, BLUE, rows=5, n=20)
                 for a in (45, 135) if sz > 0 else (225, 315):
                     with k.at(yaw=90 - a):
-                        k.window(0, 0.55, 0.205, 0.05, 0.11, frame=STONE_D)
+                        k.window(0, 0.55, 0.226, 0.05, 0.11, frame=STONE_D)
     # Gatehouse.
     for sx in (-1, 1):
-        k.box(sx * 0.25 - 0.09, y0, 0.66, sx * 0.25 + 0.09, 0.82, 0.92, STONE_L, bevel=0.025, top=0.94)
+        k.pier(sx * 0.25 - 0.085, y0, 0.66, sx * 0.25 + 0.085, 0.82, 0.915, STONE_L)
         k.box(sx * 0.25 - 0.105, 0.8, 0.645, sx * 0.25 + 0.105, 0.86, 0.935, BLUE, bevel=0.018)
-        k.box(sx * 0.25 - 0.075, 0.86, 0.68, sx * 0.25 + 0.075, 0.92, 0.9, STONE_L, bevel=0.018)
-        k.ball(0.04, GOLD, sx * 0.25, 0.95, 0.79, n=10)
+        for z in (0.68, 0.84):
+            k.battlement(sx * 0.25 - 0.1, sx * 0.25 - 0.035, 0.85, z, z + 0.07, 0.085, STONE_L)
+            k.battlement(sx * 0.25 + 0.035, sx * 0.25 + 0.1, 0.85, z, z + 0.07, 0.085, STONE_L)
+        k.ball(0.036, GOLD, sx * 0.25, 0.9, 0.79, n=10)
     k.box(-0.2, 0.55, 0.66, 0.2, 0.74, 0.86, SAND_L, bevel=0.02)
     k.box(-0.21, 0.72, 0.65, 0.21, 0.76, 0.875, GOLD, bevel=0.012, mat=GLOSS)
     k.door(0.28, 0.38, 0.86, y=y0, frame=STONE_D)
@@ -401,24 +411,28 @@ def keep():
     for sx in (-1, 1):
         for sz in (-1, 1):
             with k.at(sx * 0.3, 0, sz * 0.3, yaw=45):
-                k.box(-0.075, 0.28, -0.075, 0.075, 1.24, 0.075, STONE_L, bevel=0.02, top=0.9)
+                k.pier(-0.07, 0.28, -0.07, 0.07, 1.2, 0.07, STONE_L, row=0.13, size=0.15)
     k.slab(0.40, 0.11, 1.16, 1.22, GOLD, bevel=0.012, mat=GLOSS)
     k.slab(0.46, 0.13, 1.22, 1.34, STONE_L, bevel=0.02)
     for i in range(4):
+        with k.at(yaw=i * 90, pitch=0):
+            k.wall(-0.22, 0.66, 0.22, 1.15, 0.383, SAND, size=0.14, row=0.08, holes=[(-0.19, 0.9, -0.07, 1.08), (0.07, 0.9, 0.19, 1.08)])
+            k.wall(-0.22, 0.31, 0.22, 0.66, 0.388, SAND, size=0.14, row=0.08)
         with k.at(yaw=i * 90):
             for x in (-0.24, 0, 0.24):
-                k.box(x - 0.07, 1.33, 0.375, x + 0.07, 1.46, 0.46, STONE_L, bevel=0.018)
-            k.window(-0.13, 0.92, 0.355, 0.07, 0.13, frame=STONE_D)
-            k.window(0.13, 0.92, 0.355, 0.07, 0.13, frame=STONE_D)
+                k.battlement(x - 0.07, x + 0.07, 1.33, 0.385, 0.46, 0.135, STONE_L)
+            k.window(-0.13, 0.92, 0.386, 0.07, 0.13, frame=STONE_D)
+            k.window(0.13, 0.92, 0.386, 0.07, 0.13, frame=STONE_D)
         with k.at(yaw=i * 90 + 45):
-            k.box(-0.06, 1.33, 0.44, 0.06, 1.48, 0.53, BLUE, bevel=0.018)
-    k.cloth(0, 0.87, 0.375, 0.26, 0.42)
+            k.battlement(-0.06, 0.06, 1.33, 0.45, 0.53, 0.15, STONE_L, cap=GOLD)
+    k.cloth(0, 0.87, 0.405, 0.26, 0.42)
     # Crowning drum and high blue spire.
-    k.lathe([(0.27, 1.32), (0.25, 1.62)], SAND, n=8, phase=math.pi / 8)
+    k.lathe([(0.27, 1.32), (0.25, 1.62)], SAND, n=20)
+    k.bricks(0.268, 1.33, 1.58, color=SAND, taper=0.018)
     k.lathe([(0.285, 1.58), (0.3, 1.64)], GOLD, n=8, mat=GLOSS, phase=math.pi / 8)
     for i in range(4):
         with k.at(yaw=i * 90):
-            k.window(0, 1.44, 0.232, 0.075, 0.12, frame=STONE_D)
+            k.window(0, 1.42, 0.272, 0.075, 0.12, frame=STONE_D)
     k.cone_roof(0.36, 1.64, 0.72, BLUE, rows=6, n=8, finial=True)
     k.flag(0, 2.3, 2.68, 0, w=0.34, h=0.2)
     return k, {}
@@ -464,75 +478,128 @@ def wall_block():
     k.box(-0.5, 0, -0.42, 0.5, 0.08, 0.42, STONE_D, bevel=0.02)
     k.box(-0.49, 0.06, -0.36, 0.49, 0.44, 0.36, STONE, bevel=0.02)
     k.box(-0.5, 0.41, -0.4, 0.5, 0.48, 0.4, STONE_L, bevel=0.02)
-    for _ in range(16):
-        side = k.rnd.choice((-1, 1))
-        x, y = k.rnd.uniform(-0.45, 0.3), k.rnd.uniform(0.1, 0.33)
-        z = 0.36 * side
-        k.box(x, y, min(z, z + side * 0.014), x + k.rnd.uniform(0.1, 0.16), y + 0.065, max(z, z + side * 0.014), k.rnd.choice((STONE_D, STONE_L)), bevel=0.006)
+    for side in (0, 180):
+        with k.at(yaw=side):
+            k.wall(-0.49, 0.08, 0.49, 0.41, 0.36, STONE, size=0.17, row=0.082)
     for x in (-0.33, 0, 0.33):
         for sz in (-1, 1):
-            k.box(x - 0.1, 0.47, sz * 0.315 - 0.075, x + 0.1, 0.62, sz * 0.315 + 0.075, STONE_L if x else BLUE, bevel=0.022)
-    k.box(-0.5, 0.475, -0.2, 0.5, 0.49, 0.2, STONE_D, bevel=0.004)
+            k.battlement(x - 0.1, x + 0.1, 0.47, sz * 0.32 - 0.07, sz * 0.32 + 0.07, 0.15, STONE_L)
+    k.paving(-0.5, -0.24, 0.5, 0.24, 0.481, STONE)
     return k, {}
 
 
 # ------------------------------------------------------------------ town
 
-def timber(k, w, d, y0, y1, posts=3):
-    """Half-timbering on all four walls."""
-    t = 0.035
-    for sz in (-1, 1):
-        for i in range(posts):
-            x = -w / 2 + w * i / (posts - 1)
-            k.box(x - t / 2, y0, sz * d / 2 - 0.014, x + t / 2, y1, sz * d / 2 + 0.014, WOOD_D, bevel=0.005)
-        k.box(-w / 2 - 0.012, y1 - t, sz * d / 2 - 0.016, w / 2 + 0.012, y1, sz * d / 2 + 0.016, WOOD_D, bevel=0.005)
-    for sx in (-1, 1):
-        for i in range(posts):
-            z = -d / 2 + d * i / (posts - 1)
-            k.box(sx * w / 2 - 0.014, y0, z - t / 2, sx * w / 2 + 0.014, y1, z + t / 2, WOOD_D, bevel=0.005)
-        k.box(sx * w / 2 - 0.016, y1 - t, -d / 2 - 0.012, sx * w / 2 + 0.016, y1, d / 2 + 0.012, WOOD_D, bevel=0.005)
+OAK = 0x6B4527
+
+
+def timber(k, w, d, y0, y1, posts=4):
+    """Half-timbering on all four walls: uneven posts, rails and braces."""
+    for i in range(4):
+        with k.at(yaw=i * 90):
+            a, z = (w / 2, d / 2) if i % 2 == 0 else (d / 2, w / 2)
+            j = lambda: k.rnd.uniform(-0.006, 0.006)
+            k.beam((-a - 0.016, y0 + 0.018, z + 0.002), (a + 0.016, y0 + 0.018 + j(), z + 0.002), 0.042, OAK, h=0.046, bevel=0.007)
+            k.beam((-a - 0.014, y1 - 0.016, z + 0.002), (a + 0.014, y1 - 0.016 + j(), z + 0.002), 0.038, OAK, h=0.04, bevel=0.007)
+            xs = [-a + 0.018 + (2 * a - 0.036) * p / (posts - 1) for p in range(posts)]
+            for x in xs:
+                k.beam((x + j(), y0 + 0.03, z), (x + j(), y1 - 0.03, z), 0.034, OAK, bevel=0.004, jitter=0.1)
+            for x0, x1 in ((xs[0], xs[1]), (xs[-1], xs[-2])):
+                s = 1 if x1 > x0 else -1
+                k.beam((x0 + s * 0.02, y0 + 0.045, z - 0.002), (x1 - s * 0.018, y1 - 0.045, z - 0.002), 0.026, OAK, bevel=0.004, jitter=0.1)
 
 
 def house(level):
     k = Kit(141 + level)
-    w, d = 0.6, 0.62
-    h1 = 0.34
-    k.box(-w / 2 - 0.03, 0, -d / 2 - 0.03, w / 2 + 0.03, 0.07, d / 2 + 0.03, STONE_D, bevel=0.015)
-    if level == 1:
-        k.box(-w / 2, 0.06, -d / 2, w / 2, h1, d / 2, PLASTER, bevel=0.008)
-        timber(k, w, d, 0.06, h1)
-        top = h1
-    else:
-        k.box(-w / 2 + 0.02, 0.06, -d / 2 + 0.02, w / 2 - 0.02, h1, d / 2 - 0.02, STONE, bevel=0.015)
-        for _ in range(12):
-            x, y = k.rnd.uniform(-0.26, 0.15), k.rnd.uniform(0.08, 0.27)
-            k.box(x, y, d / 2 - 0.02, x + 0.1, y + 0.05, d / 2 - 0.006, k.rnd.choice((STONE_D, STONE_L)), bevel=0.006)
-        top = h1 + 0.3
-        k.box(-w / 2 - 0.02, h1 - 0.02, -d / 2 - 0.02, w / 2 + 0.02, top, d / 2 + 0.02, PLASTER, bevel=0.008)
-        timber(k, w + 0.04, d + 0.04, h1 - 0.02, top)
-        for x in (-0.15, 0.15):
-            k.window(x, h1 + 0.09, d / 2 + 0.02, 0.09, 0.1)
-        for sx in (-1, 1):
-            with k.at(yaw=sx * 90):
-                k.window(0.0, h1 + 0.09, w / 2 + 0.02, 0.09, 0.1)
-    k.gable(w + 0.04, d + 0.02, top - 0.01, 0.34, TERRA)
-    k.door(0.15, 0.23, d / 2 - (0 if level == 1 else 0.02), y=0.05, x=-0.1)
-    k.window(0.15, 0.14, d / 2 - (0 if level == 1 else 0.015), 0.1, 0.09)
+    w, d = (0.54, 0.54) if level == 1 else (0.56, 0.58)
+    h1 = 0.30
+    door_x, win_x = -0.11, 0.14
+    k.box(-w / 2 - 0.02, 0, -d / 2 - 0.02, w / 2 + 0.02, 0.03, d / 2 + 0.02, STONE_D, bevel=0.01)
+    k.box(-w / 2, 0.02, -d / 2, w / 2, h1, d / 2, 0x7E786C, bevel=0.005)
+    grey = 0x9F998C
+    for i in range(4):
+        with k.at(yaw=i * 90):
+            a, z = (w / 2, d / 2) if i % 2 == 0 else (d / 2, w / 2)
+            front = i == 0
+            holes = [(door_x - 0.11, 0, door_x + 0.11, 0.28), (win_x - 0.075, 0.10, win_x + 0.075, 0.245)] if front else [(-0.075, 0.10, 0.075, 0.245)] if i != 2 else []
+            k.wall(-a + 0.05, 0.02, a - 0.05, h1, z, grey, size=0.1, row=0.056, holes=holes)
+            if front:
+                k.window(win_x, 0.12, z, 0.1, 0.1, frame=OAK)
+                k.door(0.15, 0.235, z, y=0.025, x=door_x, frame=0xB2AA98, color=0x8A5630)
+            elif i != 2:
+                k.window(0, 0.12, z, 0.1, 0.1, frame=OAK)
+    # Dressed corner stones.
     for sx in (-1, 1):
-        with k.at(yaw=sx * 90):
-            k.window(0.05, 0.14, w / 2 - (0 if level == 1 else 0.015), 0.1, 0.09)
-    k.window(0, top + 0.08, d / 2 + 0.01, 0.08, 0.08)
-    k.box(0.12, top + 0.1, -0.2, 0.23, top + 0.4, -0.09, STONE, bevel=0.012)
-    k.box(0.105, top + 0.38, -0.215, 0.245, top + 0.43, -0.075, STONE_D, bevel=0.012)
-    with k.at(0.36, 0, 0.26):
-        k.lathe([(0.05, 0), (0.065, 0.05), (0.05, 0.11)], WOOD, n=10)
-        k.ball(0.055, 0x5FA544, 0, 0.12, 0, mat=MATTE, n=8)
-    if level >= 3:
-        with k.at(-0.36, 0, -0.02):
-            k.box(-0.12, 0, -0.2, 0.1, 0.26, 0.2, PLASTER, bevel=0.008)
-            k.hull([(0.1, 0.44, z) for z in (-0.24, 0.24)] + [(-0.17, 0.25, z) for z in (-0.24, 0.24)] + [(0.1, 0.39, z) for z in (-0.24, 0.24)] + [(-0.17, 0.21, z) for z in (-0.24, 0.24)], TERRA)
-        k.cloth(0.02, h1 + 0.02, d / 2 + 0.04, 0.12, 0.2)
-        k.flag(0, top + 0.32, top + 0.62, 0.0, w=0.2, h=0.13)
+        for sz in (-1, 1):
+            for r in range(4):
+                a, b = (0.075, 0.05) if r % 2 else (0.05, 0.075)
+                y0 = 0.02 + (h1 - 0.02) * r / 4
+                xs, zs = sorted((sx * (w / 2 + 0.016), sx * (w / 2 - a))), sorted((sz * (d / 2 + 0.016), sz * (d / 2 - b)))
+                k.box(xs[0], y0 + 0.002, zs[0], xs[1], y0 + (h1 - 0.02) / 4 - 0.002, zs[1], k.stone(0xB2AA98), bevel=0.01)
+    top = h1
+    W, D = w, d
+    if level > 1:
+        j = 0.028
+        W, D = w + 2 * j, d + 2 * j
+        top = h1 + (0.27 if level == 2 else 0.29)
+        k.box(-W / 2, h1, -D / 2, W / 2, top, D / 2, PLASTER, bevel=0.004)
+        timber(k, W, D, h1, top)
+        for i in range(4):
+            with k.at(yaw=i * 90):
+                z = (D if i % 2 == 0 else W) / 2
+                for x in (-0.2, -0.07, 0.07, 0.2):
+                    k.box(x - 0.014, h1 - 0.03, z - 0.05, x + 0.014, h1 + 0.002, z + 0.012, WOOD_D, bevel=0.004)
+                k.window(0, h1 + 0.095, z + 0.004, 0.105, 0.11, frame=OAK)
+                if i != 2:
+                    k.shutters(0, h1 + 0.095, z + 0.006, 0.105, 0.11, BLUE)
+                if i == 0 or (level == 3 and i != 2):
+                    k.flowers(0, h1 + 0.076, z + 0.02, 0.13)
+    rise = 0.34 if level > 1 else 0.3
+    k.gable(W + 0.01, D, top - 0.005, rise, TERRA if level > 1 else STRAW, over=0.075)
+    # Timber in the gable ends.
+    for yaw in (0, 180):
+        with k.at(yaw=yaw):
+            z = D / 2 + 0.004
+            k.beam((0, top, z), (0, top + rise - 0.05, z), 0.032, OAK, bevel=0.006)
+            for sx in (-1, 1):
+                k.beam((sx * W * 0.3, top + 0.01, z - 0.002), (sx * 0.015, top + rise * 0.62, z - 0.002), 0.025, OAK, bevel=0.004)
+            if level == 1:
+                k.beam((-W / 2, top + 0.005, z), (W / 2, top + 0.005, z), 0.036, OAK, bevel=0.006)
+    # Field stone chimney with clay pots.
+    with k.at(0.15, top + 0.06, -0.13):
+        h = rise + 0.06
+        k.box(-0.05, 0, -0.05, 0.05, h, 0.05, 0x7E786C, bevel=0.004)
+        for i in range(4):
+            with k.at(yaw=i * 90):
+                k.wall(-0.05, 0, 0.05, h, 0.05, 0x9A8C78, size=0.055, row=0.055, out=0.009)
+        k.box(-0.068, h - 0.004, -0.068, 0.068, h + 0.022, 0.068, 0x8D867A, bevel=0.008)
+        for x in (-0.024, 0.024):
+            k.lathe([(0.02, h + 0.02), (0.016, h + 0.065), (0.02, h + 0.07), (0.012, h + 0.07), (0.011, h + 0.045), (0.0, h + 0.045)], 0xB4583A if level > 1 else 0x8D867A, n=8, dense=9) if abs(x) else None
+    # Doorstep, lantern, bench, barrels, firewood, ivy.
+    k.box(door_x - 0.1, 0, d / 2, door_x + 0.1, 0.024, d / 2 + 0.085, 0x9B958A, bevel=0.01)
+    lx = door_x + 0.125
+    k.beam((lx, 0.24, d / 2), (lx, 0.24, d / 2 + 0.055), 0.01, DARK)
+    k.box(lx - 0.014, 0.19, d / 2 + 0.036, lx + 0.014, 0.226, d / 2 + 0.064, 0xFFD27A, bevel=0.004, mat=GLOW)
+    k.hull([(lx + x, 0.226, d / 2 + 0.05 + z) for x in (-0.02, 0.02) for z in (-0.02, 0.02)] + [(lx, 0.245, d / 2 + 0.05)], DARK)
+    for x, z, s in ((-0.345, 0.2, 1.0), (-0.35, 0.085, 0.85))[:1 if level == 1 else 2]:
+        with k.at(x, 0, z, s=s):
+            k.lathe([(0.046, 0), (0.06, 0.05), (0.06, 0.075), (0.046, 0.125), (0.038, 0.118), (0.0, 0.118)], 0x80532F, n=10, dense=9)
+            for y in (0.022, 0.1):
+                k.lathe([(0.0565, y - 0.006), (0.0585, y + 0.006)], 0x44464E, n=10)
+    if level >= 2:
+        k.box(0.04, 0.062, d / 2 + 0.03, 0.26, 0.078, d / 2 + 0.085, 0x8A5C36, bevel=0.005)
+        for x in (0.06, 0.24):
+            k.box(x - 0.012, 0, d / 2 + 0.035, x + 0.012, 0.064, d / 2 + 0.08, 0x6A4428, bevel=0.004)
+        for i in range(3 if level == 3 else 2):
+            for q in range(4 - i):
+                with k.at(w / 2 + 0.075, 0.026 + i * 0.043, -0.13 + q * 0.05 + i * 0.025, roll=90):
+                    k.lathe([(0.0, -0.058), (0.022, -0.058), (0.024, -0.05)], 0xD8B07C, n=7, dense=9, colors=[0xD8B07C, 0x6E4A2C])
+                    k.lathe([(0.024, -0.05), (0.024, 0.05)], 0x6E4A2C, n=7, jitter=0.15)
+                    k.lathe([(0.024, 0.05), (0.022, 0.058), (0.0, 0.058)], 0xD8B07C, n=7, dense=9, colors=[0x6E4A2C, 0xD8B07C])
+        with k.at(yaw=-90):
+            k.ivy(0.17, 0.02, h1 - 0.04 if level == 2 else top - 0.1, w / 2 + 0.014, 0.05, -0.04)
+        k.ivy(-w / 2 + 0.03, 0.02, h1 - 0.03, d / 2 + 0.016, 0.02, -0.01)
+    k.tufts(w / 2 + 0.035, d / 2 + 0.035)
     return k, {}
 
 
@@ -617,12 +684,14 @@ def barracks(level):
     k.box(-w / 2 - 0.05, 0, -d / 2 - 0.05, w / 2 + 0.05, 0.08, d / 2 + 0.05, STONE_D, bevel=0.018)
     h = (0.42, 0.62, 0.68)[level - 1]
     k.box(-w / 2, 0.07, -d / 2, w / 2, h, d / 2, SAND, bevel=0.015)
-    for _ in range(14):
-        x, y = k.rnd.uniform(-0.32, 0.2), k.rnd.uniform(0.1, h - 0.1)
-        k.box(x, y, d / 2 - 0.004, x + 0.11, y + 0.05, d / 2 + 0.01, k.rnd.choice((SAND_D, SAND_L)), bevel=0.006)
+    for i in range(4):
+        with k.at(yaw=i * 90):
+            a, z = (w / 2, d / 2) if i % 2 == 0 else (d / 2, w / 2)
+            holes = [(-0.14, 0, 0.14, 0.4)] if i == 0 else [] if i == 2 else [(-0.2, 0.18, -0.08, 0.35), (0.08, 0.18, 0.2, 0.35)]
+            k.wall(-a + 0.055, 0.08, a - 0.055, h - 0.02, z, SAND, holes=holes)
     for sx in (-1, 1):
         for sz in (-1, 1):
-            k.box(sx * w / 2 - 0.06, 0.05, sz * d / 2 - 0.06, sx * w / 2 + 0.06, h + 0.02, sz * d / 2 + 0.06, STONE_L, bevel=0.018, top=0.92)
+            k.pier(sx * w / 2 - 0.055, 0.05, sz * d / 2 - 0.055, sx * w / 2 + 0.03, h - 0.045, sz * d / 2 + 0.03, STONE_L, size=0.09)
     k.gable(w, d, h - 0.01, 0.34, BLUE, over=0.08, gable_color=SAND_L)
     k.door(0.22, 0.3, d / 2 + 0.01, y=0.07, frame=STONE_L)
     for sx in (-1, 1):
@@ -649,6 +718,166 @@ def barracks(level):
     return k, {}
 
 
+# ------------------------------------------------------------------ landmarks of the world map
+
+def realm_camp():
+    """A goblin camp: hide tents on crossed poles, a stake fence, a totem and a fire."""
+    k = Kit(301)
+    hide, hide_d = 0x9A7448, 0x6E4E30
+
+    def tent(x, z, yaw, s, tone):
+        with k.at(x, 0, z, yaw=yaw, s=s):
+            n = 9
+            r, h = 0.25, 0.36
+            # Open towards +z: one panel is missing.
+            ring = [(math.cos(math.radians(90 + 24 + i * 312 / n)) * r * (1 + 0.06 * (i % 2)), 0.0, math.sin(math.radians(90 + 24 + i * 312 / n)) * r * (1 + 0.06 * (i % 2))) for i in range(n + 1)]
+            mid = [(a * 0.5, h * 0.48, b * 0.5) for a, _, b in ring]
+            top = [(a * 0.1, h, b * 0.1) for a, _, b in ring]
+            pts = ring + mid + top
+            fs, cs = [], []
+            for q in range(2):
+                for i in range(n):
+                    a = q * (n + 1) + i
+                    fs.append([a + 1, a, a + n + 1, a + n + 2])
+                    cs.append(lin(mix(tone, k.rnd.choice((hide_d, 0xC09A6A, tone)), 0.35)) * (1.05 if i % 2 else 0.85))
+            k.faces(pts, fs, cs)
+            k.faces(pts, [f[::-1] for f in fs], [c * 0.35 for c in cs])
+            for i in range(5):
+                a = math.radians(i * 72 + 20)
+                k.beam((math.cos(a) * r * 1.02, 0, math.sin(a) * r * 1.02), (-math.cos(a) * 0.045, h + 0.07, -math.sin(a) * 0.045), 0.016, WOOD_D, bevel=0)
+            k.box(-0.05, 0.12, r * 0.72, 0.05, 0.14, r * 0.74, 0xB8322A, bevel=0)
+    tent(-0.22, -0.16, 25, 1.0, hide)
+    tent(0.27, -0.2, -30, 0.85, 0x86603C)
+    tent(-0.31, 0.27, 100, 0.72, 0xA8804E)
+    # Sharpened stakes around the back.
+    for i in range(17):
+        a = math.radians(188 + i * 10.5)
+        x, z = math.cos(a) * 0.5, math.sin(a) * 0.5
+        h = k.rnd.uniform(0.17, 0.25)
+        with k.at(x, 0, z, roll=k.rnd.uniform(-7, 7), pitch=k.rnd.uniform(-7, 7)):
+            k.lathe([(0.021, 0), (0.019, h * 0.8), (0.0, h)], k.rnd.choice((WOOD, WOOD_D, 0x8A5E36)), n=6, dense=9)
+    # Fire with stones and a spit.
+    for i in range(7):
+        a = i * TAU / 7
+        k.rock(0.026, 0.08 + math.cos(a) * 0.075, 0.012, 0.16 + math.sin(a) * 0.075, seed=i)
+    for i in range(3):
+        with k.at(0.08, 0.02, 0.16, yaw=i * 60):
+            k.beam((-0.055, 0, 0), (0.055, 0.012, 0), 0.02, 0x3A2A20, bevel=0)
+    with k.at(0.08, 0.02, 0.16):
+        k.lathe([(0.0, 0), (0.038, 0.03), (0.022, 0.075), (0.0, 0.13)], FIRE, n=6, mat=GLOW, dense=9, colors=[0xD83A10, FIRE, FIRE_L])
+    for x in (-0.03, 0.19):
+        k.beam((x, 0, 0.16), (x, 0.15, 0.16), 0.014, WOOD_D, bevel=0)
+    k.beam((-0.05, 0.145, 0.16), (0.21, 0.145, 0.16), 0.01, WOOD_D, bevel=0)
+    k.ball(0.032, 0xA05A30, 0.08, 0.145, 0.16, mat=MATTE, n=8)
+    # Totem with a horned skull and a red rag.
+    k.beam((0.37, 0, 0.26), (0.37, 0.42, 0.26), 0.03, WOOD_D, bevel=0.004)
+    k.ball(0.045, 0xE8DCBC, 0.37, 0.4, 0.28, mat=MATTE, n=8)
+    for sx in (-1, 1):
+        k.hull([(0.37 + sx * 0.035, 0.41 + y, 0.28 + z) for y, z in ((0.014, 0), (-0.014, 0), (0, 0.014))] + [(0.37 + sx * 0.12, 0.49, 0.28)], 0xE8DCBC)
+        k.ball(0.011, 0x201818, 0.37 + sx * 0.018, 0.4, 0.32, n=6)
+    k.cloth(0.37, 0.34, 0.278, 0.09, 0.16, color=0xB8322A, trim=0x6E4E30, emblem=False)
+    # Crates and a barrel.
+    k.box(0.2, 0, 0.36, 0.3, 0.085, 0.45, WOOD, bevel=0.006)
+    with k.at(-0.07, 0, 0.4):
+        k.lathe([(0.036, 0), (0.046, 0.04), (0.046, 0.06), (0.036, 0.1), (0.0, 0.098)], 0x80532F, n=9, dense=9)
+    return k, {}
+
+
+def realm_cache():
+    """An abandoned supply wagon with chests, sacks and spilled gold."""
+    k = Kit(302)
+    with k.at(-0.1, 0, -0.06, yaw=28, roll=7):
+        for i in range(5):
+            x = -0.13 + i * 0.065
+            k.box(x - 0.03, 0.13, -0.25, x + 0.03, 0.15, 0.25, k.rnd.choice((WOOD, 0x96603A, 0x8A5632)), bevel=0)
+        for sx in (-1, 1):
+            for y in (0.16, 0.215):
+                k.beam((sx * 0.16, y, -0.25), (sx * 0.17, y + 0.004, 0.25), 0.014, WOOD_D, h=0.046, bevel=0)
+            for z in (-0.22, 0.0, 0.22):
+                k.box(sx * 0.17 - 0.012, 0.12, z - 0.014, sx * 0.17 + 0.012, 0.25, z + 0.014, WOOD_D, bevel=0)
+            for z in (-0.16, 0.16):
+                with k.at(sx * 0.2, 0.11, z, roll=90):
+                    k.sector_ring(0.085, 0.108, -0.014, 0.014, 0x5A3A24, n=14)
+                    k.lathe([(0.025, -0.024), (0.025, 0.024)], IRON, n=8)
+                    for a in range(6):
+                        k.beam((0, 0, 0), (math.cos(a * TAU / 6) * 0.09, 0, math.sin(a * TAU / 6) * 0.09), 0.012, WOOD, bevel=0)
+        # Torn canvas on hoops.
+        rows = []
+        for z in (-0.24, -0.08, 0.08):
+            rows.append([(math.cos(math.radians(a)) * 0.17, 0.24 + math.sin(math.radians(a)) * 0.17, z + k.rnd.uniform(-0.015, 0.015)) for a in range(0, 181, 30)])
+        pts = sum(rows, [])
+        fs = [[q * 7 + i, q * 7 + i + 1, (q + 1) * 7 + i + 1, (q + 1) * 7 + i] for q in range(2) for i in range(6)]
+        tone = [lin(0xE4D8BC) * k.rnd.uniform(0.8, 1.05) for _ in fs]
+        k.faces(pts, [f[::-1] for f in fs], tone)
+        k.faces(pts, fs, [c * 0.5 for c in tone])
+        for i in range(3):
+            k.ball(0.05, 0xC8A870, -0.07 + i * 0.07, 0.18, 0.17 - 0.03 * (i % 2), mat=MATTE, n=8)
+
+    def chest(x, z, yaw, s, full):
+        with k.at(x, 0, z, yaw=yaw, s=s):
+            k.box(-0.09, 0, -0.06, 0.09, 0.08, 0.06, WOOD, bevel=0.005)
+            for a in (-0.07, 0.07):
+                k.box(a - 0.01, -0.001, -0.063, a + 0.01, 0.083, 0.063, GOLD, bevel=0.002, mat=GLOSS)
+            with k.at(0, 0.08, -0.06, pitch=-70 if full else 0):
+                k.hull([(sx * 0.092, y, z2) for sx in (-1, 1) for y, z2 in ((0, 0), (0, 0.122), (0.035, 0.105), (0.05, 0.06), (0.035, 0.015))], WOOD_D)
+            if full:
+                for i in range(12):
+                    k.ball(0.017, GOLD, k.rnd.uniform(-0.07, 0.07), 0.082 + k.rnd.uniform(0, 0.014), k.rnd.uniform(-0.045, 0.045), n=6)
+    chest(0.28, 0.16, -25, 1.15, True)
+    chest(0.34, -0.16, 40, 0.9, False)
+    for i in range(8):
+        with k.at(0.2 + k.rnd.uniform(-0.1, 0.16), 0.002, 0.33 + k.rnd.uniform(-0.06, 0.06), pitch=k.rnd.uniform(-20, 20)):
+            k.lathe([(0.016, 0), (0.016, 0.007)], GOLD, n=7, mat=GLOSS)
+    with k.at(-0.33, 0, 0.3):
+        k.lathe([(0.046, 0), (0.06, 0.05), (0.06, 0.075), (0.046, 0.125), (0.0, 0.12)], 0x80532F, n=10, dense=9)
+        for y in (0.022, 0.1):
+            k.lathe([(0.0565, y - 0.006), (0.0585, y + 0.006)], 0x44464E, n=10)
+    k.tufts(0.4, 0.4, 10)
+    return k, {}
+
+
+def realm_ruins():
+    """A broken watchtower with fallen columns, overgrown with ivy."""
+    k = Kit(303)
+    stone = 0xB4AC98
+    k.lathe([(0.27, 0), (0.25, 0.03)], 0x8A8474, n=18)
+    # The wall stands high on one side and is gone on the other.
+    rows, n = 8, 11
+    for q in range(rows):
+        for i in range(n):
+            a0 = (i + (0.5 if q % 2 else 0)) * 360 / n
+            am = math.radians(a0 + 180 / n - 250)
+            tall = 2.2 + 5.8 * (0.5 + 0.5 * math.cos(am)) + k.rnd.uniform(-0.5, 0.5)
+            if q > tall or (q < 4 and abs((a0 + 16 - 90 + 180) % 360 - 180) < 30):
+                continue
+            k.sector(0.15, 0.225 + k.rnd.uniform(-0.006, 0.01), a0 + 1.2, a0 + 360 / n - 1.2, 0.03 + q * 0.062, 0.03 + q * 0.062 + 0.058, k.stone(stone), steps=1, bevel=0.007)
+    # Columns: one standing, one broken, one lying in drums.
+    def column(x, z, drums, cap):
+        with k.at(x, 0, z):
+            k.box(-0.055, 0, -0.055, 0.055, 0.03, 0.055, k.stone(stone), bevel=0.006)
+            for i in range(drums):
+                with k.at(k.rnd.uniform(-0.003, 0.003), 0.03 + i * 0.085, 0, yaw=k.rnd.uniform(0, 40)):
+                    k.lathe([(0.038, 0.001), (0.036, 0.083)], k.stone(stone), n=10, dense=9)
+            if cap:
+                k.box(-0.052, 0.03 + drums * 0.085, -0.052, 0.052, 0.062 + drums * 0.085, 0.052, k.stone(stone), bevel=0.006)
+    column(0.33, -0.27, 5, True)
+    column(-0.35, -0.26, 3, False)
+    column(0.36, 0.2, 2, False)
+    for i, (x, z, yaw) in enumerate(((-0.3, 0.27, 20), (-0.2, 0.33, 35), (0.16, 0.38, 80))):
+        with k.at(x, 0.036, z, yaw=yaw, pitch=90):
+            k.lathe([(0.038, -0.045), (0.037, 0.045)], k.stone(stone), n=10, dense=9)
+    for i in range(12):
+        a, r = k.rnd.uniform(0, TAU), k.rnd.uniform(0.28, 0.46)
+        k.rock(k.rnd.uniform(0.018, 0.045), math.cos(a) * r, 0.012, math.sin(a) * r, color=k.stone(stone), seed=i)
+    for a in (200, 235, 300):
+        q = math.radians(a)
+        for t in range(6):
+            k.leaves((math.cos(q + t * 0.05) * 0.235, 0.03 + t * 0.055, math.sin(q + t * 0.05) * 0.235), (0.025, 0.02, 0.025), 6, 0.022, n=(math.cos(q), 0.1, math.sin(q)))
+    k.tufts(0.3, 0.3, 16)
+    k.tufts(0.42, 0.4, 10)
+    return k, {}
+
+
 # ------------------------------------------------------------------ main
 
 BUILDERS = {}
@@ -658,7 +887,7 @@ for _lvl in (1, 2, 3):
                        *arsenal.LEVELED.items()):
         BUILDERS["%s_%d" % (_name, _lvl)] = (lambda f=_fn, l=_lvl: f(l))
 BUILDERS.update(ballista_head=ballista_head, catapult_head=catapult_head, repeater_head=repeater_head, keep=keep, realm_rival_castle=rival_castle,
-                wall_block=wall_block, arrow=arrow, boulder=boulder, **arsenal.SINGLE)
+                wall_block=wall_block, realm_camp=realm_camp, realm_cache=realm_cache, realm_ruins=realm_ruins, arrow=arrow, boulder=boulder, **arsenal.SINGLE)
 
 
 def build(name):

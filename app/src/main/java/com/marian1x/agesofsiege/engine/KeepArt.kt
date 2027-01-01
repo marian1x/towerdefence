@@ -45,7 +45,56 @@ internal object KeepArt {
         }
     }
 
+    /** A round turret of laid stones with a corbelled, crenellated top; [r] is its radius at the foot. */
+    fun turret(b: MeshBuilder, top: Float, wall: Int, trim: Int, r: Float = 0.25f) = with(b) {
+        val rows = (top / 0.115f).toInt().coerceAtLeast(3)
+        val n = 9
+        val course = (top - 0.02f) / rows
+        val joint = shade(wall, 0.55f)
+        prism(n * 2, r * 0.97f, r * 0.79f, 0.02f, top, joint)
+        fun at(a: Float, q: Float, y: Float) = V3(cos(a) * q, y, sin(a) * q)
+        for (row in 0 until rows) for (i in 0 until n) {
+            val a0 = (i + (row % 2) * 0.5f) * TAU / n + 0.045f
+            val a1 = a0 + TAU / n - 0.09f
+            val am = (a0 + a1) / 2f
+            val y0 = 0.02f + row * course + 0.007f
+            val y1 = y0 + course - 0.014f
+            // Every stone has its own tone and stands out a little more or less than its neighbours.
+            val seed = (row * 7 + i * 13) % 11 / 10f
+            val color = shade(wall, 0.84f + 0.26f * seed)
+            val out = r * (1f - 0.19f * row / rows) + 0.004f + 0.008f * ((row * 5 + i * 3) % 7 / 6f)
+            val back = out - 0.022f
+            val n0 = V3(cos(a0), 0f, sin(a0)); val n1 = V3(cos(a1), 0f, sin(a1)); val nm = V3(cos(am), 0f, sin(am))
+            val inset = (a1 - a0) * 0.07f
+            val lo0 = at(a0 + inset, out, y0 + 0.008f); val lom = at(am, out + 0.006f, y0 + 0.008f); val lo1 = at(a1 - inset, out, y0 + 0.008f)
+            val hi0 = at(a0 + inset, out, y1 - 0.008f); val him = at(am, out + 0.006f, y1 - 0.008f); val hi1 = at(a1 - inset, out, y1 - 0.008f)
+            triN(lo0, lom, him, n0, nm, nm, color, color, color); triN(lo0, him, hi0, n0, nm, n0, color, color, color)
+            triN(lom, lo1, hi1, nm, n1, n1, color, color, color); triN(lom, hi1, him, nm, n1, nm, color, color, color)
+            val up = V3(nm.x * 0.5f, 0.85f, nm.z * 0.5f)
+            val down = V3(nm.x * 0.7f, -0.7f, nm.z * 0.7f)
+            val light = shade(color, 1.12f); val dark = shade(color, 0.75f)
+            val t0 = at(a0, back, y1); val t1 = at(a1, back, y1); val b0 = at(a0, back, y0); val b1 = at(a1, back, y0)
+            triN(hi0, him, t0, up, up, up, color, color, light); triN(him, hi1, t1, up, up, up, color, color, light); triN(him, t1, t0, up, up, up, color, light, light)
+            triN(lo0, lom, b0, down, down, down, color, color, dark); triN(lom, lo1, b1, down, down, down, color, color, dark)
+            triN(lo0, hi0, b0, n0, n0, n0, color, color, dark); triN(hi0, t0, b0, n0, n0, n0, color, dark, dark)
+            triN(lo1, hi1, b1, n1, n1, n1, color, color, dark); triN(hi1, t1, b1, n1, n1, n1, color, dark, dark)
+        }
+        // Corbels, a coloured band, the walk and the merlons.
+        for (i in 0 until n) push {
+            rotateY(i * TAU / n)
+            box(r * 0.78f, top - 0.07f, -0.02f, r * 1.05f, top, 0.02f, shade(wall, 0.8f))
+        }
+        prism(n * 2, r * 1.08f, r * 1.1f, top, top + 0.03f, shade(wall, 0.95f))
+        prism(n * 2, r * 1.07f, r * 1.07f, top + 0.03f, top + 0.065f, trim, shade(wall, 0.6f))
+        for (i in 0 until 7) push {
+            rotateY(i * TAU / 7f)
+            box(r * 0.8f, top + 0.065f, -r * 0.24f, r * 1.1f, top + 0.16f, r * 0.24f, shade(wall, 0.92f + 0.05f * (i % 3)))
+            box(r * 0.77f, top + 0.16f, -r * 0.28f, r * 1.14f, top + 0.18f, r * 0.28f, shade(wall, 1.1f))
+        }
+    }
+
     private fun MeshBuilder.tower(top: Float, wall: Int, trim: Int, sides: Int = 8) {
+        if (sides == 8) return turret(this, top, wall, trim)
         prism(sides, 0.25f, 0.2f, 0.02f, top, wall, shade(wall, 0.85f))
         prism(sides, 0.22f, 0.27f, top, top + 0.07f, trim)
         for (i in 0 until 6) push {

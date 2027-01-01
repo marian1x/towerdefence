@@ -1,4 +1,4 @@
-"""A small modelling kit for original, chunky, toy-like architecture (used by stronghold.py).
+"""A small modelling kit for original, chunky architecture with natural surfaces (used by stronghold.py).
 
 Everything is authored in game coordinates (x right, y up, z towards the camera). Parts are closed solids with
 chamfered edges and vertex colors; `finish` bakes ambient occlusion into those colors, so a whole tower is one mesh
@@ -12,9 +12,9 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-BLUE, BLUE_D, BLUE_L = 0x2F74DC, 0x1D4FA6, 0x5CA0F6
-STONE, STONE_D, STONE_L = 0xB9C0CA, 0x858E9D, 0xD2D7DE
-SAND, SAND_D, SAND_L = 0xD8C49C, 0xB09A74, 0xE6D8B8
+BLUE, BLUE_D, BLUE_L = 0x2E68C4, 0x1F4890, 0x5292E2
+STONE, STONE_D, STONE_L = 0xB0B1B0, 0x83858A, 0xC8C5BD
+SAND, SAND_D, SAND_L = 0xCDB992, 0xA58F6C, 0xDCCDAC
 GOLD, GOLD_D = 0xF6BC3A, 0xC98A20
 WOOD, WOOD_D, WOOD_L = 0xA86C3A, 0x744826, 0xCF9A5E
 IRON, DARK = 0x6A7484, 0x343A48
@@ -100,12 +100,68 @@ class Kit:
                 lp[self.col] = (min(c.x, 1), min(c.y, 1), min(c.z, 1), 1.0)
         tmp.free()
 
+    def faces(self, pts, faces, colors, mat=MATTE, smooth=True):
+        """Open surface pieces with one sRGB or linear colour each; faces run counter-clockwise seen from outside."""
+        m = self.m[-1]
+        made = [self.bm.verts.new(m @ Vector(p)) for p in pts]
+        if self.bone:
+            if self.bone not in self.bones:
+                self.bones.append(self.bone)
+            for v in made:
+                v[self.bone_layer] = self.bones.index(self.bone)
+        for f, c in zip(faces, colors):
+            c = lin(c) if isinstance(c, int) else c
+            nf = self.bm.faces.new([made[i] for i in f])
+            nf.material_index = mat
+            nf.smooth = smooth
+            for lp in nf.loops:
+                lp[self.col] = (min(c[0], 1), min(c[1], 1), min(c[2], 1), 1.0)
+
+    def pillow(self, ring, inner, color, bottom=True):
+        """One raised stone: outer and inner ring (4 points each, counter-clockwise from the lower left)."""
+        c = lin(color) * (0.86 + self.rnd.random() * 0.26)
+        self.faces(ring + inner, [[4, 5, 6, 7]] + [[i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i] for i in range(4)], [c, c * 0.6, c * 0.8, c * 1.12, c * 0.8])
+
+    def stone(self, color):
+        """A tone near the wall's own colour: lighter, darker, warmer or cooler."""
+        return mix(color, self.rnd.choice((0xFFFFFF, 0x4A4A50, 0xB89A70, 0x8090A8, color, color)), self.rnd.uniform(0.05, 0.26))
+
+    def wall(self, x0, y0, x1, y1, z, color=STONE, size=0.13, row=0.075, out=0.014, holes=()):
+        """Coursed masonry on the plane z, facing +z. `holes` are (x0, y0, x1, y1) openings."""
+        rows = max(1, round((y1 - y0) / row))
+        rh = (y1 - y0) / rows
+        rnd = self.rnd
+        self.faces([(x0, y0, z + 0.002), (x1, y0, z + 0.002), (x1, y1, z + 0.002), (x0, y1, z + 0.002)], [[0, 1, 2, 3]], [lin(mix(color, 0x3A3630, 0.42))])
+        for r in range(rows):
+            y = y0 + r * rh
+            x = x0 - (rnd.uniform(0.3, 0.6) * size if r % 2 else 0)
+            while x < x1 - 0.01:
+                a, b = max(x, x0), min(x + size * rnd.uniform(0.75, 1.35), x1)
+                if x1 - b < size * 0.35:
+                    b = x1
+                x = b
+                for hx0, hy0, hx1, hy1 in holes:
+                    if y + rh > hy0 + 0.01 and y < hy1 - 0.01 and a < hx1 and b > hx0:
+                        if a < hx0 - 0.02:
+                            b = x = hx0
+                        else:
+                            a, b = 0, 0
+                            x = hx1
+                if b - a < 0.02:
+                    continue
+                g, e = 0.004, min(0.013, (b - a) * 0.25)
+                q = out * rnd.uniform(0.7, 1.4)
+                j = lambda: rnd.uniform(-0.003, 0.003)
+                ring = [(a + g + j(), y + g, z), (b - g + j(), y + g, z), (b - g + j(), y + rh - g, z), (a + g + j(), y + rh - g, z)]
+                inner = [(a + g + e, y + g + e, z + q), (b - g - e, y + g + e, z + q), (b - g - e, y + rh - g - e, z + q), (a + g + e, y + rh - g - e, z + q)]
+                self.pillow(ring, inner, self.stone(color))
+
     def hull(self, pts, color, mat=MATTE, jitter=0.03, grad=0.1, tint=None):
         tmp = bmesh.new()
         for p in pts:
             tmp.verts.new(p)
         r = bmesh.ops.convex_hull(tmp, input=list(tmp.verts))
-        loose = [g for g in r["geom_interior"] + r["geom_unused"] if isinstance(g, bmesh.types.BMVert) and g.is_valid]
+        loose = [g for g in dict.fromkeys(r["geom_interior"] + r["geom_unused"]) if isinstance(g, bmesh.types.BMVert) and g.is_valid]
         if loose:
             bmesh.ops.delete(tmp, geom=loose, context='VERTS')
         bmesh.ops.dissolve_limit(tmp, angle_limit=0.02, verts=list(tmp.verts), edges=list(tmp.edges))
@@ -115,6 +171,10 @@ class Kit:
         """Chamfered box; `top` scales the upper face (tapering)."""
         cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
         b = min(bevel, (x1 - x0) * 0.45, (y1 - y0) * 0.45, (z1 - z0) * 0.45)
+        if b <= 0.0045:
+            # Small parts: a chamfer nobody sees would cost four times the triangles.
+            self.hull([(cx + (x - cx) * q, y, cz + (z - cz) * q) for x in (x0, x1) for y, q in ((y0, 1.0), (y1, top)) for z in (z0, z1)], color, mat, **kw)
+            return
         pts = []
         for ix, sx in ((x0, 1), (x1, -1)):
             for iy, sy in ((y0, 1), (y1, -1)):
@@ -217,15 +277,40 @@ class Kit:
         self.hull(pts, color, grad=0.18)
 
     def cloth(self, x, y, z, w, h, color=BLUE, trim=GOLD, emblem=True, swallow=True):
-        """A hanging banner facing +z with a golden hem and emblem."""
-        d = 0.012
+        """A hanging banner facing +z: it falls in folds, with a golden hem, edge and emblem."""
         cut = w * 0.32 if swallow else 0.0
-        for sx in (-1, 1):
-            self.hull([(x + sx * a, b, c) for a, b in ((0, y), (w / 2, y), (w / 2, y - h), (0, y - h + cut)) for c in (z, z + d)], color, jitter=0)
-        self.box(x - w / 2 - 0.012, y - 0.012, z - 0.004, x + w / 2 + 0.012, y + 0.016, z + d + 0.008, trim, bevel=0.005, mat=GLOSS)
+        cols, rows = 6, 5
+        ph = self.rnd.uniform(0, 6)
+        amp = min(0.016, w * 0.06)
+
+        def at(u, v, d=0.0):
+            wave = math.sin(u * 7.5 + ph) * amp * (0.25 + 0.75 * v) + amp
+            return (x + u * w / 2 * (1 - 0.04 * v), y - h * v + cut * (1 - abs(u)) * v ** 3, z + wave + d)
+        us = [-1 + 2 * i / cols for i in range(cols + 1)]
+        pts = [at(u, v / rows) for v in range(rows + 1) for u in us]
+        base = lin(color)
+        fs, cs = [], []
+        for v in range(rows):
+            for i in range(cols):
+                p = v * (cols + 1) + i
+                fs.append([p, p + cols + 1, p + cols + 2, p + 1])
+                cs.append(base * (1 + 0.16 * math.cos((us[i] + 1 / cols) * 7.5 + ph)))
+        self.faces(pts, fs, cs)
+        self.faces([(a, b, c - 0.004) for a, b, c in pts], [f[::-1] for f in fs], [c * 0.6 for c in cs])
+        # Woven edge along the sides and the hem.
+        gold = lin(trim)
+        e = w * 0.075
+        low = [(u, 1.0) for u in us]
+        strip = [at(u, v, 0.003) for u, v in low] + [(at(u, v, 0.003)[0], at(u, v)[1] + e, at(u, v * (1 - e / h), 0.003)[2]) for u, v in low]
+        self.faces(strip, [[i, i + 1, i + cols + 2, i + cols + 1] for i in range(cols)], [gold] * cols)
+        for s in (-1, 1):
+            side = [at(s, v / rows, 0.0035) for v in range(rows + 1)] + [at(s * (1 - 2 * e / w), v / rows, 0.0035) for v in range(rows + 1)]
+            fs = [[v, v + 1, v + rows + 2, v + rows + 1] for v in range(rows)]
+            self.faces(side, fs if s < 0 else [f[::-1] for f in fs], [gold] * rows)
+        self.beam((x - w / 2 - 0.02, y + 0.004, z + amp), (x + w / 2 + 0.02, y + 0.004, z + amp), 0.022, trim, bevel=0.006, mat=GLOSS)
         if emblem:
             s = w * 0.2
-            self.hull([(x + a, y - h * 0.42 + b, c) for a, b in ((0, s * 1.3), (s, 0), (0, -s * 1.3), (-s, 0)) for c in (z + d, z + d + 0.006)], trim, mat=GLOSS)
+            self.hull([(x + a, y - h * 0.42 + b, c) for a, b in ((0, s * 1.3), (s, 0), (0, -s * 1.3), (-s, 0)) for c in (z + amp, z + amp * 2 + 0.006)], trim, mat=GLOSS)
 
     def flag(self, x, y0, y1, z, w=0.24, h=0.15, color=BLUE):
         self.lathe([(0.014, y0), (0.011, y1)], WOOD_D, n=6) if not (x or z) else self._pole(x, y0, y1, z)
@@ -251,68 +336,246 @@ class Kit:
 
     # -- common architecture
     def merlons(self, r0, r1, y, h, n, color, fill=0.56, cap=None, phase=0.0, grow=0.0):
+        """Battlements: two rough courses and a coping slab each."""
         for i in range(n):
             a = phase + i * 360 / n
             half = 180 / n * fill
-            self.sector(r0, r1, a - half, a + half, y, y + h, color, steps=2, bevel=0.012, grow=grow)
-            if cap:
-                self.sector(r0 - 0.008, r1 + grow + 0.008, a - half - 0.8, a + half + 0.8, y + h - 0.004, y + h + 0.018, cap, steps=2, mat=GLOSS)
+            j = lambda: self.rnd.uniform(-0.12, 0.12) * half
+            m = a + j() * 2
+            plain = color == BLUE
+            tone = (lambda: color) if plain else (lambda: self.stone(color))
+            self.sector(r0, r1, a - half, m, y, y + h * 0.46, tone(), steps=1, bevel=0.008, grow=grow)
+            self.sector(r0, r1, m, a + half, y, y + h * 0.46, tone(), steps=1, bevel=0.008, grow=grow)
+            self.sector(r0 + 0.004, r1 - 0.004, a - half + 0.5, a + half - 0.5, y + h * 0.46, y + h * 0.84, tone(), steps=2, bevel=0.008, grow=grow)
+            self.sector(r0 - 0.01, r1 + grow + 0.01, a - half - 1, a + half + 1, y + h * 0.84, y + h + (0.008 if cap else 0), cap or tone(), steps=2, bevel=0.007, mat=GLOSS if cap else MATTE)
 
-    def bricks(self, r, y0, y1, n, color=STONE, spread=0.07, taper=0.0):
-        """A few raised stones scattered over a round wall."""
-        for _ in range(n):
-            a = self.rnd.uniform(0, 360)
-            y = self.rnd.uniform(y0, y1 - 0.05)
-            rr = r - taper * (y - y0) / max(y1 - y0, 1e-3)
-            w = self.rnd.uniform(7, 12)
-            self.sector(rr - 0.02, rr + 0.012, a - w, a + w, y, y + 0.052, mix(color, STONE_L if self.rnd.random() < 0.5 else STONE_D, 0.45), steps=2, bevel=0.006)
+    def battlement(self, x0, x1, y, z0, z1, h, color, cap=None):
+        """One straight merlon between x0 and x1."""
+        m = (x0 + x1) / 2 + self.rnd.uniform(-0.15, 0.15) * (x1 - x0)
+        tone = (lambda: color) if color == BLUE else (lambda: self.stone(color))
+        self.box(x0, y, z0, m - 0.0015, y + h * 0.5, z1, tone(), bevel=0, top=0.97)
+        self.box(m + 0.0015, y, z0, x1, y + h * 0.5, z1, tone(), bevel=0, top=0.97)
+        self.box(x0 + 0.004, y + h * 0.5, z0 + 0.004, x1 - 0.004, y + h * 0.84, z1 - 0.004, tone(), bevel=0)
+        self.box(x0 - 0.008, y + h * 0.84, z0 - 0.008, x1 + 0.008, y + h, z1 + 0.008, cap or tone(), bevel=0.007, mat=GLOSS if cap else MATTE)
+
+    def paving(self, x0, z0, x1, z1, y, color=STONE, size=0.15):
+        """Flagstones on a level floor."""
+        with self.at(0, y, 0, pitch=-90):
+            self.wall(x0, -z1, x1, -z0, 0, color, size=size, row=size * 0.8, out=0.005)
+
+    def pier(self, x0, y0, z0, x1, y1, z1, color, row=0.085, size=0.13):
+        """A square pillar of masonry (all four sides)."""
+        self.box(x0 + 0.004, y0, z0 + 0.004, x1 - 0.004, y1, z1 - 0.004, mix(color, 0x3A3630, 0.3), bevel=0.003)
+        cx, cz, w, d = (x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2
+        for i in range(4):
+            a, z = (w, d) if i % 2 == 0 else (d, w)
+            with self.at(cx, 0, cz, yaw=i * 90):
+                self.wall(-a, y0, a, y1, z, color, size=size, row=row, out=0.012)
+
+    def bricks(self, r, y0, y1, n=0, color=STONE, spread=0.07, taper=0.0, size=0.125):
+        """Coursed masonry around a tapering round wall (`taper`: how much thinner it is at y1)."""
+        rows = max(1, round((y1 - y0) / 0.072))
+        rh = (y1 - y0) / rows
+        rad = lambda y: r - taper * (y - y0) / max(y1 - y0, 1e-3)
+        n = 20
+        p = lambda a, rr, y: (math.cos(a) * rr, y, math.sin(a) * rr)
+        ring = [p(i * TAU / n, rad(y) + 0.006, y) for y in (y0, y1) for i in range(n)]
+        self.faces(ring, [[(i + 1) % n, i, n + i, n + (i + 1) % n] for i in range(n)], [lin(mix(color, 0x3A3630, 0.42))] * n)
+        for k in range(rows):
+            y = y0 + k * rh
+            ra, rb = rad(y) + 0.003, rad(y + rh) + 0.003
+            count = max(5, round(TAU * ra / size))
+            cuts = [(i + self.rnd.uniform(-0.18, 0.18) + (0.5 if k % 2 else 0)) * TAU / count for i in range(count)]
+            for i in range(count):
+                a0, a1 = cuts[i], cuts[(i + 1) % count] + (TAU if i == count - 1 else 0)
+                g = 0.004 / ra
+                e = 0.012 / ra
+                q = 0.017 * self.rnd.uniform(0.8, 1.3)
+                outer = [p(a1 - g, ra, y + 0.004), p(a0 + g, ra, y + 0.004), p(a0 + g, rb, y + rh - 0.004), p(a1 - g, rb, y + rh - 0.004)]
+                inner = [p(a1 - g - e, ra + q, y + 0.015), p(a0 + g + e, ra + q, y + 0.015), p(a0 + g + e, rb + q, y + rh - 0.015), p(a1 - g - e, rb + q, y + rh - 0.015)]
+                self.pillow(outer, inner, self.stone(color))
+
+    def tile(self, a0, a1, b0, b1, n, down, tone, lift=0.013):
+        """One roof tile with a rounded lower edge: a = upper edge, b = lower edge, left to right seen from outside."""
+        a0, a1, b0, b1, n = (Vector(v) for v in (a0, a1, b0, b1, n))
+        n = n.normalized()
+        d = Vector(down).normalized()
+        w = (b1 - b0).length
+        b0, b1 = b0 + n * lift, b1 + n * (lift + self.rnd.uniform(-0.002, 0.003))
+        mid = (b0 + b1) / 2 + d * w * 0.16 + n * 0.006
+        top = (a0 + a1) / 2 + n * 0.006
+        t = n * 0.013
+        c = lin(tone) * (0.84 + 0.3 * self.rnd.random())
+        self.faces([a0, top, a1, b1, mid, b0, b1 - t, mid - t, b0 - t], [[1, 0, 5, 4], [2, 1, 4, 3], [4, 5, 8, 7], [3, 4, 7, 6]], [c, c * 0.92, c * 0.5, c * 0.5])
 
     def cone_roof(self, r, y, h, color, rows=5, n=20, finial=True):
-        """Shingled witch-hat roof: overlapping rows with a slight flare at the eaves."""
-        prof, cols = [(r * 0.8, y - 0.012), (r, y - 0.012)], [mix(color, 0x101830, 0.5)]
-        for i in range(rows):
-            f0, f1 = i / rows, (i + 1) / rows
-            curve = lambda f: r * ((1 - f) ** 1.18)
-            prof += [(curve(f0), y + h * f0 + 0.012), (max(curve(f1) - 0.004, 0.0) if i < rows - 1 else 0.0, y + h * f1)]
-            cols += [mix(color, 0xFFFFFF, 0.12), color if i % 2 else mix(color, 0x0A1A50, 0.12)]
-        self.lathe(prof, color, n=n, colors=cols, dense=9, grad=0.12)
+        """Witch-hat roof laid with single slates; the eaves flare out a little."""
+        curve = lambda f: r * (max(1 - f, 0) ** 1.18)
+        n = max(n, 12)
+        under = mix(color, 0x101830, 0.55)
+        self.lathe([(r * 0.8, y - 0.012), (r * 0.985, y - 0.012)] + [(max(curve(i / rows) - 0.006, 0.0), y + h * i / rows) for i in range(1, rows + 1)], under, n=n, dense=9, grad=0)
+        rows = rows + 2
+        for k in range(rows):
+            f0, f1 = k / rows, min((k + 1) / rows + 0.02, 1)
+            lo, hi = curve(f0), curve(f1)
+            count = max(6, round(n * (0.25 + 0.75 * lo / r)))
+            for i in range(count):
+                s = 0.5 if k % 2 else 0
+                a0, a1 = (i + s) * TAU / count, (i + 1 + s) * TAU / count
+                am, g = (a0 + a1) / 2, 0.02 / count * TAU
+                p = lambda a, rr, yy: (math.cos(a) * rr, yy, math.sin(a) * rr)
+                up = Vector((math.cos(am) * (hi - lo), h * (f1 - f0), math.sin(am) * (hi - lo)))
+                side = Vector((-math.sin(am), 0, math.cos(am)))
+                nrm = up.cross(side)
+                if nrm.dot(Vector((math.cos(am), 0.2, math.sin(am)))) < 0:
+                    nrm = -nrm
+                tone = mix(color, self.rnd.choice((0xFFFFFF, 0x0A1A50, color, color)), self.rnd.uniform(0.04, 0.2))
+                self.tile(p(a1 - g, hi, y + h * f1), p(a0 + g, hi, y + h * f1), p(a1 - g, lo, y + h * f0), p(a0 + g, lo, y + h * f0), nrm, -up, tone)
         if finial:
-            self.lathe([(0.0, y + h - 0.05), (0.022, y + h - 0.04), (0.012, y + h + 0.03), (0.0, y + h + 0.09)], GOLD, n=8, mat=GLOSS)
+            self.lathe([(0.0, y + h - 0.07), (0.03, y + h - 0.06), (0.012, y + h + 0.03), (0.0, y + h + 0.09)], GOLD, n=8, mat=GLOSS)
             self.ball(0.03, GOLD, y=y + h + 0.01, n=8)
 
-    def gable(self, w, d, y, h, color, over=0.06, thick=0.045, rows=4, gable_color=PLASTER):
-        """Pitched roof with its ridge along z: layered rows of tiles over filled gable ends."""
-        self.hull([(sx * w / 2, y, sz * d / 2) for sx in (-1, 1) for sz in (-1, 1)] + [(0, y + h, sz * d / 2) for sz in (-1, 1)], gable_color)
-        slope = Vector((w / 2 + over, h * (w / 2 + over) / (w / 2)))
-        nrm = Vector((slope.y, slope.x)).normalized() * thick
-        dd = d / 2 + over
+    def gable(self, w, d, y, h, color, over=0.06, thick=0.045, rows=4, gable_color=PLASTER, sag=0.018, cols=None):
+        """Pitched roof with its ridge along z: single tiles over a sagging ridge, oak barge boards, filled gable ends."""
+        rnd = self.rnd
+        self.hull([(sx * w / 2, y, sz * d / 2) for sx in (-1, 1) for sz in (-1, 1)] + [(0, y + h - 0.01, sz * d / 2) for sz in (-1, 1)], gable_color)
+        half, dd = w / 2 + over, d / 2 + over
+        rows = max(5, round(math.hypot(half, h * half / (w / 2)) / 0.068))
+        cols = cols or max(6, round(2 * dd / 0.072))
+
+        def at(sx, f, g):
+            yy = y + h * (1 - f * half / (w / 2)) + 0.02 + 0.05 * max(f - 0.65, 0) ** 2 / 0.12 * h - sag * math.sin(g * math.pi) * (1 - 0.6 * f)
+            return Vector((sx * half * f, yy, -dd + 2 * dd * g))
         for sx in (-1, 1):
-            for i in range(rows):
-                f0, f1 = i / rows, (i + 1) / rows + (0.05 if i < rows - 1 else 0.0)
-                pts = []
-                for f, lift in ((f0, 0.25), (f1, 1.0)):
-                    px, py = slope.x * f, y + h - slope.y * f
-                    for t in (0.0, 1.0):
-                        k = 0.3 * t + lift * t * 0.7
-                        for sz in (-1, 1):
-                            pts.append((sx * (px + nrm.x * k), py + nrm.y * k, sz * dd))
-                self.hull(pts, color if i % 2 else mix(color, 0xFFFFFF, 0.08), jitter=0.04)
-        self.box(-0.03, y + h - 0.005, -dd - 0.012, 0.03, y + h + 0.05, dd + 0.012, mix(color, 0x201010, 0.25), bevel=0.012)
+            # Boards below the tiles, closed towards the eaves.
+            tmp = []
+            for f in (0.0, 0.5, 1.0):
+                for g in (0.0, 0.5, 1.0):
+                    tmp += [at(sx, f, g) + Vector((0, -0.004, 0)), at(sx, f, g) + Vector((0, -0.028, 0))]
+            i = lambda f, g, s: (f * 3 + g) * 2 + s
+            fs = [[i(f, g, 0), i(f + 1, g, 0), i(f + 1, g + 1, 0), i(f, g + 1, 0)] for f in (0, 1) for g in (0, 1)]
+            fs += [[i(f, g, 1), i(f, g + 1, 1), i(f + 1, g + 1, 1), i(f + 1, g, 1)] for f in (0, 1) for g in (0, 1)]
+            fs += [[i(2, g, 0), i(2, g, 1), i(2, g + 1, 1), i(2, g + 1, 0)] for g in (0, 1)]
+            flip = (at(sx, 1, 0) - at(sx, 0, 0)).cross(at(sx, 0, 1) - at(sx, 0, 0)).y < 0
+            self.faces(tmp, [f[::-1] for f in fs] if flip else fs, [lin(WOOD_D) * 0.55] * len(fs))
+            for r in range(rows):
+                f0, f1 = r / rows, min((r + 1) / rows + 0.02, 1.02)
+                down = at(sx, f1, 0.5) - at(sx, f0, 0.5)
+                nrm = down.cross(Vector((0, 0, 1)))
+                nrm = nrm if nrm.y > 0 else -nrm
+                for c in range(-1, cols):
+                    s = 0.5 if r % 2 else 0
+                    g0, g1 = max((c + s) / cols, 0), min((c + 1 + s) / cols, 1)
+                    if g1 - g0 < 0.2 / cols:
+                        continue
+                    g0, g1 = g0 + 0.03 / cols, g1 - 0.03 / cols
+                    if sx > 0:
+                        g0, g1 = g1, g0
+                    fe = f1 + rnd.uniform(-0.01, 0.01)
+                    tone = mix(color, rnd.choice((0xFFFFFF, 0x3A1A10, color, 0xD8A070, color)) if color not in (BLUE,) else rnd.choice((0xFFFFFF, 0x0A1A50, color)), rnd.uniform(0.04, 0.22))
+                    if color not in (BLUE,) and rnd.random() < 0.14 * f0 + 0.03:
+                        tone = mix(tone, 0x6E7F3A, rnd.uniform(0.25, 0.5))
+                    self.tile(at(sx, f0, g0), at(sx, f0, g1), at(sx, fe, g0), at(sx, fe, g1), nrm, down, tone)
+            for g, s in ((0.0, -1), (1.0, 1)):
+                off = Vector((0, -0.014, s * 0.008))
+                ps = [at(sx, f, g) + off for f in (0, 0.55, 1.0)]
+                for a, b in zip(ps, ps[1:]):
+                    self.beam(tuple(a), tuple(b + (b - a) * 0.03), 0.02, WOOD_D, h=0.042, bevel=0.005)
+        # Ridge caps.
+        for i in range(0, cols, 2):
+            a, b = at(1, 0, i / cols), at(1, 0, min((i + 2.15) / cols, 1))
+            self.hull([(sx * x * s, p.y + yy * s, p.z) for p, s in ((a, 1.0), (b, 1.12)) for sx in (-1, 1) for x, yy in ((0.036, -0.014), (0.026, 0.018), (0.0, 0.028))], mix(color, 0x201010, rnd.uniform(0.05, 0.25)))
 
     def door(self, w, h, z, y=0.0, color=WOOD, frame=STONE_D, x=0.0):
-        """Arched door facing +z."""
-        def arch(hw, top, z0, z1):
-            pts = [(x - hw, y), (x + hw, y)] + [(x + math.cos(a * math.pi / 6) * hw, y + top - hw + math.sin(a * math.pi / 6) * hw) for a in range(7)]
-            return [(px, py, pz) for px, py in pts for pz in (z0, z1)]
-        self.hull(arch(w / 2 + 0.03, h + 0.03, z - 0.02, z + 0.016), frame)
-        self.hull(arch(w / 2, h, z - 0.01, z + 0.026), color)
-        for dx in (-w / 6, w / 6):
-            self.box(x + dx - 0.004, y, z + 0.02, x + dx + 0.004, y + h * 0.82, z + 0.03, WOOD_D, bevel=0.001)
-        self.ball(0.012, GOLD, x + w * 0.3, y + h * 0.42, z + 0.03, n=6)
+        """Arched plank door facing +z, with iron straps, in a surround of single stones."""
+        r = w / 2
+        top = lambda a: y + h - r + math.sqrt(max(r * r - a * a, 0))
+        rnd = self.rnd
+        n = 5
+        self.faces([(x - r, y, z + 0.004), (x + r, y, z + 0.004)] + [(x + math.cos(i * math.pi / 8) * r, y + h - r + math.sin(i * math.pi / 8) * r, z + 0.004) for i in range(9)], [list(range(11))], [0x24160E])
+        for i in range(n):
+            a0, a1 = -r + w * i / n + 0.002, -r + w * (i + 1) / n - 0.002
+            m = (a0 + a1) / 2
+            self.faces([(x + a0, y, z + 0.014), (x + a1, y, z + 0.014), (x + a1, top(a1), z + 0.014), (x + m, top(m), z + 0.014), (x + a0, top(a0), z + 0.014)], [[0, 1, 2, 3, 4]], [lin(color) * rnd.uniform(0.72, 1.12)])
+        for q in (0.2, 0.6):
+            self.box(x - r + 0.004, y + h * q - 0.009, z + 0.012, x + r * 0.72, y + h * q + 0.009, z + 0.023, DARK, bevel=0.003)
+        self.ball(0.012, GOLD, x + r * 0.62, y + h * 0.42, z + 0.026, n=6)
+        # Surround.
+        t = max(0.032, w * 0.16)
+        posts = max(2, round((h - r) / 0.07))
+        for s in (-1, 1):
+            for i in range(posts):
+                y0, y1 = y + (h - r) * i / posts, y + (h - r) * (i + 1) / posts
+                e = t * (1.35 if i % 2 else 1.0)
+                a0, a1 = sorted((x + s * r, x + s * (r + e)))
+                self.box(a0, y0 + 0.002, z - 0.01, a1, y1 - 0.002, z + 0.026 * rnd.uniform(0.85, 1.15), self.stone(frame), bevel=0.007)
+        k = 7
+        for i in range(k):
+            a0, a1 = math.pi * (i + 0.04) / k, math.pi * (i + 0.96) / k
+            e = t * (1.35 if i == k // 2 else 1.1)
+            self.hull([(x + math.cos(a) * q, y + h - r + math.sin(a) * q, zz) for a in (a0, a1) for q in (r, r + e) for zz in (z - 0.01, z + 0.028)], self.stone(frame))
 
     def window(self, x, y, z, w=0.07, h=0.09, lit=True, frame=WOOD_D):
-        self.box(x - w / 2 - 0.014, y - 0.014, z - 0.01, x + w / 2 + 0.014, y + h + 0.014, z + 0.012, frame, bevel=0.004)
-        self.box(x - w / 2, y, z, x + w / 2, y + h, z + 0.018, 0xFFD98A if lit else DARK, bevel=0.003, mat=GLOW if lit else MATTE)
+        """Leaded window in a proud frame with a sill."""
+        b = 0.016
+        self.box(x - w / 2, y, z - 0.006, x + w / 2, y + h, z + 0.006, 0xFFCF7A if lit else DARK, bevel=0.002, mat=GLOW if lit else MATTE)
+        for s in (-1, 1):
+            a0, a1 = sorted((x + s * w / 2, x + s * (w / 2 + b)))
+            self.box(a0, y - 0.01, z - 0.008, a1, y + h + 0.01, z + 0.02, frame, bevel=0.004)
+        self.box(x - w / 2 - b - 0.006, y + h, z - 0.008, x + w / 2 + b + 0.006, y + h + b * 1.2, z + 0.024, frame, bevel=0.004)
+        self.box(x - w / 2 - b - 0.008, y - b * 1.1, z - 0.008, x + w / 2 + b + 0.008, y, z + 0.032, frame, bevel=0.004)
+        c = lin(0x33261C)
+        q = z + 0.0085
+        for i in (1, 2) if w > 0.06 else (1,):
+            a = x - w / 2 + w * i / (3 if w > 0.06 else 2)
+            self.faces([(a - 0.003, y, q), (a + 0.003, y, q), (a + 0.003, y + h, q), (a - 0.003, y + h, q)], [[0, 1, 2, 3]], [c])
+        for i in (1, 2):
+            a = y + h * i / 3
+            self.faces([(x - w / 2, a - 0.003, q), (x + w / 2, a - 0.003, q), (x + w / 2, a + 0.003, q), (x - w / 2, a + 0.003, q)], [[0, 1, 2, 3]], [c])
+
+    def shutters(self, x, y, z, w, h, color=BLUE):
+        for s in (-1, 1):
+            for i in range(2):
+                a0, a1 = sorted((x + s * (w / 2 + 0.018 + i * 0.024), x + s * (w / 2 + 0.040 + i * 0.024)))
+                self.box(a0, y, z, a1, y + h, z + 0.014, color, bevel=0.003, jitter=0.1)
+            a0, a1 = sorted((x + s * (w / 2 + 0.018), x + s * (w / 2 + 0.064)))
+            for q in (0.2, 0.8):
+                self.box(a0, y + h * q - 0.005, z + 0.01, a1, y + h * q + 0.005, z + 0.018, DARK, bevel=0.002)
+
+    def leaves(self, at, spread, count, size=0.022, tones=(0x5B8A34, 0x4A7A2C, 0x6FA040, 0x3E6A28), n=(0, 0, 1)):
+        """Small folded leaves scattered around a point, mostly facing `n`."""
+        rnd = self.rnd
+        n = Vector(n).normalized()
+        for _ in range(count):
+            p = Vector([a + rnd.gauss(0, s) for a, s in zip(at, spread)])
+            d = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 0.6), rnd.uniform(-1, 1)))
+            d = (d - n * d.dot(n) * 0.75).normalized()
+            s = d.cross(n + Vector((rnd.uniform(-0.5, 0.5), rnd.uniform(0, 0.7), rnd.uniform(-0.5, 0.5)))).normalized()
+            up = s.cross(d)
+            z = size * rnd.uniform(0.7, 1.3)
+            c = lin(rnd.choice(tones)) * rnd.uniform(0.8, 1.2)
+            self.faces([p - d * z, p - s * z * 0.62 + up * z * 0.25, p + d * z, p + s * z * 0.62 + up * z * 0.25], [[0, 3, 2], [0, 2, 1]], [c * 1.1, c * 0.88])
+
+    def ivy(self, x, y0, y1, z, width=0.06, drift=0.08):
+        """Ivy climbing a wall that faces +z."""
+        steps = max(3, round((y1 - y0) / 0.045))
+        for i in range(steps):
+            t = i / (steps - 1)
+            self.leaves((x + drift * t + 0.02 * math.sin(t * 8), y0 + (y1 - y0) * t, z + 0.012), (width * (1 - 0.6 * t), 0.018, 0.004), 7, 0.021)
+
+    def flowers(self, x, y, z, w):
+        """A flower box facing +z."""
+        self.box(x - w / 2, y - 0.032, z, x + w / 2, y, z + 0.036, WOOD_D, bevel=0.006)
+        self.leaves((x, y + 0.006, z + 0.022), (w * 0.3, 0.006, 0.008), 14, 0.016, n=(0, 1, 0.6))
+        self.leaves((x, y + 0.018, z + 0.026), (w * 0.3, 0.006, 0.008), 9, 0.013, (0xE2483C, 0xF2B632, 0xF4EEE2, 0xD8568A), n=(0, 1, 0.6))
+
+    def tufts(self, half_w, half_d, count=14):
+        """Grass and weeds at the foot of a rectangular building."""
+        for i in range(count):
+            t = self.rnd.uniform(-1, 1)
+            side = i % 4
+            x, z = ((t * half_w, half_d), (t * half_w, -half_d), (half_w, t * half_d), (-half_w, t * half_d))[side]
+            self.leaves((x, 0.012, z), (0.018, 0.004, 0.018), 4, 0.024, (0x6C9438, 0x587F2E, 0x83A848), n=(0, 1, 0))
 
     # -- finishing
     def finish(self, name, ao=0.75, reach=0.5, ground=True):
@@ -335,9 +598,17 @@ class Kit:
             r = math.sqrt(u)
             dirs.append((math.cos(a) * r, math.sin(a) * r, math.sqrt(1 - u)))
         cache = {}
+        grime = lambda p: math.sin(p.x * 23 + 4 * math.sin(p.z * 9 + p.y * 7)) * math.sin(p.y * 19 + 3 * math.sin(p.x * 11)) * math.sin(p.z * 21 + 1.3)
         for f in bm.faces:
             if f.material_index >= GLOW:
                 continue
+            if f.material_index == MATTE and ground:
+                # Uneven tone and damp feet: nothing on a building is one flat colour.
+                for lp in f.loops:
+                    p = lp.vert.co
+                    g = 1 + 0.10 * grime(p) - 0.16 * max(0.0, 1 - p.y / 0.14)
+                    q = lp[self.col]
+                    lp[self.col] = (min(q[0] * g, 1), min(q[1] * g, 1), min(q[2] * g, 1), 1.0)
             nrm = f.normal
             t = (Vector((1, 0, 0)) if abs(nrm.x) < 0.8 else Vector((0, 1, 0))).cross(nrm).normalized()
             b = nrm.cross(t)

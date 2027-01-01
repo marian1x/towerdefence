@@ -113,7 +113,7 @@ class RealmView internal constructor(
             Terrain.GRASS -> 0.05f
             Terrain.FOREST -> 0.14f
             Terrain.HILLS -> 0.62f
-            Terrain.MOUNTAIN -> 2.1f
+            Terrain.MOUNTAIN -> 0.95f // the peaks themselves are part of the scenery
         }
     }
 
@@ -124,7 +124,7 @@ class RealmView internal constructor(
             Terrain.GRASS -> 0.07f
             Terrain.FOREST -> 0.1f
             Terrain.HILLS -> 0.22f
-            Terrain.MOUNTAIN -> 0.55f
+            Terrain.MOUNTAIN -> 0.35f
         }
     }
 
@@ -243,7 +243,7 @@ class RealmView internal constructor(
                 Terrain.GRASS -> 0x6A9648
                 Terrain.FOREST -> 0x47803F
                 Terrain.HILLS -> 0xA3A052
-                Terrain.MOUNTAIN -> 0x958F96
+                Terrain.MOUNTAIN -> 0x8C8A78
             }
         }
         val fx = ease(x - ix)
@@ -252,10 +252,8 @@ class RealmView internal constructor(
         val blended = MeshBuilder.mix(south, north, ease(y - iy))
         val slope = ((0.9f - ny) * 2.6f).coerceIn(0f, 0.9f)
         val rocky = MeshBuilder.mix(blended, 0x7F7884, slope)
-        val snow = ((h - 1.5f + (noise(wx, wz, 1.1f, 41) - 0.5f) * 0.7f) / 0.3f).coerceIn(0f, 1f)
-        val high = MeshBuilder.mix(rocky, 0xF2F6FA, snow)
         val sand = ((0.03f - h) / 0.16f).coerceIn(0f, 1f)
-        val coast = MeshBuilder.mix(high, 0xDCC184, sand)
+        val coast = MeshBuilder.mix(rocky, 0xDCC184, sand)
         // Broad light and dark patches, like brushed paint.
         return MeshBuilder.shade(coast, 0.82f + noise(wx, wz, 2.6f, 9) * 0.26f + noise(wx, wz, 0.9f, 13) * 0.08f)
     }
@@ -335,6 +333,19 @@ class RealmView internal constructor(
                 val pz = y * CELL + 0.4f + rnd.nextFloat() * (CELL - 0.8f)
                 b.push { translate(px, heightAt(px, pz), pz); ico(0.16f, 0x5E8A3E, 1, 0.25f, rnd.nextInt(), 0.7f, 0.05f) }
             }
+            if (t == Terrain.MOUNTAIN) {
+                // A tall peak near the middle of the cell and lower ones leaning on it: ranges grow together.
+                val mx = (x + 0.5f) * CELL + (rnd.nextFloat() - 0.5f) * 1.1f
+                val mz = (y + 0.5f) * CELL + (rnd.nextFloat() - 0.5f) * 1.1f
+                peak(b, mx, heightAt(mx, mz) - 0.25f, mz, 1.1f + rnd.nextFloat() * 0.4f, 1.5f + rnd.nextFloat() * 1.3f, rnd)
+                val turn = rnd.nextFloat() * 6.28f
+                repeat(2) { k ->
+                    val a = turn + k * 2.6f
+                    val px = mx + cos(a) * 0.72f
+                    val pz = mz + sin(a) * 0.72f
+                    peak(b, px, heightAt(px, pz) - 0.2f, pz, 0.5f + rnd.nextFloat() * 0.18f, 0.75f + rnd.nextFloat() * 0.55f, rnd)
+                }
+            }
             if (t == Terrain.MOUNTAIN || (t == Terrain.HILLS && rnd.nextFloat() < 0.25f)) {
                 repeat(1 + rnd.nextInt(2)) {
                     val px = x * CELL + 0.3f + rnd.nextFloat() * (CELL - 0.6f)
@@ -347,47 +358,121 @@ class RealmView internal constructor(
         return b
     }
 
+    /** A craggy peak: ridges and gullies run down from the top, snow lies on the high ridges and melts away unevenly. */
+    private fun peak(b: MeshBuilder, x: Float, y: Float, z: Float, r: Float, h: Float, rnd: Random) {
+        val n = 12
+        val turn = rnd.nextFloat() * 6.28f
+        val rings = floatArrayOf(1f, 0.66f, 0.4f, 0.17f)
+        val ys = floatArrayOf(0f, 0.3f, 0.6f, 0.86f)
+        val leanX = (rnd.nextFloat() - 0.5f) * 0.3f * r
+        val leanZ = (rnd.nextFloat() - 0.5f) * 0.3f * r
+        val side = FloatArray(n) { (if (it % 2 == 0) 1.14f else 0.82f) + (rnd.nextFloat() - 0.5f) * 0.16f }
+        val melt = FloatArray(n) { rnd.nextFloat() * 0.3f }
+        val snowy = h > 1.3f
+        val p = Array(rings.size) { k ->
+            Array(n) { i ->
+                val a = turn + (i + (rnd.nextFloat() - 0.5f) * 0.35f) * MeshBuilder.TAU / n
+                val q = r * rings[k] * (1f + (side[i] - 1f) * (if (k == 3) 0.6f else 1f))
+                val px = x + cos(a) * q + leanX * ys[k]
+                val pz = z + sin(a) * q + leanZ * ys[k]
+                val py = y + h * (ys[k] + (rnd.nextFloat() - 0.5f) * 0.07f)
+                // The foot follows the land down to the shore instead of floating over it.
+                V3(px, if (k == 0) min(py, heightAt(px, pz) - 0.06f) else py, pz)
+            }
+        }
+        val top = V3(x + leanX, y + h, z + leanZ)
+        fun tone(k: Int, i: Int): Int {
+            val ridge = i % 2 == 0
+            val rock = MeshBuilder.mix(if (ridge) 0x8A7C6E else 0x645A58, 0x9C9490, ys[k] * 0.5f)
+            return when {
+                k == 0 -> MeshBuilder.mix(rock, 0x7E8458, 0.55f)
+                snowy && ys[k] + (if (ridge) 0.1f else -0.06f) > 0.5f + melt[i] -> if (ridge) 0xF4F8FC else 0xD2DEEE
+                else -> rock
+            }
+        }
+        val peakTone = if (snowy) 0xFAFCFF else 0xB0ACB0
+        fun face(a: V3, c: V3, d: V3, ca: Int, cc: Int, cd: Int) {
+            val f = (c - a).cross(d - a).normalized()
+            // Leaned towards the sky, so no flank turns black whichever way it faces.
+            val g = ((if (f.y < 0f) f * -1f else f) + V3(0f, 0.55f, 0f)).normalized()
+            fun soft(v: V3) = (g * 1.6f + V3(v.x - x, h * 0.25f, v.z - z).normalized()).normalized()
+            b.triN(a, c, d, soft(a), soft(c), soft(d), ca, cc, cd)
+        }
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            for (k in 0 until rings.size - 1) {
+                face(p[k][i], p[k + 1][i], p[k + 1][j], tone(k, i), tone(k + 1, i), tone(k + 1, j))
+                face(p[k][i], p[k + 1][j], p[k][j], tone(k, i), tone(k + 1, j), tone(k, j))
+            }
+            val last = rings.size - 1
+            face(p[last][i], top, p[last][j], tone(last, i), peakTone, tone(last, j))
+        }
+    }
+
     private fun tree(b: MeshBuilder, x: Float, y: Float, z: Float, s: Float, rnd: Random) {
         b.push {
             translate(x, y, z)
             rotateY(rnd.nextFloat() * 6.28f)
-            cone(5, 0.07f * s, 0f, 0.32f * s, 0x6B4A2E)
+            cone(6, 0.085f * s, 0f, 0.36f * s, 0x6B4A2E)
             if (rnd.nextFloat() < 0.6f) {
-                val dark = if (rnd.nextBoolean()) 0x1F5A40 else 0x286A44
-                skirt(this, 0.37f * s, 0.16f * s, 0.66f * s, dark, 0x4E9A56)
-                skirt(this, 0.29f * s, 0.42f * s, 0.9f * s, dark, 0x5CAA5C)
-                skirt(this, 0.2f * s, 0.68f * s, 1.16f * s, dark, 0x74BE62)
+                val dark = if (rnd.nextBoolean()) 0x1F5240 else 0x28603E
+                val lean = (rnd.nextFloat() - 0.5f) * 0.06f * s
+                skirt(this, 0.37f * s, 0.14f * s, 0.62f * s, dark, 0x468A4E, 0f, rnd)
+                skirt(this, 0.3f * s, 0.36f * s, 0.84f * s, dark, 0x529A54, lean * 0.4f, rnd)
+                skirt(this, 0.22f * s, 0.59f * s, 1.04f * s, dark, 0x62A858, lean * 0.7f, rnd)
+                skirt(this, 0.14f * s, 0.82f * s, 1.24f * s, dark, 0x78B862, lean, rnd)
             } else {
-                val light = if (rnd.nextBoolean()) 0x8CC83E else 0x74B83A
-                crown(this, 0f, 0.6f * s, 0f, 0.34f * s, 0x2F7034, light)
-                crown(this, 0.2f * s, 0.46f * s, 0.08f * s, 0.22f * s, 0x2F7034, light)
+                val light = if (rnd.nextBoolean()) 0x86B83E else 0x6CA83A
+                val turn = rnd.nextFloat() * 6.28f
+                crown(this, 0f, 0.74f * s, 0f, 0.27f * s, 0x2A6230, light, rnd)
+                for (k in 0..2) {
+                    val a = turn + k * 2.09f
+                    crown(this, cos(a) * 0.19f * s, (0.48f + k * 0.05f) * s, sin(a) * 0.19f * s, 0.21f * s, 0x245A2C, light, rnd)
+                }
             }
         }
     }
 
-    /** One tier of a pine: a smooth cone, dark underneath and light at the tip. */
-    private fun skirt(b: MeshBuilder, r: Float, y0: Float, y1: Float, low: Int, high: Int) {
-        val n = 8
-        val tip = V3(0f, y1, 0f)
+    /** One tier of a pine: drooping branches with ragged tips, dark between them and light at the ends. */
+    private fun skirt(b: MeshBuilder, r: Float, y0: Float, y1: Float, low: Int, high: Int, lean: Float, rnd: Random) {
+        val n = 7
+        val turn = rnd.nextFloat() * 6.28f
+        val top = V3(lean, y1, 0f)
+        val shade = MeshBuilder.mix(low, high, 0.45f)
         for (i in 0 until n) {
-            fun at(k: Int): V3 = V3(cos(k * MeshBuilder.TAU / n) * r, y0, sin(k * MeshBuilder.TAU / n) * r)
-            fun normal(k: Float): V3 = V3(cos(k * MeshBuilder.TAU / n), 0.6f, sin(k * MeshBuilder.TAU / n)).normalized()
-            b.triN(at(i + 1), at(i), tip, normal(i + 1f), normal(i.toFloat()), normal(i + 0.5f), low, low, high)
+            val a = turn + i * MeshBuilder.TAU / n
+            val half = MeshBuilder.TAU / n / 2f
+            val long = r * (0.9f + rnd.nextFloat() * 0.25f)
+            val tip = V3(lean + cos(a) * long, y0 - r * 0.08f, sin(a) * long)
+            val left = V3(lean + cos(a - half) * r * 0.66f, y0 + r * 0.22f, sin(a - half) * r * 0.66f)
+            val right = V3(lean + cos(a + half) * r * 0.66f, y0 + r * 0.22f, sin(a + half) * r * 0.66f)
+            val out = V3(cos(a), 0.8f, sin(a)).normalized()
+            val nl = V3(cos(a - half), 0.5f, sin(a - half)).normalized()
+            val nr = V3(cos(a + half), 0.5f, sin(a + half)).normalized()
+            b.triN(top, left, tip, out, nl, out, shade, low, high)
+            b.triN(top, tip, right, out, out, nr, shade, high, low)
         }
     }
 
     private val ball = MeshBuilder.icosphere(1)
 
-    /** A round crown lit from above. */
-    private fun crown(b: MeshBuilder, x: Float, y: Float, z: Float, r: Float, low: Int, high: Int) {
+    /** A leafy crown: a ball with an uneven, tufted surface, lit from above. */
+    private fun crown(b: MeshBuilder, x: Float, y: Float, z: Float, r: Float, low: Int, high: Int, rnd: Random) {
         val (verts, faces) = ball
         val c = V3(x, y, z)
-        fun tone(v: V3) = MeshBuilder.mix(low, high, (v.y * 0.5f + 0.5f).coerceIn(0f, 1f))
+        val bump = FloatArray(verts.size) { r * (0.84f + rnd.nextFloat() * 0.34f) }
+        val fleck = FloatArray(verts.size) { rnd.nextFloat() * 0.3f - 0.15f }
+        fun tone(i: Int) = MeshBuilder.mix(low, high, (verts[i].y * 0.5f + 0.5f + fleck[i]).coerceIn(0f, 1f))
         for (f in faces) {
-            val p = verts[f[0]]
-            val q = verts[f[1]]
-            val s = verts[f[2]]
-            b.triN(c + p * r, c + q * r, c + s * r, p, q, s, tone(p), tone(q), tone(s))
+            val (i, j, k) = f
+            val p = verts[i] * bump[i]
+            val q = verts[j] * bump[j]
+            val s = verts[k] * bump[k]
+            // Half way between round and faceted: tufts catch the light without looking like a gem.
+            val flat = (q - p).cross(s - p).normalized()
+            val face = if (flat.dot(verts[i]) < 0f) flat * -1f else flat
+            fun n(v: V3) = (v + face * 0.7f).normalized()
+            b.triN(c + p, c + q, c + s, n(verts[i]), n(verts[j]), n(verts[k]), tone(i), tone(j), tone(k))
         }
     }
 

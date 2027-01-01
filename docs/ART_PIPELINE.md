@@ -5,15 +5,16 @@ Nothing here needs the Blender UI.
 
 | Script | Builds |
 |---|---|
-| `tools/blender/kit.py` | The modelling kit: chamfered stone, planks, roofs, cloth, flags, vertex colours and baked ambient occlusion |
-| `tools/blender/stronghold.py` | Towers (3 levels each), weapon heads, the Keep, the rival castle, town buildings, wall, arrow, boulder |
+| `tools/blender/kit.py` | The modelling kit: coursed masonry, slates and tiles, planks, folded cloth, doors, windows, ivy and grass, vertex colours, weathering and baked ambient occlusion |
+| `tools/blender/stronghold.py` | Towers (3 levels each), weapon heads, the Keep, the rival castle, town buildings, wall, arrow, boulder, and the realm's goblin camp, supply wagon and ruins |
 | `tools/blender/figures.py` | Soldiers, villagers and raiders: own bodies on the Kenney skeleton, with its CC0 animations |
-| `tools/blender/build_assets.py` | What still comes straight from the Kenney packs: selection ring, realm camp, cache and ruins |
+| `tools/blender/build_assets.py` | What still comes straight from the Kenney packs: the selection ring |
 | `tools/art/ground_texture.py` | The painted ground texture (needs only Python + numpy) |
 
 Trees, bushes, rocks, the cliffs around the field, tusks, ice crystals and flowers are grown at runtime by
 `engine/Scenery.kt`; roads, ponds, the lakes (ice, lava) around the field and grass are painted by the shader in
-`engine/PaintedGround.kt`. The campaign map's land and trees come from `game/RealmView.kt`.
+`engine/PaintedGround.kt`. The land, trees and mountain peaks of the campaign map and the realm come from `game/RealmView.kt`. The turrets of a
+grown Keep are laid stone by stone in `engine/KeepArt.kt`.
 
 The interface kit is `ui/UiTheme.kt`: `Modifier.raised(Face.…)` for buttons, cards and panels, `Modifier.tray` for sunken
 boxes, `GameText` for lettering (outlined when it uses `GameFont`) and `GameBar` for progress bars.
@@ -38,7 +39,7 @@ $B = 'C:\Users\maria\Tools\blender-5.2.5\blender-5.2.5-windows-x64\blender.exe'
 & $B --background --factory-startup --python tools\blender\stronghold.py -- "$PWD" keep archer_1 --sheet out.png
 # Characters
 & $B --background --factory-startup --python tools\blender\figures.py -- "$PWD"
-# Realm props and the selection ring
+# The selection ring
 & $B --background --factory-startup --python tools\blender\build_assets.py -- "$PWD"
 # Ground texture -> app/src/main/assets/textures/ground.png
 python tools\art\ground_texture.py "$PWD"
@@ -57,4 +58,5 @@ python tools\art\ground_texture.py "$PWD"
 - Characters keep only the animations the game uses (walk, sprint, idle, die, attack, shoot poses).
 - Defenders are blue and gold, raiders red and dark with green skin, so sides read at a glance.
 - Colours live in the vertices; the materials are only `Paint`, `Shine`, `Glow` and `Frost`. No textures, no outlines.
+- Budget: troops and raiders 3-5k triangles, towers and houses 2-8k, the Keep 23k. Small parts are plain 12-triangle boxes.
 - To restyle: edit the functions in `stronghold.py` or `figures.py`, rebuild with `--sheet`, then re-render the icons.

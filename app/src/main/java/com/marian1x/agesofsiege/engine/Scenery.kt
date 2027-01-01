@@ -151,7 +151,7 @@ internal object SceneryArt {
 
     private fun MeshBuilder.trunk(r: Float, h: Float, c: Int) {
         val dark = MeshBuilder.mix(c, 0x1A0E08, 0.4f)
-        val n = 7
+        val n = 8
         for (i in 0 until n) {
             val a0 = i * MeshBuilder.TAU / n
             val a1 = (i + 1) * MeshBuilder.TAU / n
@@ -159,13 +159,16 @@ internal object SceneryArt {
             val n1 = V3(cos(a1), 0.1f, sin(a1))
             // Flared roots, slim top.
             val rings = floatArrayOf(r * 1.7f, r, r * 0.8f)
-            val ys = floatArrayOf(0f, h * 0.22f, h)
-            val cs = intArrayOf(c, c, dark)
+            // Every second edge is a root below and a ridge of bark above.
+            val w0 = if (i % 2 == 0) floatArrayOf(1.35f, 1.1f, 1f) else floatArrayOf(0.72f, 0.9f, 1f)
+            val w1 = if (i % 2 == 1) floatArrayOf(1.35f, 1.1f, 1f) else floatArrayOf(0.72f, 0.9f, 1f)
+            val ys = floatArrayOf(-0.01f, h * 0.22f, h)
+            val cs = intArrayOf(MeshBuilder.mix(c, 0x5A6A38, 0.35f), if (i % 2 == 0) c else MeshBuilder.mix(c, dark, 0.5f), dark)
             for (k in 0..1) {
-                val p00 = V3(n0.x * rings[k], ys[k], n0.z * rings[k])
-                val p10 = V3(n1.x * rings[k], ys[k], n1.z * rings[k])
-                val p01 = V3(n0.x * rings[k + 1], ys[k + 1], n0.z * rings[k + 1])
-                val p11 = V3(n1.x * rings[k + 1], ys[k + 1], n1.z * rings[k + 1])
+                val p00 = V3(n0.x * rings[k] * w0[k], ys[k], n0.z * rings[k] * w0[k])
+                val p10 = V3(n1.x * rings[k] * w1[k], ys[k], n1.z * rings[k] * w1[k])
+                val p01 = V3(n0.x * rings[k + 1] * w0[k + 1], ys[k + 1], n0.z * rings[k + 1] * w0[k + 1])
+                val p11 = V3(n1.x * rings[k + 1] * w1[k + 1], ys[k + 1], n1.z * rings[k + 1] * w1[k + 1])
                 triN(p00, p10, p11, n0, n1, n1, cs[k], cs[k], cs[k + 1])
                 triN(p00, p11, p01, n0, n1, n0, cs[k], cs[k + 1], cs[k + 1])
             }

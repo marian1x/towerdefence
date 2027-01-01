@@ -147,8 +147,13 @@ internal class EraVisuals(private val renderer: Renderer3D, private val models: 
     companion object {
         fun MeshBuilder.structureKit(era: Era, defId: String, w: Int, h: Int, top: Float) {
             if (defId == "wall") {
-                val center = (top * 0.8f).coerceAtLeast(0.15f)
-                cbox(w * 0.86f, h * 0.79f, center, top + 0.08f, frame(era), era.accentRgb)
+                // Plates bolted around the masonry; the battlements stay free.
+                cbox(w * 1f, h * 0.8f, 0.17f, 0.3f, frame(era))
+                cbox(w * 1f, h * 0.82f, 0.215f, 0.255f, era.accentRgb)
+                for (x in listOf(-0.42f, 0.42f)) push {
+                    translate(x * w, 0f, 0f)
+                    cbox(0.09f, h * 0.84f, 0.05f, 0.5f, frame(era))
+                }
                 return
             }
             // A chimney or mast behind the ridge, just clear of the roof.
