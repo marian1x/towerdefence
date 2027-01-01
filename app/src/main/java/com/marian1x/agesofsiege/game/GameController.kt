@@ -2006,8 +2006,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun advanceEra() {
+        val before = campaign.evolution.era
         when (val r = campaign.advanceEra()) {
             is CommandResult.Ok -> {
+                if (campaign.evolution.era == before) return greatWorkDone("Great work ${campaign.evolution.works} of ${campaign.worksPerGoal} finished", before.accentRgb)
                 audio.play("victory", 0.9f, minGapMs = 0)
                 val k = campaign.base.keep
                 val accent = campaign.evolution.era.accentRgb
@@ -2027,9 +2029,21 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
     }
 
+    /** One part of an age or of an Ark stage is paid (long games). */
+    private fun greatWorkDone(text: String, accent: Int) {
+        audio.play("upgrade", 0.9f, minGapMs = 0)
+        handleEvents(campaign.base.drainEvents())
+        toast(text, 0xFF000000L or accent.toLong())
+        hud.evolutionVersion++
+        save()
+        refreshHud()
+    }
+
     fun buildArkStage() {
+        val before = campaign.evolution.arkStage
         when (val r = campaign.buildArkStage()) {
             is CommandResult.Ok -> {
+                if (campaign.evolution.arkStage == before) return greatWorkDone("Ark part ${campaign.evolution.works} of ${campaign.worksPerGoal} is in place", 0xD946EF)
                 audio.play("victory", 0.9f, minGapMs = 0)
                 val stage = campaign.evolution.arkStage
                 hud.evolutionVersion++
@@ -2064,7 +2078,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             championKills = best?.kills ?: 0,
         )
         val world = "Galaxy ${roman(campaign.evolution.galaxy)}"
-        return SeasonFinale(world, days, 2, SeasonStory.solo(world, days, you, campaign.rival))
+        return SeasonFinale(world, days, 2, SeasonStory.solo(world, days, you, campaign.lords.maxBy { (if (it.vassal) 500 else 0) + 100 * it.defeats + 50 * it.frontier.ark + it.era.index }))
     }
 
     fun replayLaunch() {
@@ -2181,7 +2195,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun updateCampaignSettings(s: CampaignSettings) {
         campaign.updateSettings(s)
-        hud.settings = s
+        hud.settings = campaign.settings
     }
 
     fun applyPrefs() {

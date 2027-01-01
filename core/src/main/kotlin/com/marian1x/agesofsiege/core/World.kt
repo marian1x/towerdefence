@@ -159,6 +159,18 @@ class World(val seed: Long) {
         }
     }
 
+    /** Another lord settles at ([x], [y]): clear ground, a road to your capital and no landmark next door. */
+    internal fun addCapital(id: Int, x: Int, y: Int): Poi {
+        for (cy in y - 1..y + 1) for (cx in x - 1..x + 1) if (inBounds(cx, cy)) terrain[idx(cx, cy)] = Terrain.GRASS
+        if (path(home.first, home.second, x, y) == null) {
+            // The row of the first capitals is connected for sure.
+            for (cy in minOf(y, home.second)..maxOf(y, home.second)) if (!terrainAt(x, cy).passable) terrain[idx(x, cy)] = Terrain.GRASS
+            for (cx in minOf(x, home.first)..maxOf(x, home.first)) if (!terrainAt(cx, home.second).passable) terrain[idx(cx, home.second)] = Terrain.GRASS
+        }
+        pois.removeAll { it.kind != PoiKind.RIVAL_CAPITAL && abs(it.x - x) + abs(it.y - y) < 4 }
+        return Poi(id, PoiKind.RIVAL_CAPITAL, x, y, power = 160f, loot = Cost()).also { pois += it }
+    }
+
     // -------------------------------------------------------------- pathfinding
 
     internal fun reachableFrom(x: Int, y: Int): Set<Int> {

@@ -160,12 +160,14 @@ data class EvolutionState(
     /** Player-founded satellite cities / colonies across the Realm map. */
     var colonies: MutableList<Colony> = ArrayList(),
     var keepLevel: Int = 1,
+    /** Long games: finished parts of the next age or Ark stage. */
+    var works: Int = 0,
 ) {
     val arkLaunched: Boolean get() = arkStage >= EvolutionContent.ARK_STAGES.size
     /** Additive era income bonus above baseline 1.0x. */
     val eraIncomeBonus: Float get() = era.productionMult - 1f
     /** Additive prestige + Ark income bonus (+10% per extra galaxy, +8% per Ark stage). */
-    val prestigeIncomeBonus: Float get() = 0.10f * (galaxy - 1) + 0.08f * arkStage
+    val prestigeIncomeBonus: Float get() = 0.10f * (galaxy - 1) + 0.08f * arkStage + 0.01f * works
     /** Additive Research colony income bonus (+8% per Research colony level). */
     val researchIncomeBonus: Float get() = 0.08f * colonies.filter { it.focus == ColonyFocus.RESEARCH }.sumOf { it.level }
     /** Permanent production multiplier from conquered galaxies + built Ark stages. */

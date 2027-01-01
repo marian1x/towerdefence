@@ -33,6 +33,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,11 +51,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.BuildConfig
 import com.marian1x.agesofsiege.R
+import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.core.CampaignSettings
 import com.marian1x.agesofsiege.core.Difficulty
 import com.marian1x.agesofsiege.core.LevelDef
 import com.marian1x.agesofsiege.core.Levels
-import com.marian1x.agesofsiege.core.Pace
+import com.marian1x.agesofsiege.core.RealmPace
 import com.marian1x.agesofsiege.game.GameController
 import com.marian1x.agesofsiege.game.Overlay
 import com.marian1x.agesofsiege.game.Screen
@@ -362,11 +364,12 @@ fun NewGamePanel(c: GameController) {
     val current = c.hud.settings
     var name by remember { mutableStateOf(current.lordName) }
     var difficulty by remember { mutableStateOf(current.difficulty) }
-    var pace by remember { mutableStateOf(current.pace) }
+    var tempo by remember { mutableStateOf(current.tempo) }
+    var lords by remember { mutableIntStateOf(current.lords) }
     val back = { c.hud.overlay = if (c.hud.screen == Screen.MENU) Overlay.NONE else Overlay.PAUSE }
     GameDialog("Offline Evolution vs AI", onClose = back) {
         GameText(
-            "Evolve from a Medieval fortress to a Cyberpunk megacity and launch The Orbital Ark to conquer new Galaxies. 100% offline — time pauses whenever you close the app.",
+            "Evolve from a Medieval fortress to a Cyberpunk megacity and launch The Orbital Ark to conquer new Galaxies. 100% offline: time only runs while you play.",
             color = TextDim, fontSize = 12.sp, lineHeight = 16.sp,
         )
         SectionLabel("Your commander name")
@@ -378,21 +381,30 @@ fun NewGamePanel(c: GameController) {
             ),
             modifier = Modifier.fillMaxWidth(),
         )
+        SectionLabel("AI lords")
+        ChipRow((1..Campaign.MAX_LORDS).map { "$it" }, lords - 1) { lords = it + 1 }
+        GameText(
+            if (lords == 1) "One rival lord on the other side of the realm."
+            else "$lords lords, each with a capital and a temper of their own. They want your land, and each other's.",
+            color = TextDim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp),
+        )
         SectionLabel("Difficulty")
         ChipRow(Difficulty.entries.map { it.label }, difficulty.ordinal) { difficulty = Difficulty.entries[it] }
         GameText(
             when (difficulty) {
-                Difficulty.EASY -> "The rival thinks slowly, makes mistakes and leaves your outposts alone."
-                Difficulty.NORMAL -> "The rival watches your army, raids when it is away and wants your outposts."
-                Difficulty.HARD -> "The rival plays like a good player: no mistakes, raids at the worst moment, learns from every defeat and races you to the Ark."
+                Difficulty.EASY -> "The lords think slowly, make mistakes and leave your outposts alone."
+                Difficulty.NORMAL -> "The lords watch your army, raid when it is away and want your outposts."
+                Difficulty.HARD -> "The lords play like good players: no mistakes, raids at the worst moment, they learn from every defeat and race you to the Ark."
             },
             color = TextDim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp),
         )
         SectionLabel("Game pace")
-        ChipRow(Pace.entries.map { it.label }, pace.ordinal) { pace = Pace.entries[it] }
+        ChipRow(RealmPace.entries.map { it.label }, tempo.ordinal) { tempo = RealmPace.entries[it] }
         GameText(
-            "Pace speeds up production, marches and how fast your rival grows. Time is paused while the game is closed.",
-            color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
+            "To the Orbital Ark: ${tempo.estimate}" + (if (tempo.hours > 1) ", around ${tempo.hours} hours of play" else "") + ". " +
+                (if (tempo.works > 1) "Every age is built in ${tempo.works} great works, and raiders grow stronger more slowly. " else "") +
+                "The pace can't be changed later.",
+            color = TextDim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp),
         )
         if (c.hasSave) {
             GameText("Starting a new realm replaces your current game.", color = Color(0xFFFFB070), fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
@@ -401,7 +413,7 @@ fun NewGamePanel(c: GameController) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MenuButton("CANCEL", Modifier.weight(1f)) { back() }
             MenuButton("START", Modifier.weight(1f), primary = true, icon = GameIcon.PLAY) {
-                c.newGame(CampaignSettings(name.ifBlank { "Lord of the Keep" }, difficulty, pace))
+                c.newGame(CampaignSettings(name.ifBlank { "Lord of the Keep" }, difficulty, tempo = tempo, lords = lords))
             }
         }
     }
@@ -479,7 +491,7 @@ fun PauseMenu(c: GameController) {
             MenuButton(leave, Modifier.fillMaxWidth(), icon = GameIcon.BACK) { c.leaveBattle() }
             return@GameDialog
         }
-        GameText("${c.hud.settings.lordName} · ${c.hud.settings.difficulty.label} · ${c.hud.settings.pace.label} pace", color = TextDim, fontSize = 13.sp)
+        GameText("${c.hud.settings.lordName} · ${c.hud.settings.difficulty.label} · ${if (c.inMatch) c.hud.settings.pace.label else c.hud.settings.tempo.label} pace", color = TextDim, fontSize = 13.sp)
         Spacer(Modifier.height(10.dp))
         QuickAudioStrip(c)
         Spacer(Modifier.height(10.dp))
@@ -556,10 +568,6 @@ fun SettingsPanel(c: GameController) {
             )
             if (c.hud.screen != Screen.MENU && !c.inMatch && !c.hud.inBattle && c.city == null) {
                 Spacer(Modifier.height(10.dp))
-                GameText("Game pace", color = Color.White, fontSize = 13.sp)
-                Spacer(Modifier.height(4.dp))
-                ChipRow(Pace.entries.map { it.label }, s.pace.ordinal) { c.updateCampaignSettings(s.copy(pace = Pace.entries[it])) }
-                Spacer(Modifier.height(8.dp))
                 GameText("Difficulty", color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
                 ChipRow(Difficulty.entries.map { it.label }, s.difficulty.ordinal) { c.updateCampaignSettings(s.copy(difficulty = Difficulty.entries[it])) }

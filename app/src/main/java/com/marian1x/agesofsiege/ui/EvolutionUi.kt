@@ -68,7 +68,7 @@ fun EvolutionDialog(c: GameController) {
         Spacer(Modifier.height(8.dp))
 
         if (c.canOpenKeep) {
-            val keepCost = EvolutionContent.keepUpgradeCost(evo.keepLevel)
+            val keepCost = camp.keepUpgradeCost()
             SectionLabel("Keep Level ${evo.keepLevel}/${EvolutionContent.MAX_KEEP_LEVEL}")
             GameText("HP ${hud.keepHp}/${hud.keepMax} · Keep production ${100 + (evo.keepLevel - 1) * 20}%", color = GoldLight, fontSize = 13.sp)
             if (keepCost != null) {
@@ -142,19 +142,23 @@ fun EvolutionDialog(c: GameController) {
                     Column(Modifier.weight(1f)) {
                         GameText(nextEra.label, color = nextAccent, fontFamily = GameFont, fontSize = 17.sp)
                         GameText(nextEra.tagline, color = TextDim, fontSize = 11.sp)
+                        if (camp.worksPerGoal > 1) GameText(
+                            "Great work ${evo.works + 1}/${camp.worksPerGoal}: ${camp.workName(nextEra)}",
+                            color = GoldLight, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp),
+                        )
                         Spacer(Modifier.height(4.dp))
                         GameText(
-                            "Wave ${camp.base.wave}/${nextEra.minWave} · Structures $built/${nextEra.minStructures}",
-                            color = if (camp.base.wave >= nextEra.minWave && built >= nextEra.minStructures) Success else Color(0xFFFFC59A),
+                            "Wave ${camp.base.wave}/${camp.eraWave(nextEra)} · Structures $built/${nextEra.minStructures}",
+                            color = if (camp.base.wave >= camp.eraWave(nextEra) && built >= nextEra.minStructures) Success else Color(0xFFFFC59A),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(3.dp))
-                        CostRow(nextEra.unlockCost, camp.base.res.canAfford(nextEra.unlockCost), fontSize = 11)
+                        camp.eraCost()?.let { CostRow(it, camp.base.res.canAfford(it), fontSize = 11) }
                     }
                     Spacer(Modifier.width(10.dp))
                     MenuButton(
-                        text = "EVOLVE",
+                        text = if (evo.works + 1 < camp.worksPerGoal) "BUILD" else "EVOLVE",
                         primary = canAdv,
                         enabled = canAdv,
                         icon = GameIcon.CROWN,
@@ -191,7 +195,7 @@ fun EvolutionDialog(c: GameController) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 for (col in evo.colonies) {
                     val colAccent = Color(0xFF000000L or col.focus.accentRgb.toLong())
-                    val upCost = EvolutionContent.colonyUpgradeCost(col.level)
+                    val upCost = camp.colonyUpgradeCost(col.level)
                     val (canUp, _) = camp.canUpgradeColony(col.id)
                     Row(
                         Modifier
@@ -266,8 +270,9 @@ fun EvolutionDialog(c: GameController) {
                         .background(Brush.horizontalGradient(listOf(Color(0xFF38BDF8), arkColor, GoldLight))),
                 )
             }
-            val rival = camp.rival
-            if (camp.mp == null && rival.contact && !rival.vassal && rival.frontier.ark > 0) {
+            // The lord who is closest to the stars.
+            val rival = camp.lords.filter { camp.mp == null && it.contact && !it.vassal && it.frontier.ark > 0 }.maxByOrNull { it.frontier.ark }
+            if (rival != null) {
                 Spacer(Modifier.height(5.dp))
                 GameText(
                     if (rival.arkLaunched) "${rival.name} left the galaxy before you." else "${rival.name}: stage ${rival.frontier.ark}/${arkStages.size}. Storm the capital to throw them back.",
@@ -295,7 +300,7 @@ fun EvolutionDialog(c: GameController) {
             } else if (nextStage != null) {
                 val (canBuild, arkReason) = camp.canBuildArkStage()
                 GameText(
-                    "Stage ${nextStage.stage}: ${nextStage.name}",
+                    "Stage ${nextStage.stage}: ${nextStage.name}" + if (camp.worksPerGoal > 1) " · part ${evo.works + 1}/${camp.worksPerGoal}" else "",
                     color = Color.White,
                     fontFamily = GameFont,
                     fontSize = 14.sp,
@@ -304,7 +309,7 @@ fun EvolutionDialog(c: GameController) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        CostRow(nextStage.cost, camp.base.res.canAfford(nextStage.cost), fontSize = 11)
+                        camp.arkCost()?.let { CostRow(it, camp.base.res.canAfford(it), fontSize = 11) }
                         if (!canBuild && arkReason != null) {
                             Spacer(Modifier.height(3.dp))
                             GameText(arkReason, color = Color(0xFFFFB070), fontSize = 10.sp)
@@ -312,7 +317,7 @@ fun EvolutionDialog(c: GameController) {
                     }
                     Spacer(Modifier.width(10.dp))
                     MenuButton(
-                        text = if (nextStage.stage == arkStages.size) "LAUNCH ARK" else "BUILD STAGE ${nextStage.stage}",
+                        text = if (evo.works + 1 < camp.worksPerGoal) "BUILD PART ${evo.works + 1}" else if (nextStage.stage == arkStages.size) "LAUNCH ARK" else "BUILD STAGE ${nextStage.stage}",
                         primary = canBuild,
                         enabled = canBuild,
                     ) { c.buildArkStage() }

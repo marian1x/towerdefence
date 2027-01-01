@@ -50,10 +50,12 @@ import com.marian1x.agesofsiege.core.ColonyFocus
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.EvolutionContent
+import com.marian1x.agesofsiege.core.LordNature
 import com.marian1x.agesofsiege.core.MatchMode
 import com.marian1x.agesofsiege.core.Phase
 import com.marian1x.agesofsiege.core.Poi
 import com.marian1x.agesofsiege.core.PoiKind
+import com.marian1x.agesofsiege.core.Rival
 import com.marian1x.agesofsiege.core.RivalMission
 import com.marian1x.agesofsiege.core.World
 import com.marian1x.agesofsiege.game.GameController
@@ -230,13 +232,14 @@ private fun RealmLabels(c: GameController) {
             tag(a[0], a[1], a[2], "${col.name} · Lv.${col.level}", 0xFF000000.toInt() or col.focus.accentRgb)
         }
         for (p in world.pois) {
-            val visible = world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact)
+            val visible = world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && camp.lordAt(p.id)?.contact == true)
             if (!visible) continue
-            if (camp.rivalControls(p.id)) {
-                val level = camp.rival.frontier.bases[p.id]
+            val holder = camp.lordOf(p.id)
+            if (holder != null) {
+                val level = holder.frontier.bases[p.id]
                 val a = c.realm.labelAnchor(p.x, p.y, if (level != null) 2.5f else 1.8f)
                 val label = camp.rivalBaseName(p.id) + if (level == null) "" else " · Lv.$level"
-                tag(a[0], a[1], a[2], label, if (camp.rival.vassal) 0xFF9CE8A8.toInt() else 0xFFFF8A7A.toInt(), 0xCC3A1010.toInt())
+                tag(a[0], a[1], a[2], label, lordColor(camp, holder), 0xCC2A1218.toInt())
                 continue
             }
             if (p.cleared && p.kind != PoiKind.RUINS && p.kind != PoiKind.RIVAL_CAPITAL) continue
@@ -246,8 +249,9 @@ private fun RealmLabels(c: GameController) {
                 PoiKind.CAMP -> tag(a[0], a[1], a[2], "Camp ⚔${p.power.toInt()}", 0xFFFFB0A0.toInt())
                 PoiKind.RUINS -> if (p.cleared) tag(a[0], a[1], a[2], "Ruins ✓", 0xFF9CE8A8.toInt())
                 else tag(a[0], a[1], a[2], "Ruins ⚔${p.power.toInt()}", 0xFFE0D0FF.toInt())
-                PoiKind.RIVAL_CAPITAL -> if (camp.rival.vassal) tag(a[0], a[1], a[2], "${camp.rival.name} (vassal)", 0xFF9CE8A8.toInt())
-                else tag(a[0], a[1], a[2], "${camp.rival.name} ⚔${camp.rival.defense.toInt()}", 0xFFFF8A7A.toInt(), 0xCC3A1010.toInt())
+                PoiKind.RIVAL_CAPITAL -> camp.lordAt(p.id)?.let { lord ->
+                    tag(a[0], a[1], a[2], if (lord.vassal) "${lord.name} (vassal)" else "${lord.name} ⚔${lord.defense.toInt()}", lordColor(camp, lord), 0xCC2A1218.toInt())
+                }
             }
         }
         for (e in camp.expeditions) {
@@ -266,51 +270,72 @@ private fun RealmLabels(c: GameController) {
             val state = if (e.besieging) "⚔ sieging " else if (e.returning) "↩ " else ""
             tag(a[0], a[1], a[2], "$owner$state${e.troops.size} ⚔$power", color)
         }
-        if (view == null) for (march in listOfNotNull(camp.rival.frontier.expedition, camp.rival.frontier.raid)) {
+        if (view == null) for (lord in camp.lords) for (march in listOfNotNull(lord.frontier.expedition, lord.frontier.raid)) {
             if (!world.isExplored(march.cell % World.W, march.cell / World.W)) continue
             val a = c.realm.rivalMarchAnchor(march)
             val label = when (march.mission) {
-                RivalMission.SCOUT -> "Rival scouts"
-                RivalMission.CONQUER -> "Rival expedition"
+                RivalMission.SCOUT -> if (camp.lords.size > 1) "${lord.name}'s scouts" else "Rival scouts"
+                RivalMission.CONQUER -> if (camp.lords.size > 1) "${lord.name}'s army" else "Rival expedition"
                 RivalMission.RAID -> "Raid · ${march.units} troops"
             }
-            tag(a[0], a[1], a[2], label, 0xFFFF8A7A.toInt(), 0xCC3A1010.toInt())
+            tag(a[0], a[1], a[2], label, lordColor(camp, lord), 0xCC2A1218.toInt())
         }
     }
 }
+
+private val LORD_COLORS = intArrayOf(0xFFFF8A7A.toInt(), 0xFFFFC04D.toInt(), 0xFFC79BFF.toInt(), 0xFF6FD6FF.toInt(), 0xFFFF9BD2.toInt())
+
+private fun lordColor(camp: Campaign, lord: Rival): Int =
+    if (lord.vassal) 0xFF9CE8A8.toInt() else LORD_COLORS[camp.lords.indexOf(lord).coerceAtLeast(0) % LORD_COLORS.size]
 
 @Composable
 private fun RivalStatus(c: GameController) {
     c.hud.realmSecond
     val camp = c.campaign
-    val r = camp.rival
-    val known = r.contact || camp.world.isExplored(camp.world.rivalHome.first, camp.world.rivalHome.second)
-    SectionLabel("Rival")
-    when {
-        !known -> GameText("A rival lord rules somewhere to the east. Explore to find them.", color = TextDim, fontSize = 12.sp)
-        r.vassal -> GameText("${r.name} is your vassal and pays tribute.", color = Color(0xFF9CE8A8), fontSize = 13.sp)
-        else -> {
-            GameText("${r.name} · ${r.era.shortLabel}", color = Color(0xFFFF8A7A), fontFamily = GameFont, fontSize = 16.sp)
-            GameText("Capital defense ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
-            val f = r.frontier
-            if (r.contact) GameText(
-                if (r.arkLaunched) "Their Ark has left the galaxy" else if (f.ark > 0) "Orbital Ark: stage ${f.ark}/5" else f.goal.label,
-                color = if (f.ark > 0) Color(0xFFF0ABFC) else Color(0xFFFFC59A), fontSize = 12.sp,
-            )
-            if (f.ark > 0 && !r.arkLaunched) GameText("Every time you storm the capital, a stage falls.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
-            val knownBases = camp.world.pois.count { it.id in r.frontier.bases && camp.world.isExplored(it.x, it.y) }
-            GameText("Discovered rival bases: $knownBases", color = TextDim, fontSize = 12.sp)
-            val raid = r.frontier.raid
-            when {
-                raid != null -> GameText("Raid from ${raid.origin} · ~${raid.secondsRemaining(camp.settings.pace)}s to your base",
-                    color = Color(0xFFFFA18F), fontSize = 12.sp)
-                camp.base.pendingRivalUnits > 0 -> GameText("Rival troops will join the next wave.", color = Color(0xFFFFA18F), fontSize = 12.sp)
-                r.contact -> GameText("Rival musters again in ~${(r.raidTimer / camp.settings.pace.mult).toInt().coerceAtLeast(0)}s",
-                    color = TextDim, fontSize = 12.sp)
-            }
+    val known = camp.lords.filter { it.contact || camp.world.isExplored(it.homeX, it.homeY) }
+    val hidden = camp.lords.size - known.size
+    SectionLabel(if (camp.lords.size == 1) "Rival" else "Lords of the realm")
+    for (lord in known) LordStatus(c, lord)
+    if (hidden > 0) GameText(
+        if (camp.lords.size == 1) "A rival lord rules somewhere to the east. Explore to find them."
+        else if (known.isEmpty()) "$hidden lords rule somewhere in this realm. Explore to find them."
+        else "$hidden more ${if (hidden == 1) "lord is" else "lords are"} still hidden in the mist.",
+        color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
+    )
+    if (camp.base.pendingRivalUnits > 0) GameText("Rival troops will join the next wave.", color = Color(0xFFFFA18F), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun LordStatus(c: GameController, r: Rival) {
+    c.hud.realmSecond // the same lord object changes all the time
+    val camp = c.campaign
+    val f = r.frontier
+    val color = Color(lordColor(camp, r))
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        GameText("${r.name} · ${r.era.shortLabel}", color = color, fontFamily = GameFont, fontSize = 15.sp)
+        if (r.nature != LordNature.STEADY) GameText("${r.nature.label} · ${r.nature.text}", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+        if (r.vassal) {
+            GameText("Your vassal. Pays tribute.", color = color, fontSize = 12.sp)
+            return@Column
+        }
+        GameText("Capital ⚔ ${r.defense.toInt()} · victories ${r.defeats}/3", color = Color.White, fontSize = 12.sp)
+        if (r.contact) GameText(
+            if (r.arkLaunched) "Their Ark has left the galaxy" else if (f.ark > 0) "Orbital Ark: stage ${f.ark}/5" else f.goal.label,
+            color = if (f.ark > 0) Color(0xFFF0ABFC) else Color(0xFFFFC59A), fontSize = 12.sp,
+        )
+        if (f.ark > 0 && !r.arkLaunched) GameText("Every time you storm the capital, a stage falls.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+        val knownBases = camp.world.pois.count { it.id in f.captured && camp.world.isExplored(it.x, it.y) }
+        if (knownBases > 0) GameText("Known outposts and cities: $knownBases", color = TextDim, fontSize = 12.sp)
+        val raid = f.raid
+        val speed = camp.settings.speed
+        when {
+            raid != null -> GameText("Raid from ${raid.origin} · ~${span(raid.secondsRemaining(speed))} to your base", color = Color(0xFFFFA18F), fontSize = 12.sp)
+            r.contact -> GameText("Musters again in ~${span((r.raidTimer / speed).toInt().coerceAtLeast(0))}", color = TextDim, fontSize = 12.sp)
         }
     }
 }
+
+private fun span(seconds: Int): String = if (seconds < 100) "${seconds}s" else "${(seconds + 30) / 60} min"
 
 /** Multiplayer: the other player's status (and the AI rival in co-op). */
 @Composable
@@ -375,8 +400,10 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
     val explored = world.isExplored(x, y)
     val terrain = world.terrainAt(x, y)
     val colony = camp.colonyAt(x, y)
-    val poi = world.poiAt(x, y)?.takeIf { explored || (it.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact) }
+    val poi = world.poiAt(x, y)?.takeIf { explored || (it.kind == PoiKind.RIVAL_CAPITAL && camp.lordAt(it.id)?.contact == true) }
     val rivalSite = poi?.takeIf { camp.rivalControls(it.id) }
+    /** The lord who rules the selected place. */
+    val lord = poi?.let { camp.lordOf(it.id) ?: camp.lordAt(it.id).takeIf { _ -> it.kind == PoiKind.RIVAL_CAPITAL } }
     val isHome = x == world.home.first && y == world.home.second
     val view = camp.mp
     val players = c.mp?.realmPlayers.orEmpty().ifEmpty { view?.players.orEmpty() }
@@ -391,7 +418,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             colony != null -> "${colony.name} · Lv.${colony.level}"
             target != null -> "${target.name}'s capital"
             rivalSite != null -> camp.rivalBaseName(rivalSite.id)
-            poi != null -> if (poi.kind == PoiKind.RIVAL_CAPITAL) "${camp.rival.name}'s capital" else poi.kind.label
+            poi != null -> if (poi.kind == PoiKind.RIVAL_CAPITAL) "${lord?.name}'s capital" else poi.kind.label
             !explored -> "Unexplored land"
             else -> terrain.name.lowercase().replaceFirstChar { it.uppercase() }
         }
@@ -404,7 +431,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             val accent = Color(0xFF000000L or colony.focus.accentRgb.toLong())
             GameText("${colony.focus.label} · ${colony.focus.summary}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
-            val upCost = EvolutionContent.colonyUpgradeCost(colony.level)
+            val upCost = camp.colonyUpgradeCost(colony.level)
             if (upCost != null) {
                 val (canUp, upReason) = camp.canUpgradeColony(colony.id)
                 CostRow(upCost, camp.base.res.canAfford(upCost), fontSize = 11)
@@ -451,12 +478,12 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
         )
         else if (rivalSite != null) {
             val description = when {
-                camp.rival.vassal -> "Held by your vassal."
-                rivalSite.id in camp.rival.frontier.bases -> "Forward base · Send troops to stop it launching raids."
-                else -> "Captured camp · Take it before the rival builds a base."
+                lord?.vassal == true -> "Held by your vassal."
+                lord != null && rivalSite.id in lord.frontier.bases -> "Forward base of ${lord.name} · Send troops to stop it launching raids."
+                else -> "Held by ${lord?.name} · Take it before a base stands here."
             }
             GameText(description, color = TextDim, fontSize = 12.sp)
-            if (camp.rival.vassal) return@Column
+            if (lord?.vassal == true) return@Column
         }
         else if (poi != null) PoiDetails(camp, poi)
         else GameText(if (explored) "Send scouts to reveal the land around it, or found a satellite city." else "Unknown. Send soldiers to scout.", color = TextDim, fontSize = 12.sp)
@@ -466,7 +493,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             (poi == null || (poi.cleared && poi.kind != PoiKind.RIVAL_CAPITAL))
         if (settleableTile) {
             val cap = EvolutionContent.maxColoniesFor(camp.evolution.era)
-            val cost = EvolutionContent.colonyFoundCost(camp.evolution.colonies.size)
+            val cost = camp.colonyFoundCost()
             val (canFound, foundReason) = camp.canFoundColony(x, y)
             Spacer(Modifier.height(8.dp))
             Column(
@@ -512,7 +539,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             }
         }
         if (rivalSite == null && poi?.cleared == true && poi.kind != PoiKind.RIVAL_CAPITAL) return@Column
-        if (poi?.kind == PoiKind.RIVAL_CAPITAL && camp.rival.vassal) return@Column
+        if (poi?.kind == PoiKind.RIVAL_CAPITAL && lord?.vassal == true) return@Column
 
         camp.etaSeconds(x, y)?.let { GameText("March time: ~${it}s each way", color = TextDim, fontSize = 12.sp) }
         SectionLabel("Choose soldiers")
@@ -538,7 +565,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             else (squadPower * camp.evolution.era.troopPowerMult * camp.evolution.colonyTroopPowerMult * camp.armory.troopPower).toInt()
         val defense = target?.takeUnless { isAlly }?.defense?.toInt()
             ?: rivalSite?.let { camp.rivalBaseDefense(it.id).toInt() }
-            ?: poi?.let { if (it.kind == PoiKind.RIVAL_CAPITAL) camp.rival.defense else it.power }?.toInt() ?: 0
+            ?: poi?.let { if (it.kind == PoiKind.RIVAL_CAPITAL) lord?.defense ?: 0f else it.power }?.toInt() ?: 0
         GameText(
             "Squad power ⚔ $power" + if (defense > 0) "  vs  defense ⚔ $defense" else "",
             color = if (defense == 0 || power >= defense) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 13.sp,
@@ -572,12 +599,12 @@ private fun PoiDetails(camp: Campaign, poi: Poi) {
         PoiKind.CAMP, PoiKind.RUINS ->
             if (poi.cleared) GameText("Cleared.", color = Color(0xFF9CE8A8), fontSize = 12.sp)
             else GameText("Guarded (defense ⚔ ${poi.power.toInt()}). Loot: $lootText", color = TextDim, fontSize = 12.sp)
-        PoiKind.RIVAL_CAPITAL -> GameText(
+        PoiKind.RIVAL_CAPITAL -> camp.lordAt(poi.id)?.let { lord -> GameText(
             if (camp.mp?.mode == MatchMode.VERSUS)
-                "Defense ⚔ ${camp.rival.defense.toInt()}. Your army storms ${camp.rival.name}'s base for real – their towers and soldiers fight back. Every attacker who reaches the keep steals 5% of their resources."
-            else "Defense ⚔ ${camp.rival.defense.toInt()}. Win 3 assaults to make ${camp.rival.name} your vassal. Each victory plunders their treasury.",
+                "Defense ⚔ ${lord.defense.toInt()}. Your army storms ${lord.name}'s base for real – their towers and soldiers fight back. Every attacker who reaches the keep steals 5% of their resources."
+            else "Defense ⚔ ${lord.defense.toInt()}. Win 3 assaults to make ${lord.name} your vassal. Each victory plunders their treasury.",
             color = TextDim, fontSize = 12.sp,
-        )
+        ) }
     }
 }
 

@@ -1,5 +1,9 @@
 package com.marian1x.agesofsiege.core
 
+import kotlin.math.sqrt
+import kotlin.math.pow
+import kotlin.math.ln
+import kotlin.math.ceil
 import kotlinx.serialization.Serializable
 
 /**
@@ -176,6 +180,44 @@ enum class Difficulty(val label: String, val rivalGrowth: Float, val raidHp: Flo
 
 enum class Pace(val label: String, val mult: Float) {
     RELAXED("Relaxed", 0.6f), STANDARD("Standard", 1f), FAST("Fast", 1.8f)
+}
+
+/** About the last wave of a fast game. */
+private const val LAST_WAVE = 110f
+
+/**
+ * How long a game of Offline Evolution lasts. Time only runs while the game is open; [estimate] is the calendar time
+ * of somebody who plays most days, [hours] the playing time behind it. Building and fighting feel the same everywhere:
+ * what grows is the price of the long goals (ages, Ark, Keep, cities), and raiders get stronger more slowly.
+ */
+enum class RealmPace(
+    val label: String, val estimate: String, val hours: Int,
+    /** Speed of production and marches. */
+    val mult: Float,
+    /** Price of an age and of an Ark stage. */
+    val length: Float,
+    /** Parts in which an age or an Ark stage is paid. */
+    val works: Int,
+    /** Length of the break between two waves. */
+    val breather: Float,
+) {
+    VERY_FAST("Very fast", "about 1 hour", 1, 1.6f, 0.65f, 1, 0.8f),
+    FAST("Fast", "about 1 day", 3, 1f, 1f, 1, 1f),
+    MEDIUM("Medium", "about 2 days", 6, 1f, 2.4f, 3, 1.2f),
+    SLOW("Slow", "about 1 week", 20, 1f, 8f, 5, 1.6f),
+    VERY_SLOW("Very slow", "about 1 month", 70, 1f, 28f, 5, 2f);
+
+    /** Raiders of wave w are as strong as those of wave w^[waveExponent] in a fast game. */
+    val waveExponent: Float = if (length <= 1f) 1f else ln(LAST_WAVE) / ln(LAST_WAVE * length)
+    /** Smaller goals (Keep levels, cities) grow less than the ages do. */
+    val sideLength: Float = sqrt(length)
+    /** The same for the AI lords, who earn nothing in waves and lose little. */
+    val lordLength: Float = if (length <= 1f) length else length.pow(1.17f)
+    /** How much rarer the lords come to visit. */
+    val calm: Float = length.pow(0.35f).coerceAtLeast(1f)
+
+    /** The wave at which raiders are as strong as those of [wave] in a fast game. */
+    fun waveFor(wave: Int): Int = if (waveExponent == 1f) wave else ceil(wave.toFloat().pow(1f / waveExponent) - 0.01f).toInt()
 }
 
 data class BuildingDef(
@@ -616,9 +658,9 @@ object Content {
     fun levelRateMult(level: Int) = 1f + 0.12f * (level - 1)
     fun levelProductionMult(level: Int) = 1f + 0.6f * (level - 1)
 
-    fun waveHpScale(wave: Int): Float {
-        val n = (wave - 1).toFloat()
-        val crowd = if (wave > BIGGEST_CROWD) wave.toFloat() / BIGGEST_CROWD else 1f
+    fun waveHpScale(wave: Float): Float {
+        val n = wave - 1f
+        val crowd = if (wave > BIGGEST_CROWD) wave / BIGGEST_CROWD else 1f
         return (1f + 0.14f * n + 0.012f * n * n) * crowd
     }
 
@@ -630,23 +672,23 @@ object Content {
     /** Number of entry gates open for a wave. */
     fun gatesFor(wave: Int) = if (wave >= 6) 3 else 2
 
-    /** Deterministic wave composition. */
-    fun waveComposition(wave: Int): List<Pair<String, Int>> {
+    /** Deterministic wave composition. In a long game wave [wave] is only as strong as [strength]. */
+    fun waveComposition(wave: Int, strength: Int = wave): List<Pair<String, Int>> {
         val list = mutableListOf<Pair<String, Int>>()
-        val n = minOf(wave, BIGGEST_CROWD)
+        val n = minOf(strength, BIGGEST_CROWD)
         list += "raider" to (5 + 2 * n)
-        if (wave >= 4) list += "outrider" to (n - 2)
-        if (wave >= 3) list += "brute" to ((n - 1) / 2)
-        if (wave % 5 == 0) list += "warlord" to (n / 5)
+        if (n >= 4) list += "outrider" to (n - 2)
+        if (n >= 3) list += "brute" to ((n - 1) / 2)
+        if (wave % 5 == 0) list += "warlord" to maxOf(1, n / 5)
         return list
     }
 
-    fun waveSpawns(wave: Int): List<SpawnEntry> {
+    fun waveSpawns(wave: Int, strength: Int = wave): List<SpawnEntry> {
         val gates = gatesFor(wave)
         val out = mutableListOf<SpawnEntry>()
         var t = 0f
         var g = 0
-        for ((id, count) in waveComposition(wave)) {
+        for ((id, count) in waveComposition(wave, strength)) {
             val gap = when (id) { "outrider" -> 0.6f; "brute" -> 1.3f; "warlord" -> 3f; else -> 0.8f }
             repeat(count) {
                 out += SpawnEntry(t, id, g % gates)

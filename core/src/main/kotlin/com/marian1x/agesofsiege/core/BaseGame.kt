@@ -3,6 +3,7 @@ package com.marian1x.agesofsiege.core
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -462,6 +463,11 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
     var hpModifier = 1f
     /** Resource production multiplier (game pace & evolution era) – set by the campaign. */
     var productionMult = 1f
+    /** Long games: raiders grow as wave^[waveExponent], and breaks are [breather] times as long. Set by the campaign. */
+    internal var waveExponent = 1f
+    internal var breather = 1f
+    /** The wave of a fast game that has raiders as strong as the current ones. */
+    val waveStrength: Float get() = if (setup != null || waveExponent == 1f) wave.toFloat() else wave.toFloat().pow(waveExponent)
     /** Current Evolution Mode era (always MEDIEVAL in campaign levels & quick play). */
     var era: Era = Era.MEDIEVAL
         private set
@@ -1183,12 +1189,12 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                     frozen++
                 }
                 if (mastered) for (e in enemies) if (e.alive && dist(e.x, e.y, x, y) <= a.radius) {
-                    damage(e, 45f + 7f * wave, DamageType.PIERCE, null, visual = "nova", payer = player)
+                    damage(e, 45f + 7f * waveStrength, DamageType.PIERCE, null, visual = "nova", payer = player)
                 }
                 events += GameEvent.NovaCast(x, y, frozen)
             }
             Ability.METEOR -> {
-                meteors += PendingVolley(x, y, Content.METEOR_DELAY, (130f + 17f * wave) * (if (seasoned) 1.3f else 1f), player)
+                meteors += PendingVolley(x, y, Content.METEOR_DELAY, (130f + 17f * waveStrength) * (if (seasoned) 1.3f else 1f), player)
                 events += GameEvent.MeteorCast(x, y)
             }
             Ability.RALLY -> {
@@ -1197,7 +1203,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 events += GameEvent.RallyCast
             }
             Ability.VOLLEY -> {
-                val arrows = (40f + 6f * wave) * (if (seasoned) 1.25f else 1f)
+                val arrows = (40f + 6f * waveStrength) * (if (seasoned) 1.25f else 1f)
                 volleys += PendingVolley(x, y, Content.VOLLEY_DELAY, arrows, player)
                 if (mastered) volleys += PendingVolley(x, y, Content.VOLLEY_DELAY + 0.7f, arrows, player)
                 events += GameEvent.VolleyCast(x, y)
@@ -1207,7 +1213,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
                 events += GameEvent.TarCast(x, y)
             }
             Ability.REINFORCE -> {
-                val hpMult = 1f + 0.04f * (wave - 1)
+                val hpMult = 1f + 0.04f * (waveStrength - 1f)
                 repeat(Content.MILITIA_COUNT + (if (seasoned) 1 else 0)) { k ->
                     val ox = (k - 1) * 0.45f
                     val t = Troop(nextId++, Content.militia, x + ox, y - 0.3f, Content.militia.hp * hpMult, 0, 0)
@@ -1296,7 +1302,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         // Towers built during the break can no longer be undone.
         for (s in structures.values) if (s.refundUntil == Int.MAX_VALUE) s.refundUntil = 0
         val groups = waveGroups(wave)
-        val spawns = ArrayList(if (groups != null) LevelWaves.spawns(groups) else Content.waveSpawns(wave))
+        val spawns = ArrayList(if (groups != null) LevelWaves.spawns(groups) else Content.waveSpawns(wave, waveStrength.toInt()))
         if (groups != null) treasureWagon(spawns, groups)?.let { wagon ->
             spawns += wagon
             spawns.sortBy { it.time }
@@ -1376,7 +1382,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             val pressure = setup?.campaignPressure ?: 0
             val reduction = if (wave >= 3) (pressure - 1).coerceAtLeast(0) * 8 else 0
             it.waveReward(wave) * (100 - reduction) / 100 * (2 + boonStacks(Boon.WAR_TAXES)) / 2
-        } ?: Content.waveReward(wave)
+        } ?: Content.waveReward(waveStrength.toInt())
         for ((p, purse) in purses.withIndex()) {
             purse.gold += reward
             stats.goldByPlayer[p] += reward
@@ -1401,7 +1407,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         val cleared = wave
         wave++
         phase = Phase.PREP
-        countdown = if (setup == null) WAVE_DELAY else LEVEL_WAVE_DELAY
+        countdown = if (setup == null) WAVE_DELAY * breather else LEVEL_WAVE_DELAY
         if (spoilsEnabled && cleared % Spoils.EVERY == 0 || cleared == halfwayWave) {
             boonOffer = Spoils.offer(seed, cleared, eligibleBoons())
             if (boonOffer.isNotEmpty()) events += GameEvent.SpoilsOffered(cleared, boonOffer)
@@ -1441,12 +1447,12 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         spawnQueue.clear()
         keepHp = keepMaxHp
         phase = Phase.PREP
-        countdown = WAVE_DELAY
+        countdown = WAVE_DELAY * breather
     }
 
     /** HP of a raider of [def] spawned in wave [w]. */
     private fun spawnHp(def: EnemyDef, w: Int): Float {
-        val s = setup ?: return def.hp * Content.waveHpScale(w) * hpModifier
+        val s = setup ?: return def.hp * Content.waveHpScale(waveStrength) * hpModifier
         var m = s.level.hpFor(w) * (1f + 0.55f * (playerCount - 1))
         if (s.campaignPressure > 0 && w >= 3) {
             if (def.boss) m *= 1f + 0.07f * s.campaignPressure
@@ -2156,7 +2162,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
             val m = LinkedHashMap<String, Int>()
             for (g in groups) m[g.enemyId] = (m[g.enemyId] ?: 0) + g.count
             m.toList()
-        } else Content.waveComposition(wave)
+        } else Content.waveComposition(wave, waveStrength.toInt())
         return base + (if (pendingRivalUnits > 0) listOf("rival" to pendingRivalUnits) else emptyList())
     }
 
@@ -2215,7 +2221,7 @@ class BaseGame(val seed: Long = 1234L, val setup: BattleSetup? = null) {
         returnTroops(save.troops)
         recomputeFlow()
         phase = Phase.PREP
-        countdown = WAVE_DELAY
+        countdown = WAVE_DELAY * breather
     }
 
     private fun restore(ss: SavedStructure): Structure? {

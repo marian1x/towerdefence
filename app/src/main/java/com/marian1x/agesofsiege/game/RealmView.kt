@@ -311,7 +311,7 @@ class RealmView internal constructor(
         val blocked = HashSet<Int>()
         for (p in world.pois) blocked += world.idx(p.x, p.y)
         val homes = camp.mp?.takeIf { it.setup.realmFormat != null }?.players?.map { it.home }
-            ?: listOfNotNull(world.home, world.allyHome, world.rivalHome)
+            ?: (listOfNotNull(world.home, world.allyHome, world.rivalHome) + camp.lords.drop(1).map { it.homeX to it.homeY })
         for (h in homes) for (dy in -1..1) for (dx in -1..1) {
             val hx = h.first + dx; val hy = h.second + dy
             if (world.inBounds(hx, hy)) blocked += world.idx(hx, hy)
@@ -470,8 +470,10 @@ class RealmView internal constructor(
             }
         }
         for (p in world.pois) {
-            val enemy = camp.rivalControls(p.id)
-            val visible = (world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && camp.rival.contact)) &&
+            val holder = camp.lordOf(p.id)
+            val enemy = holder != null
+            val lord = camp.lordAt(p.id)
+            val visible = (world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && lord?.contact == true)) &&
                 (enemy || !(p.cleared && (p.kind == PoiKind.CACHE || p.kind == PoiKind.CAMP)))
             val name = if (enemy) "realm_rival_castle" else landmarkModel(p.kind).first
             val previous = poiModels[p.id]
@@ -488,8 +490,8 @@ class RealmView internal constructor(
                 val cz = cellCenter(p.y)
                 val yaw = if (p.kind == PoiKind.RIVAL_CAPITAL) Math.PI.toFloat() * 0.5f else hash(p.id, 7) * 6.28f
                 val scale = when {
-                    enemy -> 0.65f + 0.11f * (camp.rival.frontier.bases[p.id] ?: 0)
-                    hostileCapital -> 1.05f + 0.10f * camp.rival.era.index
+                    holder != null -> 0.65f + 0.11f * (holder.frontier.bases[p.id] ?: 0)
+                    hostileCapital -> 1.05f + 0.10f * (lord?.era?.index ?: 0)
                     else -> landmarkModel(p.kind).second
                 }
                 r3d.setTransform(model.root, cx, heightAt(cx, cz), cz, yaw = yaw, scale = scale)
@@ -575,8 +577,10 @@ class RealmView internal constructor(
             positionArmy(army, e.path, e.progress, dt, hidden)
         }
         if (camp.mp == null) {
-            updateRivalMarch(camp, camp.rival.frontier.expedition, -1, dt, alive)
-            updateRivalMarch(camp, camp.rival.frontier.raid, -2, dt, alive)
+            camp.lords.forEachIndexed { i, lord ->
+                updateRivalMarch(camp, lord.era, lord.frontier.expedition, -1 - 2 * i, 1, dt, alive)
+                updateRivalMarch(camp, lord.era, lord.frontier.raid, -2 - 2 * i, 3, dt, alive)
+            }
         }
         val it = armies.entries.iterator()
         while (it.hasNext()) {
@@ -599,14 +603,13 @@ class RealmView internal constructor(
         army.skin = skin
     }
 
-    private fun updateRivalMarch(camp: Campaign, march: RivalMarch?, id: Int, dt: Float, alive: MutableSet<Int>) {
+    private fun updateRivalMarch(camp: Campaign, era: Era, march: RivalMarch?, id: Int, soldiers: Int, dt: Float, alive: MutableSet<Int>) {
         if (march == null || !camp.world.isExplored(march.cell % World.W, march.cell / World.W)) return
         alive += id
         val army = armies.getOrPut(id) {
-            Army(List(if (id == -2) 3 else 1) { models.acquire("rival", 4, r3d.realmScene) })
+            Army(List(soldiers) { models.acquire("rival", 4, r3d.realmScene) })
         }
-        val modelEra = camp.rival.era
-        equipArmy(army, modelEra, null)
+        equipArmy(army, era, null)
         positionArmy(army, march.route, march.progress, dt, false)
     }
 
