@@ -15,6 +15,7 @@ import com.marian1x.agesofsiege.core.SeasonFinale
 import com.marian1x.agesofsiege.core.SeasonRules
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.WorldPhase
+import com.marian1x.agesofsiege.core.BossKind
 import com.marian1x.agesofsiege.core.WorldRules
 import com.marian1x.agesofsiege.core.WorldTime
 import com.sun.net.httpserver.HttpExchange
@@ -330,6 +331,7 @@ class AdminServer internal constructor(
                 put("day", day); put("players", d.players); put("newPlayers", d.newPlayers); put("sessions", d.sessions); put("playMs", d.playMs)
                 put("raids", d.raids); put("raidsWon", d.raidsWon); put("coopBattles", d.coopBattles); put("peak", d.peak)
                 put("sieges", d.sieges); put("siegesWon", d.siegesWon); put("camps", d.camps); put("campsWon", d.campsWon); put("watched", d.watched)
+                put("blows", d.blows); put("beasts", d.beasts)
                 put("messages", d.messages); put("reports", d.reports)
                 put("hunts", d.hunts); put("finds", d.finds); put("forged", d.forged); put("broken", d.broken)
                 put("trades", d.trades); put("tradeCoins", d.tradeCoins); put("tradeFees", d.tradeFees)
@@ -383,6 +385,13 @@ class AdminServer internal constructor(
                 put("id", it.id); put("name", it.name); put("tag", it.tag); put("motto", it.motto); put("leader", it.leader)
                 put("members", it.members); put("strength", it.strength); put("open", it.open)
             })
+            put("beasts", each(world().beasts(id)) { card ->
+                val b = card.beast
+                put("province", card.province); put("kind", b.kind.label); put("level", b.level); put("there", b.there); put("backMs", b.backMs); put("leavesMs", b.leavesMs)
+                put("fellMs", b.fellMs); put("life", card.life); put("full", b.kind.life); put("rageMs", b.rageMs.takeIf { b.raging(now()) })
+                put("hunters", each(card.hunters) { (name, points) -> put("name", name); put("points", points) })
+            })
+            put("beastKinds", each(BossKind.entries) { put("id", it.name); put("label", it.label); put("armies", it.armies) })
             put("ranking", each(ranking) { a ->
                 val c = a.city
                 val p = known[a.owner]
@@ -627,6 +636,19 @@ class AdminServer internal constructor(
                 val id = r.need("world")
                 val name = world().renameAlliance(id, r.need("alliance"), r.need("name"), r.need("tag"), r.text("motto"))
                 log.add("alliance", "Changed the name or the motto of the alliance $name in ${worldName(id)}", worldId = id)
+            }
+            "beast/send" -> {
+                val id = r.need("world")
+                val kind = BossKind.entries.firstOrNull { it.name == r.need("kind") } ?: throw Refusal("Unknown beast")
+                val n = r.int("province") ?: throw Refusal("Which province?")
+                val b = world().sendBeast(id, n - 1, kind, r.int("level") ?: throw Refusal("Which level?"))
+                log.add("beast", "Sent a ${kind.label} of level ${b.level} to province $n of ${worldName(id)}", worldId = id)
+            }
+            "beast/remove" -> {
+                val id = r.need("world")
+                val n = r.int("province") ?: throw Refusal("Which province?")
+                val b = world().removeBeast(id, n - 1)
+                log.add("beast", "Took the ${b.kind.label} away from province $n of ${worldName(id)}", worldId = id)
             }
             "alliance/dissolve" -> {
                 val id = r.need("world")

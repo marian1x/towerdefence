@@ -2,6 +2,7 @@ package com.marian1x.agesofsiege.game
 
 import com.marian1x.agesofsiege.core.ArmorySkin
 import com.marian1x.agesofsiege.core.ArmorySlot
+import com.marian1x.agesofsiege.core.BossKind
 import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.core.PlayerProfile
 import com.marian1x.agesofsiege.core.RivalMarch
@@ -25,6 +26,8 @@ import com.marian1x.agesofsiege.engine.Palette
 import com.marian1x.agesofsiege.engine.RealmMist
 import com.marian1x.agesofsiege.engine.Renderer3D
 import com.marian1x.agesofsiege.engine.V3
+import com.marian1x.agesofsiege.engine.model
+import com.marian1x.agesofsiege.engine.size
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -536,7 +539,7 @@ class RealmView internal constructor(
     /** One province of an online world as the server told it in [map], at server time [now]. */
     fun updateOnline(land: Province, map: MapView, now: Long, dt: Float, selected: Pair<Int, Int>?) {
         val world = land.world
-        if (builtSeed != world.seed) build(world, land.plots.map { it % World.W to it / World.W })
+        if (builtSeed != world.seed) build(world, (land.plots + land.lair).map { it % World.W to it / World.W })
         time += dt
         mist.value.update(world, dt)
         val alive = HashSet<String>()
@@ -549,6 +552,12 @@ class RealmView internal constructor(
             if (w.backMs > now) continue
             alive += w.ref
             site(w.ref, "${w.kind}", w.cell) { Triple(models.acquire(landmarkModel(w.kind).first, 4, r3d.realmScene), 0, landmarkModel(w.kind).second) }
+        }
+        map.boss?.takeIf { it.backMs <= now }?.let { b ->
+            alive += b.ref
+            site(b.ref, "${b.kind}", b.cell) { Triple(models.acquire(b.kind.model, 1, r3d.realmScene), 0, b.kind.size * 1.15f) }
+            val fights = b.guests.any { it.fighting }
+            sites[b.ref]?.model?.animate(if (fights && b.kind != BossKind.DRAGON) "attack-melee-right" else "idle", time * (if (fights) 0.8f else 0.6f))
         }
         sites.entries.removeAll { (ref, site) -> (ref !in alive).also { if (it) releaseSite(site) } }
         updateMarches(land, map, now, dt)
@@ -568,7 +577,7 @@ class RealmView internal constructor(
         val (model, skyline, scale) = make()
         val x = cellCenter(cell % World.W)
         val z = cellCenter(cell / World.W)
-        val yaw = if (skyline != 0 || model.name == "keep") 0f else hash(cell, 7) * 6.28f
+        val yaw = if (skyline != 0 || model.name == "keep") 0f else if (model.name.startsWith("beast")) 0.5f else hash(cell, 7) * 6.28f
         r3d.setTransform(model.root, x, heightAt(x, z), z, yaw = yaw, scale = scale)
         if (skyline != 0) r3d.setTransform(skyline, x, heightAt(x, z), z, yaw = yaw, scale = scale)
         sites[ref] = Site(look, model, skyline)
@@ -581,6 +590,7 @@ class RealmView internal constructor(
     private fun updateMarches(land: Province, map: MapView, now: Long, dt: Float) {
         marchPlaces.clear()
         val dots = ArrayList<Triple<List<Int>, Float, Int>>()
+        var gathered = 0
         for (m in map.marches) {
             val place = m.place(now) ?: continue
             val route = way(land, m)
@@ -588,6 +598,8 @@ class RealmView internal constructor(
             // Before the walls an army stands at the foot of the hill, not inside the Keep.
             val waits = !m.returning && now >= m.arriveMs
             val progress = ((if (m.returning) 1f - place else place) * last).coerceAtMost(if (m.b >= 1f && !m.returning) (last - 0.55f).coerceAtLeast(0f) else last)
+                // Allies who meet before a lair stand in a row, out of the reach of the beast.
+                .let { if (waits && m.to == map.boss?.cell && map.boss?.backMs == 0L) it.coerceAtMost((last - 0.95f - 0.55f * gathered++).coerceAtLeast(0f)) else it }
             val army = marchers.getOrPut(m.id) {
                 Army(m.kinds.map(eraVisuals::troopModel).ifEmpty { listOf("swordsman") }.map { models.acquire(it, 4, r3d.realmScene, foe = !m.me) })
             }

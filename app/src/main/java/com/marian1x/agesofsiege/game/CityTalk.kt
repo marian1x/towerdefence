@@ -168,6 +168,7 @@ class CityTalk(private val c: GameController, context: Context, private val sess
         if (l.ref == me || reading(l)) return
         when {
             l.voice == ChatVoice.KEEPER -> c.talkNews(l.text, 0xFFFFD34D)
+            l.voice == ChatVoice.NEWS && l.room == ChatRoom.WORLD -> c.talkNews(l.text, 0xFFFFB070)
             l.room == ChatRoom.PRIVATE -> c.talkNews("${l.name}: ${short(l.text)}", 0xFFF0ABFC)
             l.room == ChatRoom.ALLIANCE && l.voice == ChatVoice.NEWS -> c.talkNews(l.text, 0xFF7CFC9A)
             l.room == ChatRoom.ALLIANCE -> c.talkNews("[$tag] ${l.name}: ${short(l.text)}", 0xFF7CFC9A)

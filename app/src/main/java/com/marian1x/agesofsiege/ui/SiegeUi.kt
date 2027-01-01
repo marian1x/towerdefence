@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.marian1x.agesofsiege.core.Bosses
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.ItemRules
@@ -60,6 +61,7 @@ internal fun AiTag() {
 @Composable
 internal fun SiegeBanner(c: GameController, siege: SiegeInfo) {
     val play = c.city ?: return
+    val beast = Bosses.isBoss(play.watch?.ref ?: play.city?.siege?.ref.orEmpty())
     Panel(accent = if (siege.damage >= SiegeRules.WIN_PERCENT) Success else Gold.copy(alpha = 0.7f), cornerRadius = 11.dp) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -74,10 +76,10 @@ internal fun SiegeBanner(c: GameController, siege: SiegeInfo) {
                 Box(Modifier.width(130.dp)) {
                     GameBar(siege.damage / 100f, if (siege.damage >= SiegeRules.WIN_PERCENT) Face.Green else Face.Red, Modifier.fillMaxWidth(), height = 14.dp)
                     // Half of the Keep is a victory.
-                    Box(Modifier.offset(x = 64.dp).width(2.dp).height(14.dp).background(GoldLight))
+                    if (!beast) Box(Modifier.offset(x = 64.dp).width(2.dp).height(14.dp).background(GoldLight))
                 }
                 Spacer(Modifier.width(7.dp))
-                GameText("${siege.damage}%", fontFamily = GameFont, fontSize = 16.sp, color = if (siege.damage >= SiegeRules.WIN_PERCENT) Success else Color.White)
+                GameText(if (beast) "${siege.damage}" else "${siege.damage}%", fontFamily = GameFont, fontSize = 16.sp, color = if (siege.damage >= SiegeRules.WIN_PERCENT) Success else Color.White)
                 Spacer(Modifier.width(10.dp))
                 GameText("${siege.seconds / 60}:${"%02d".format(siege.seconds % 60)}", fontFamily = GameFont, fontSize = 15.sp, color = if (siege.seconds < 30) Rose else TextDim)
             }
@@ -85,6 +87,7 @@ internal fun SiegeBanner(c: GameController, siege: SiegeInfo) {
             GameText(
                 if (watch != null) (if (siege.started) "${watch.attacker} attacks with ${siege.fighting} soldiers in the field" else "${watch.attacker} looks for the best way in. The fight hasn't begun yet.") +
                     (if (watch.watchers > 1) " · ${watch.watchers} are watching" else "")
+                else if (beast) (if (!siege.started) "This is your one blow. Every soldier who reaches the beast hurts it." else "${siege.fighting} soldiers in the field · ${siege.damage} of 100 points")
                 else if (!siege.started) "Look around, choose a gate and send your soldiers. Break half of the Keep to win."
                 else "${siege.fighting} soldiers in the field",
                 color = TextDim, fontSize = 11.sp,
@@ -144,6 +147,11 @@ internal fun WatchResultDialog(c: GameController, play: CityPlay) {
     val w = play.watch ?: return
     val b = w.battle
     val fought = b.started
+    if (Bosses.isBoss(w.ref)) return GameDialog(if (fought) "The blow of ${w.attacker}" else "No fight today", width = 380, onClose = c::leaveWatch) {
+        ReportLine(GameIcon.SWORDS, if (fought) "${w.attacker} took ${b.damage} points of life from the ${w.name}" else "${w.attacker} left without a fight.", GoldLight)
+        Spacer(Modifier.height(12.dp))
+        MenuButton("CONTINUE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK, onClick = c::leaveWatch)
+    }
     GameDialog(if (!fought) "No fight today" else if (b.won) "${w.attacker} wins!" else "${w.name} held out!", width = 380, onClose = c::leaveWatch) {
         if (!fought) GameText("${w.attacker} left without a fight.", color = Color.White, fontSize = 14.sp) else {
             ReportLine(GameIcon.CASTLE, "${b.damage}% of the Keep was broken", if (b.won) Warm else Success)
@@ -249,7 +257,8 @@ private fun Chronicle(play: CityPlay, city: CityState, onRevenge: (String) -> Un
 private fun EntryRow(play: CityPlay, e: SiegeEntry, revenge: Boolean, onRevenge: () -> Unit) {
     val city = play.city
     // Good news for this ruler are green, whoever attacked.
-    val good = e.won == e.attack
+    val beast = Bosses.isBoss(e.ref)
+    val good = e.won == e.attack || beast
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp).tray(PanelCardBg, 10.dp, rim = if (good) Success.copy(alpha = 0.6f) else Rose.copy(alpha = 0.6f)).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -260,6 +269,8 @@ private fun EntryRow(play: CityPlay, e: SiegeEntry, revenge: Boolean, onRevenge:
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GameText(
                     when {
+                        beast && e.won -> "You helped to bring down the ${e.name}"
+                        beast && !e.broken -> if (e.damage > 0) "You wounded the ${e.name}" else "The ${e.name} drove you off"
                         e.attack && e.broken -> "You left the siege of ${e.name}"
                         e.attack && e.won -> "You defeated ${e.name}"
                         e.attack -> "${e.name} held out against you"
@@ -268,7 +279,7 @@ private fun EntryRow(play: CityPlay, e: SiegeEntry, revenge: Boolean, onRevenge:
                     },
                     fontSize = 14.sp, color = Color.White, maxLines = 1,
                 )
-                if (e.ai) {
+                if (e.ai && !beast) {
                     Spacer(Modifier.width(6.dp))
                     AiTag()
                 }
@@ -283,13 +294,13 @@ private fun EntryRow(play: CityPlay, e: SiegeEntry, revenge: Boolean, onRevenge:
 }
 
 private fun outcome(e: SiegeEntry): String {
-    val parts = arrayListOf("Keep ${e.damage}% broken")
+    val parts = arrayListOf(if (Bosses.isBoss(e.ref)) "a blow of ${e.damage} points" else "Keep ${e.damage}% broken")
     val l = e.loot
     if (l.total > 0) parts += (if (e.attack) "won " else "lost ") + "${l.gold} gold, ${l.wood} wood, ${l.stone} stone"
     if (e.coins > 0) parts += "+${e.coins} coins"
     if (e.soldiersLost > 0 && e.attack) parts += "${e.soldiersLost} soldiers fell"
     e.stolen?.let { parts += if (e.attack) "stole a ${ItemRules.label(it)}" else "a ${ItemRules.label(it)} was stolen" }
-    e.prize?.let { parts += "won a ${ItemRules.label(it)}" }
+    for (it in e.prizes.ifEmpty { listOfNotNull(e.prize) }) parts += "won a ${ItemRules.label(it)}"
     if (e.delayMs > 0) parts += "the Ark was thrown back by ${duration(e.delayMs)}"
     return parts.joinToString(" · ")
 }
@@ -297,6 +308,18 @@ private fun outcome(e: SiegeEntry): String {
 /** The server has checked the siege: this is what counts. */
 @Composable
 internal fun SiegeReportDialog(play: CityPlay, e: SiegeEntry) {
+    if (Bosses.isBoss(e.ref) && !e.broken) return GameDialog(if (e.damage > 0) "${e.name} wounded!" else "${e.name} held out", width = 480, onClose = play::dismissSiegeReport) {
+        ReportLine(GameIcon.SWORDS, if (e.damage > 0) "Your blow took ${e.damage} points of its life" else "Nobody reached the beast. This blow doesn't count: you may try again.", if (e.damage >= 50) Success else Warm)
+        if (e.coins > 0) ReportLine(GameIcon.CROWN, "+${e.coins} coins for your courage", GoldLight)
+        if (e.soldiersLost > 0) ReportLine(GameIcon.SHIELD, if (e.soldiersLost == 1) "1 soldier fell" else "${e.soldiersLost} soldiers fell", Warm)
+        GameText(
+            if (e.damage == 0) "Take more soldiers with you, train them in better barracks and blind the towers with smoke. Your smiths help as well: better towers at home arm your soldiers."
+            else "All blows within ${play.city?.rules?.bossMinutes ?: 15} minutes of the first one add up. If your allies finish the beast in time, your share of its hoard is sent to you. If not, its wounds close.",
+            color = TextDim, fontSize = 12.sp, lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        MenuButton("CONTINUE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK, onClick = play::dismissSiegeReport)
+    }
     GameDialog(if (e.won) "Victory over ${e.name}!" else "${e.name} held out", width = 400, onClose = play::dismissSiegeReport) {
         ReportLine(GameIcon.CASTLE, if (e.broken) "The siege was left before it was decided." else "${e.damage}% of the Keep was broken", if (e.won) Success else Warm)
         if (e.coins > 0) ReportLine(GameIcon.CROWN, "+${e.coins} coins", GoldLight)
@@ -308,6 +331,24 @@ internal fun SiegeReportDialog(play: CityPlay, e: SiegeEntry) {
         if (!e.won && !e.broken) GameText("Break at least half of a Keep to win. Smoke over the strongest towers helps. So do better towers at home: your smiths arm your soldiers just as well.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(12.dp))
         MenuButton("CONTINUE", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK, onClick = play::dismissSiegeReport)
+    }
+}
+
+/** A great beast has fallen: what this ruler gets for the blow. */
+@Composable
+internal fun SpoilsOfBeastDialog(play: CityPlay, e: SiegeEntry) {
+    GameDialog("The ${e.name} has fallen!", width = 430, onClose = play::dismissSpoils) {
+        ReportLine(GameIcon.SWORDS, "Your blow took ${e.damage} points of its life", Success)
+        ReportLine(GameIcon.STAR, "Your share of the hoard:", GoldLight)
+        CostRow(e.loot, true, fontSize = 15)
+        if (e.coins > 0) ReportLine(GameIcon.CROWN, "+${e.coins} coins", GoldLight)
+        for (kind in e.prizes) Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            ItemIcon(kind, 38.dp)
+            Spacer(Modifier.width(9.dp))
+            GameText(ItemRules.label(kind), color = kindColor(kind), fontFamily = GameFont, fontSize = 16.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        MenuButton("TAKE IT", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.CHECK, onClick = play::dismissSpoils)
     }
 }
 

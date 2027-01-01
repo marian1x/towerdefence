@@ -199,6 +199,28 @@ class AdminServerTest {
     }
 
     @Test
+    fun theKeeperSendsBeastsAndTakesThemAway() {
+        login()
+        post("world/create", """{"name":"Aurora"}""")
+        fun there(): List<JsonObject> = get("world?id=1").list("beasts").map { it.jsonObject }.filter { it.getValue("there").jsonPrimitive.boolean && it.int("province") == 0 } // the page adds the 1
+
+        post("beast/send", """{"world":"1","province":1,"kind":"DRAGON","level":4}""")
+        val dragon = there().single()
+        assertEquals("Elder Dragon", dragon.text("kind"))
+        assertEquals(4, dragon.int("level"))
+        assertEquals(1000, dragon.int("life"))
+        assertEquals("nobody has struck it", 0, dragon.list("hunters").size)
+
+        assertTrue(refused("beast/send", """{"world":"1","province":1,"kind":"KITTEN","level":1}""").contains("Unknown"))
+        assertTrue(refused("beast/send", """{"world":"1","province":99,"kind":"TROLL","level":1}""").contains("provinces"))
+        assertTrue(refused("beast/send", """{"world":"1","province":1,"kind":"TROLL"}""").contains("level"))
+
+        post("beast/remove", """{"world":"1","province":1}""")
+        assertEquals(0, there().size)
+        assertTrue(raw("/api/log").body().contains("Elder Dragon"))
+    }
+
+    @Test
     fun theKeeperLooksAfterTheChat() {
         login()
         post("world/create", """{"name":"Aurora"}""")

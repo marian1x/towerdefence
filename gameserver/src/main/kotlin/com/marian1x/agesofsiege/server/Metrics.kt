@@ -25,6 +25,9 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
         /** Attacks of players on camps and ruins, and how many of them fell. */
         val camps: Int = 0,
         val campsWon: Int = 0,
+        /** Blows of players against the great beasts, and how many of those fell. */
+        val blows: Int = 0,
+        val beasts: Int = 0,
         /** How often somebody began to watch a siege. */
         val watched: Int = 0,
         /** Lines written in the chat, and how often something was reported. */
@@ -85,6 +88,12 @@ internal class Metrics(private val file: File?, private val now: () -> Long = Sy
 
     @Synchronized
     fun camp(won: Boolean) = count { it.copy(camps = it.camps + 1, campsWon = it.campsWon + if (won) 1 else 0) }
+
+    @Synchronized
+    fun struck() = count { it.copy(blows = it.blows + 1) }
+
+    @Synchronized
+    fun beastFell() = count { it.copy(beasts = it.beasts + 1) }
 
     @Synchronized
     fun watched() = count { it.copy(watched = it.watched + 1) }

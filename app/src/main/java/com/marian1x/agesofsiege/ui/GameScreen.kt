@@ -221,7 +221,8 @@ private fun Scenes(c: GameController) {
         DialogHost(play?.report?.takeIf { hud.overlay == Overlay.NONE }) { c.city?.let { city -> CityReportDialog(city, it) } }
         DialogHost(Unit.takeIf { play?.watchOver == true && hud.overlay == Overlay.NONE }) { c.city?.let { city -> WatchResultDialog(c, city) } }
         DialogHost(play?.siegeReport?.takeIf { calm }) { c.city?.let { city -> SiegeReportDialog(city, it) } }
-        DialogHost(Unit.takeIf { calm && play?.siegeReport == null && play?.assaults?.isNotEmpty() == true }) {
+        DialogHost(play?.spoils?.takeIf { calm && play.siegeReport == null }) { c.city?.let { city -> SpoilsOfBeastDialog(city, it) } }
+        DialogHost(Unit.takeIf { calm && play?.siegeReport == null && play?.spoils == null && play?.assaults?.isNotEmpty() == true }) {
             c.city?.takeIf { it.assaults.isNotEmpty() }?.let { AssaultsDialog(c, it) }
         }
         DialogHost(c.letters.firstOrNull()?.takeIf { c.canReadLetters && hud.curtain == null }) { letter -> LetterDialog(letter) { c.letterRead(letter) } }

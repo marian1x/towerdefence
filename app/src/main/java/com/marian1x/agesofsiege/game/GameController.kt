@@ -58,6 +58,8 @@ import com.marian1x.agesofsiege.core.TowerSpecialization
 import com.marian1x.agesofsiege.core.Trade
 import com.marian1x.agesofsiege.core.TradeEnd
 import com.marian1x.agesofsiege.game.EraVisuals.Companion.structureKit
+import com.marian1x.agesofsiege.core.BossKind
+import com.marian1x.agesofsiege.core.Bosses
 import com.marian1x.agesofsiege.engine.BattleArt
 import com.marian1x.agesofsiege.engine.TerrainArt
 import com.marian1x.agesofsiege.engine.PaintedGround
@@ -72,9 +74,12 @@ import com.marian1x.agesofsiege.engine.Models
 import com.marian1x.agesofsiege.engine.Palette
 import com.marian1x.agesofsiege.engine.Renderer3D
 import com.marian1x.agesofsiege.engine.TowerArt
+import com.marian1x.agesofsiege.engine.model
+import com.marian1x.agesofsiege.engine.size
 import com.marian1x.agesofsiege.net.Leaderboards
 import java.io.File
 import java.io.FileNotFoundException
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -1446,13 +1451,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** The attacker stands before another city: the whole scene changes to it. */
     internal fun citySiegeOpened(siege: com.marian1x.agesofsiege.core.CitySiege) {
         travelTo(siege.fort, foe = true)
-        arrive("Siege of ${siege.name}", siege.fort.era.label, 0xFFFFA18F)
+        val monster = beast
+        arrive(if (monster != null) "The ${monster.label}" else "Siege of ${siege.name}", monster?.text ?: siege.fort.era.label, 0xFFFFA18F)
         audio.play("warhorn", 0.8f, minGapMs = 0)
+        if (monster != null) audio.play("roar", 0.7f, minGapMs = 0)
     }
 
     internal fun citySiegeClosed(own: com.marian1x.agesofsiege.core.CityState, result: com.marian1x.agesofsiege.core.SiegeEntry?) {
         travelTo(own)
-        arrive("Home again", if (result == null) "" else if (result.won) "Victory over ${result.name}" else "${result.name} held out")
+        arrive("Home again", if (result == null) "" else if (Bosses.isBoss(result.ref)) "You struck the ${result.name}" else if (result.won) "Victory over ${result.name}" else "${result.name} held out")
         if (result != null) audio.play(if (result.won) "victory" else "defeat", 0.8f, minGapMs = 0)
     }
 
@@ -1475,6 +1482,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     private val cityPrefs by lazy { context.getSharedPreferences("city", Context.MODE_PRIVATE) }
+    /** The fallen beasts whose spoils this player has seen. */
+    internal fun spoilsSeen(worldId: String): Set<String> = cityPrefs.getStringSet("spoils-$worldId", null).orEmpty()
+    internal fun markSpoilsSeen(worldId: String, battles: Set<String>) = cityPrefs.edit().putStringSet("spoils-$worldId", battles).apply()
     internal fun assaultsSeen(worldId: String): Long = cityPrefs.getLong("assaults-$worldId", 0L)
     internal fun markAssaultsSeen(worldId: String, ms: Long) = cityPrefs.edit().putLong("assaults-$worldId", ms).apply()
 
@@ -1522,7 +1532,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     fun leadAttack() {
         val goal = city?.city?.march ?: return
         if (hud.curtain != null) return
-        withCurtain("To the walls!", goal.name, 0xFFFFA18F, hold = true) {
+        withCurtain(if (Bosses.isBoss(goal.ref)) "Into the lair!" else "To the walls!", goal.name, 0xFFFFA18F, hold = true) {
             val r = city?.openSiege()
             if (r !is CommandResult.Ok) releaseCurtain()
             if (r is CommandResult.Rejected) cityRefused(r.reason)
@@ -1550,7 +1560,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     internal fun watchOpened(w: com.marian1x.agesofsiege.core.WatchedSiege, fort: com.marian1x.agesofsiege.core.CityState) {
         travelTo(fort, foe = true)
         watchSpeed = 1f
-        arrive("${w.attacker} attacks ${w.name}", fort.era.label, 0xFFFFA18F)
+        arrive("${w.attacker} attacks ${w.name}", beast?.text ?: fort.era.label, 0xFFFFA18F)
     }
 
     /** Back to where the spectator came from. */
@@ -1720,6 +1730,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.overlay = Overlay.CITY_CHAT
     }
 
+    /** Words for the allies about the beast that is on the map, ready to be sent. */
+    fun callAllies(boss: com.marian1x.agesofsiege.core.MapBoss, province: Int) {
+        openChat(com.marian1x.agesofsiege.core.ChatRoom.ALLIANCE)
+        city?.talk?.draft = "${boss.kind.label}, level ${boss.level}, in province ${province + 1}: meet me at its lair and let us strike together!"
+    }
+
     fun openAlliance() {
         val play = city ?: return
         if (!play.calm) return
@@ -1727,6 +1743,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.overlay = Overlay.CITY_ALLIANCE
         play.talk.refreshAlliance()
     }
+
+    /** A beast this player has struck is dead. */
+    internal fun beastFell() = audio.play("treasure", 0.9f, minGapMs = 0)
 
     /** A short word about the chat or the alliance. */
     internal fun talkNews(text: String, color: Long) {
@@ -2452,6 +2471,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** Skin of the Keep on screen in the online world. */
     private var keepLook: String? = null
+    /** The great beast that stands where others have their Keep. */
+    private val beast: BossKind? get() = if (showingCity) BossKind.ofSkin(keepLook) else null
     /** Where the marksmen and guns of the Keep aimed last, and how long ago. */
     private var keepAim = 0f
     private var keepShotAge = 9f
@@ -2465,7 +2486,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     private fun extraPiece(s: Structure, look: String): Piece? = when {
-        look.isEmpty() -> null
+        look.isEmpty() || s.kind == StructureKind.KEEP && beast != null -> null
         s.kind == StructureKind.KEEP -> meshPiece("keep-look-$look-${s.level}", neonMi) {
             KeepArt.keep(this, KeepSkin.of(keepLook.orEmpty()), s.level, game.keepArchers)
             KeepArt.guns(this, game.keepCannons, s.level)
@@ -2476,9 +2497,27 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }?.also { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
 
     private fun guards(s: Structure): List<Piece> =
-        if (s.kind != StructureKind.KEEP || !showingCity) emptyList() else List(game.keepArchers) { modelPiece("archer_crew", 6) }
+        if (s.kind != StructureKind.KEEP || !showingCity || beast != null) emptyList() else List(game.keepArchers) { modelPiece("archer_crew", 6) }
 
     private fun createStructureVisual(s: Structure): StructureVisual {
+        val monster = beast
+        if (monster != null && s.kind == StructureKind.KEEP) {
+            // Trampled earth, and what is left of its meals.
+            val ground = meshPiece("beast-ground", towerMaterial) {
+                disc(1.35f, 0.012f, 20, 0x6E5A42)
+                disc(1.05f, 0.02f, 16, 0x5E4C38)
+                for (i in 0 until 9) push {
+                    val a = i * 2.4f
+                    translate(sin(a) * (0.85f + 0.06f * (i % 4)), 0.05f, cos(a) * (0.85f + 0.06f * (i % 4)))
+                    rotateY(a * 1.7f)
+                    box(-0.12f, 0f, -0.022f, 0.12f, 0.04f, 0.022f, 0xF2EAD2)
+                }
+            }
+            r3d.setTransform(ground.root, s.cx, 0f, s.cy)
+            val base = Piece(ground.root, floatArrayOf(-1f, 0f, -1f, 1f, 2.4f, 1f))
+            val body = modelPiece(monster.model, 1)
+            return StructureVisual(base, body, null, 0, s.level, s.specialization, if (battle != null) Era.MEDIEVAL else campaign.evolution.era, 0f, lookOf(s), null, emptyList())
+        }
         if (battle == null && campaign.evolution.era == Era.CYBERPUNK) return createCyberVisual(s)
         val baseName = baseModelName(s)
         val look = lookOf(s)
@@ -2672,7 +2711,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         birds.enabled = theme != LevelTheme.NIGHT && (g.level != null || campaign.evolution.era != Era.CYBERPUNK)
         // Banners flying at the Keep's front corners.
         val k = g.keep
-        val bannerSpots = listOf(k.x - 0.14f to k.y + k.h + 0.14f, k.x + k.w + 0.14f to k.y + k.h + 0.14f)
+        val bannerSpots = if (beast != null) emptyList() else listOf(k.x - 0.14f to k.y + k.h + 0.14f, k.x + k.w + 0.14f to k.y + k.h + 0.14f)
         addPiece(MeshBuilder().apply { BattleArt.keepBannerPoles(this, bannerSpots) }, towerMaterial, true)
         for ((i, spot) in bannerSpots.withIndex()) {
             val e = r3d.createRenderable(if (foeCity) foeBannerMesh else bannerMesh, clothMi, shadows = true)
@@ -3008,7 +3047,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (dt <= 0f) return
         val g = game
         val f = g.keepHp / g.keepMaxHp.toFloat()
-        if (f > 0.66f) return
+        if (f > 0.66f || beast != null) return
         keepSmokeTimer -= dt
         if (keepSmokeTimer > 0f) return
         keepSmokeTimer = if (f < 0.33f) 0.12f else 0.35f
@@ -3145,6 +3184,33 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         }
     }
 
+    private var beastHurt = 9f
+    private var beastYaw = 0f
+
+    /** The great beast breathes, turns to whom it strikes, and staggers when it is hit. */
+    private fun poseBeast(kind: BossKind, s: Structure, body: Piece, time: Float, dt: Float) {
+        keepShotAge += dt
+        beastHurt += dt
+        val fallen = game.keepHp <= 0
+        var turn = (keepAim - beastYaw) % (2 * PI.toFloat())
+        if (turn > PI.toFloat()) turn -= 2 * PI.toFloat()
+        if (turn < -PI.toFloat()) turn += 2 * PI.toFloat()
+        if (!fallen) beastYaw += turn * min(1f, dt * 5f)
+        val strike = if (keepShotAge < 0.6f) sin(keepShotAge / 0.6f * PI.toFloat()) else 0f
+        val flinch = if (beastHurt < 0.3f) sin(beastHurt / 0.3f * PI.toFloat()) else 0f
+        val lunge = strike * (if (kind == BossKind.DRAGON) 0.3f else 0.12f) - flinch * 0.1f
+        r3d.setTransform(
+            body.root, s.cx + sin(beastYaw) * lunge, 0f, s.cy + cos(beastYaw) * lunge, yaw = beastYaw,
+            pitch = (if (kind == BossKind.DRAGON) 0.16f * strike else 0f) - 0.07f * flinch, scale = kind.size,
+        )
+        val m = body.model ?: return
+        when {
+            fallen && kind != BossKind.DRAGON -> m.animate("die", 9f, loop = false)
+            keepShotAge < 0.6f && kind != BossKind.DRAGON -> m.animate("attack-melee-right", keepShotAge * 0.8f, loop = false)
+            else -> m.animate("idle", time * 0.6f)
+        }
+    }
+
     private fun syncStructures(dt: Float, realDt: Float) {
         val g = game
         val wantEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
@@ -3210,6 +3276,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             val head = v.head ?: continue
             v.animTime += dt
+            if (s.kind == StructureKind.KEEP) {
+                poseBeast(beast ?: continue, s, head, v.animTime, dt)
+                continue
+            }
             if (v.crew) {
                 // Archer on the battlements: shoot animation right after firing, idle otherwise.
                 r3d.setTransform(head.root, s.cx, v.headY * lift, s.cy, yaw = s.aim, scale = 0.5f)
@@ -3423,7 +3493,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val z = p.prevY + (p.y - p.prevY) * alpha
             val (_, h1) = projectileHeights(p.visual)
             val owner = g.structures[p.ownerId]
-            val h0 = if (p.ownerId == BaseGame.KEEP_CREW) KeepArt.towerTop(g.keep.level) * (if (p.visual == "archer") 1.2f else 0.75f) else owner?.let { structureVisuals[it.id]?.headY?.plus(0.25f) } ?: 0.5f
+            val h0 = if (p.ownerId == BaseGame.KEEP_CREW && beast != null) 2.1f else if (p.ownerId == BaseGame.KEEP_CREW) KeepArt.towerTop(g.keep.level) * (if (p.visual == "archer") 1.2f else 0.75f) else owner?.let { structureVisuals[it.id]?.headY?.plus(0.25f) } ?: 0.5f
             val arc = when {
                 visualEra == Era.CYBERPUNK && p.visual != "catapult" -> 0.08f
                 p.visual == "catapult" -> if (visualEra == Era.MODERN) 1.7f else 2.4f
@@ -3687,7 +3757,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 hear("keep_hit", ev.x, ev.y, 0.75f, minGapMs = 90)
                 a.haptic(35, 140)
                 val g = game
-                if (g.keepHp in 1..(g.keepMaxHp / 4)) a.play("bell", 0.5f, minGapMs = 3500)
+                if (beast != null) beastHurt = 0f else if (g.keepHp in 1..(g.keepMaxHp / 4)) a.play("bell", 0.5f, minGapMs = 3500)
             }
             is GameEvent.WaveStarted -> a.play("horn", 0.75f, minGapMs = 0)
             is GameEvent.WaveCleared -> a.play("wave_clear", 0.75f, minGapMs = 0)
@@ -3793,6 +3863,19 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
                 if (s.kind == StructureKind.KEEP) {
                     // The crew of the Keep: turn to the target, and smoke from the guns.
                     game.projectiles.lastOrNull { it.ownerId == BaseGame.KEEP_CREW }?.let { keepAim = atan2(it.tx - s.cx, it.ty - s.cy) }
+                    val monster = beast
+                    if (monster != null) {
+                        if (keepShotAge < 0.45f) continue
+                        keepShotAge = 0f
+                        if (monster == BossKind.DRAGON) {
+                            val mx = s.cx + sin(keepAim) * 1.1f
+                            val mz = s.cy + cos(keepAim) * 1.1f
+                            fx.burst(mx, 2.3f, mz, 12, TowerArt.FIRE, glow = true, speed = 2.2f, up = 0.6f, size = 0.14f, life = 0.35f, glowIntensity = 3.4f)
+                            flashLight(mx, 2.4f, mz, 1f, 0.5f, 0.16f, 0.24f, 70_000f, 6f)
+                        }
+                        hear("roar", s.cx, s.cy, 0.35f, minGapMs = 2600)
+                        continue
+                    }
                     if (ev.visual == "archer") keepShotAge = 0f else {
                         val y = KeepArt.towerTop(s.level) * 0.75f
                         val mx = s.cx + sin(keepAim) * 1.4f
@@ -3943,7 +4026,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             is GameEvent.RaidLost -> {
                 if (city?.siege != null) {
-                    toast("The Keep has fallen!", 0xFF7CFC9A)
+                    toast(if (beast != null) "It can't take any more! A perfect blow!" else "The Keep has fallen!", 0xFF7CFC9A)
                     shake = 0.8f
                 } else toast(if (city != null) "The Keep fell!" else "The Keep fell! Raiders looted 20% of your resources.", 0xFFFF5A4A)
                 shake = 0.8f
@@ -4512,9 +4595,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val hit = p ?: return
         val play = city
         val cell = if (play == null) realm.cellAt(hit[0], hit[2]) else {
-            // On the online map only cities, camps and ruins matter: the nearest one under the finger.
+            // On the online map only cities, camps, ruins and the lair matter: the nearest one under the finger.
             val w = com.marian1x.agesofsiege.core.World.W
-            val places = play.map?.cities.orEmpty().mapNotNull { play.land?.plots?.getOrNull(it.plot) } + play.map?.wilds.orEmpty().map { it.cell }
+            val places = play.map?.cities.orEmpty().mapNotNull { play.land?.plots?.getOrNull(it.plot) } + play.map?.wilds.orEmpty().map { it.cell } + listOfNotNull(play.map?.boss?.cell)
             places.map { it % w to it / w }
                 .map { it to hypot(RealmView.cellCenter(it.first) - hit[0], RealmView.cellCenter(it.second) - hit[2]) }
                 .filter { it.second < 3.2f }.minByOrNull { it.second }?.first
@@ -4652,6 +4735,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     fun lookAtArmy(id: String) {
         val a = realm.marchAnchor(id) ?: return
         cam.flyRealmTo(a[0], a[2], delay = 0.01f, seconds = 0.6f)
+    }
+
+    /** Moves the map camera to a cell and selects what is there. */
+    fun lookAtPlace(x: Int, y: Int) {
+        cam.flyRealmTo(RealmView.cellCenter(x), RealmView.cellCenter(y), delay = 0.01f, seconds = 0.6f)
+        hud.realmSel = x to y
     }
 
     /** The map was asked for and isn't here yet. */

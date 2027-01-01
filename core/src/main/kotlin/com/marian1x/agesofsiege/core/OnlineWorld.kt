@@ -64,6 +64,10 @@ data class WorldRules(
     val chat: Boolean = true,
     /** So many rulers fit into an alliance (0 = there are none). */
     val allianceSize: Int = 20,
+    /** What the great beasts guard, in percent of the normal game (0 = none come), see [Bosses]. */
+    val bosses: Int = 100,
+    /** The blows against a beast add up for this many minutes. */
+    val bossMinutes: Int = 15,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -75,7 +79,7 @@ data class WorldRules(
         jewels.coerceIn(0, 100_000), theft.coerceIn(0, 100),
         market, marketFee.coerceIn(0, 50), marketDays.coerceIn(0, 365),
         research.coerceIn(10, 100_000), events, autoEnd, marchSpeed.coerceIn(10, 100_000), wilds.coerceIn(0, 10_000), watching,
-        chat, allianceSize.coerceIn(0, 50),
+        chat, allianceSize.coerceIn(0, 50), bosses.coerceIn(0, 10_000), bossMinutes.coerceIn(1, 24 * 60),
     )
 }
 
@@ -113,6 +117,8 @@ data class CityDeeds(
     val jewelsUsed: Int = 0,
     /** Camps and ruins taken. */
     val camps: Int = 0,
+    /** Great beasts this ruler helped to bring down. */
+    val bosses: Int = 0,
 ) {
     fun won(kills: Int, gold: Int, keepLeft: Int) = copy(
         raidsWon = raidsWon + 1, streak = streak + 1, bestStreak = maxOf(bestStreak, streak + 1),

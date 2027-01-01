@@ -105,12 +105,13 @@ class SeasonServerTest {
         look("ann")
         clock += 5 * day
         edit("ann") { it.rich().copy(keepLevel = 3, fest = EventScore(week = 0, points = 595)) }
-        assertNull(send("ann", CityOrder.Build("archer", 13, 4)).error)
+        // The land of every city is different, and a tree may stand anywhere.
+        val (x, y) = (2..13).flatMap { x -> (1..14).map { x to it } }.first { (x, y) -> send("ann", CityOrder.Build("archer", x, y)).error == null }
         clock += 60_000
         val before = look("ann")
         assertEquals("three prizes for the points before", 3, before.city!!.fest.tier)
         assertEquals(1, before.items.size)
-        val after = send("ann", CityOrder.Upgrade(13, 4))
+        val after = send("ann", CityOrder.Upgrade(x, y))
         assertNull(after.error)
         assertEquals(600, after.city!!.fest.points)
         assertEquals(4, after.city!!.fest.tier)

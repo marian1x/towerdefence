@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.core.CityJob
 import com.marian1x.agesofsiege.core.CityReport
+import com.marian1x.agesofsiege.core.Bosses
 import com.marian1x.agesofsiege.core.CityRules
 import com.marian1x.agesofsiege.core.CityState
 import com.marian1x.agesofsiege.core.Content
@@ -513,7 +514,7 @@ private fun JewelRow(c: GameController, play: CityPlay, city: CityState, x: Int,
 internal fun CityMenu(c: GameController, play: CityPlay) {
     val raid = play.raid
     val siege = play.siege
-    GameDialog(if (raid != null) (if (raid.hunt) "Hunt" else "Raid ${raid.wave}") else if (siege != null) "Siege of ${play.siegeName}" else play.worldName.ifBlank { "Online City" }, width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
+    GameDialog(if (raid != null) (if (raid.hunt) "Hunt" else "Raid ${raid.wave}") else if (siege != null) (if (Bosses.isBoss(play.city?.siege?.ref.orEmpty())) "The ${play.siegeName}" else "Siege of ${play.siegeName}") else play.worldName.ifBlank { "Online City" }, width = 350, onClose = { c.hud.overlay = Overlay.NONE }) {
         QuickAudioStrip(c)
         Spacer(Modifier.height(10.dp))
         MenuButton("RESUME", Modifier.fillMaxWidth(), primary = true, icon = GameIcon.PLAY) { c.hud.overlay = Overlay.NONE }

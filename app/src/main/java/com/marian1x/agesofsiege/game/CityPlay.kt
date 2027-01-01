@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.marian1x.agesofsiege.core.Bosses
 import com.marian1x.agesofsiege.core.CityBattle
 import com.marian1x.agesofsiege.core.CityDo
 import com.marian1x.agesofsiege.core.CityOrder
@@ -149,6 +150,9 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
         private set
     /** Attacks on this city that the player hasn't seen yet, the latest first. */
     var assaults by mutableStateOf<List<SiegeEntry>>(emptyList())
+        private set
+    /** A beast has fallen, and this is the player's share. */
+    var spoils by mutableStateOf<SiegeEntry?>(null)
         private set
     /** Waiting for the server to open a battle or to check how one went. */
     var waiting by mutableStateOf(false)
@@ -318,12 +322,14 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
             if (view.error == null && !stopped) report = shown.report
         }
         // A siege ends when the server has checked it, or when its time ran out there.
+        val fight = siegeId
         val besieger = siege != null && watch == null && shown.siege?.id != siegeId
         if (besieger) {
             val fought = shown.log.firstOrNull { it.id == siegeId && it.attack }
             dropSiege()
             waiting = false
-            siegeReport = fought
+            // The last blow: the spoils tell it all.
+            siegeReport = fought?.takeIf { !it.won || !Bosses.isBoss(it.ref) }
         }
         city = shown
         incoming = view.incoming
@@ -348,7 +354,7 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
         nowMs = view.nowMs
         when {
             first -> c.enterCity(shown)
-            besieger -> c.citySiegeClosed(shown, siegeReport)
+            besieger -> c.citySiegeClosed(shown, shown.log.firstOrNull { it.id == fight && it.attack })
             order is CityOrder.EndRaid -> c.cityRaidClosed(shown, fought = true)
             stopped -> c.cityRaidClosed(shown, fought = false)
             raid == null && siege == null -> c.showCity(shown, announce = true)
@@ -376,6 +382,15 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
         }
         val world = worldId
         if (world != null) {
+            val fallen = shown.log.filter { it.attack && it.won && Bosses.isBoss(it.ref) }
+            val known = c.spoilsSeen(world)
+            fallen.firstOrNull { it.id !in known }?.let {
+                // The first report of this fight is out of date.
+                if (siegeReport?.id == it.id) siegeReport = null
+                spoils = it
+                c.beastFell()
+                c.markSpoilsSeen(world, fallen.mapTo(HashSet()) { e -> e.id })
+            }
             val seen = c.assaultsSeen(world)
             val new = shown.log.filter { !it.attack && it.ms > seen }
             if (new.isNotEmpty()) {
@@ -700,6 +715,10 @@ class CityPlay(private val c: GameController, context: android.content.Context, 
 
     fun dismissSiegeReport() {
         siegeReport = null
+    }
+
+    fun dismissSpoils() {
+        spoils = null
     }
 
     fun dismissAssaults() {

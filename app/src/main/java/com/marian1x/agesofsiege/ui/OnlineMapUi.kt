@@ -42,10 +42,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.core.AllianceOrder
+import com.marian1x.agesofsiege.core.BossKind
+import com.marian1x.agesofsiege.core.Bosses
 import com.marian1x.agesofsiege.core.ChatName
 import com.marian1x.agesofsiege.core.ChatRoom
 import com.marian1x.agesofsiege.core.CityMarch
 import com.marian1x.agesofsiege.core.CityState
+import com.marian1x.agesofsiege.core.MapBoss
 import com.marian1x.agesofsiege.core.MapCity
 import com.marian1x.agesofsiege.core.MapMarch
 import com.marian1x.agesofsiege.core.MapView
@@ -138,7 +141,16 @@ private fun MapPanel(c: GameController, play: CityPlay, map: MapView) {
         when {
             chosen != null -> CityCard(c, play, city, chosen, steps)
             wild != null -> WildCard(c, play, city, wild, steps)
-            else -> GameText("Tap a city, a camp or a ruin to see who lives there and to send your army.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+            map.boss != null && map.boss!!.cell == sel -> BossCard(c, play, city, map, map.boss!!, steps)
+            else -> GameText("Tap a city, a camp, a ruin or a great beast to see who lives there and to send your army.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+        map.boss?.takeIf { it.cell != sel }?.let { b ->
+            val x = b.cell % World.W
+            Spacer(Modifier.height(5.dp))
+            GameText(
+                if (b.backMs > play.nowMs) "The lair of the beasts is empty" else "${b.kind.label} · level ${b.level}", color = if (b.backMs > play.nowMs) TextDim else Warm, fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth().tray(PanelCardBg, 8.dp, rim = if (b.healMs > play.nowMs) Alarm else PanelBorderSoft).clickable { c.lookAtPlace(x, b.cell / World.W) }.padding(horizontal = 9.dp, vertical = 5.dp),
+            )
         }
         val armies = map.marches.filter { it.place(play.nowMs) != null }.sortedBy { if (it.me) 0 else if (it.hostile) 1 else 2 }
         SectionLabel(if (armies.isEmpty()) "No army is on the road" else "Armies on the road")
@@ -226,6 +238,62 @@ private fun WildCard(c: GameController, play: CityPlay, city: CityState, w: MapW
     }
 }
 
+/** The great beast of the province: its life, who is there, and what its hoard is worth. */
+@Composable
+private fun BossCard(c: GameController, play: CityPlay, city: CityState, map: MapView, b: MapBoss, steps: Int) {
+    val now = play.nowMs
+    if (b.backMs > now) return Card(PanelBorderSoft) {
+        GameText("Empty lair", fontFamily = GameFont, fontSize = 18.sp)
+        GameText("The ${b.kind.label} is gone. Another beast comes in about ${duration(b.backMs - now)}.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
+    }
+    val raging = b.healMs > now
+    Card(if (raging) Alarm else Warm) {
+        GameText(b.kind.label, fontFamily = GameFont, fontSize = 18.sp, color = Warm)
+        GameText("Level ${b.level} · ${b.kind.text}", color = TextDim, fontSize = 12.sp, lineHeight = 15.sp)
+        Spacer(Modifier.height(3.dp))
+        GameBar(b.life / b.kind.life.toFloat(), Face.Red, Modifier.fillMaxWidth(), height = 14.dp)
+        GameText("Life ${b.life} of ${b.kind.life}", color = Color.White, fontSize = 12.sp)
+        if (raging) GameText("It rages! Its wounds close in ${duration(b.healMs - now)}.", color = Alarm, fontSize = 12.sp, lineHeight = 15.sp)
+        else GameText("Takes ${b.kind.armies} armies or more. After the first blow the others have ${b.rage} minutes.", color = TextDim, fontSize = 12.sp, lineHeight = 15.sp)
+        val (word, color) = comparison(b.strength, SiegeRules.strength(city))
+        GameText(word, color = color, fontSize = 13.sp)
+
+        val mine = b.guests.firstOrNull { it.me && it.blow >= 0 }
+        if (b.guests.isNotEmpty()) GameText("Before the lair", color = TextDim, fontSize = 11.sp)
+        for (g in b.guests.take(8)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            GameText(
+                if (g.me) "You" else (if (g.tag.isNotEmpty()) "[${g.tag}] " else "") + g.name,
+                color = if (g.me) GoldLight else if (g.ally) Friend else Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f),
+            )
+            GameText(
+                if (g.fighting) "fights now!" else if (g.blow >= 0) "−${g.blow}" else if (g.arriveMs > now) duration(g.arriveMs - now) else "waits · ${g.soldiers}",
+                color = if (g.fighting) Alarm else if (g.blow >= 0) Warm else TextDim, fontSize = 12.sp, maxLines = 1,
+            )
+        }
+        if (b.guests.size > 8) GameText("… and ${b.guests.size - 8} more", color = TextDim, fontSize = 11.sp)
+        b.guests.firstOrNull { it.fighting && !it.me }?.let { WatchButton(c, play, city, b.ref, "${it.name} at the lair") }
+
+        GameText("Hoard: up to this for every attacker", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+        CostRow(b.loot, true, fontSize = 12)
+        GameText(
+            "+${b.coins} coins, " + when (b.kind) {
+                BossKind.TROLL -> "and perhaps a jewel"
+                BossKind.COLOSSUS -> "jewels and perhaps an artifact"
+                BossKind.DRAGON -> "a jewel for sure, and dragon scales"
+            },
+            color = GoldLight, fontSize = 12.sp, lineHeight = 15.sp,
+        )
+        if (mine != null) GameText("You have struck it. If it falls before its wounds close, you get your share wherever you are.", color = Friend, fontSize = 12.sp, lineHeight = 15.sp)
+        else MarchButton(c, play, city, b.ref, steps, null)
+        if (city.march?.ref == b.ref && city.march!!.arrived(now) && mine == null && !raging) GameText(
+            "Your army waits here for two hours. Strike when your allies are here too.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp,
+        )
+        if (play.talk.tag.isNotEmpty() && city.rules.chat) Box(Modifier.padding(top = 4.dp)) { SmallButton("CALL YOUR ALLIES", Face.Green) { c.callAllies(b, map.province) } }
+        else if (play.talk.tag.isEmpty() && city.rules.allianceSize > 0) GameText("Allies make this much easier: join or found an alliance.", color = SkyBlue, fontSize = 11.sp, lineHeight = 14.sp)
+        GameText("It moves on in ${duration(b.leavesMs - now)}. An attack here doesn't cost you your shield.", color = TextDim, fontSize = 11.sp, lineHeight = 14.sp)
+    }
+}
+
 @Composable
 private fun WatchButton(c: GameController, play: CityPlay, city: CityState, ref: String, title: String) {
     if (!city.rules.watching) return
@@ -263,7 +331,7 @@ private fun MarchButton(c: GameController, play: CityPlay, city: CityState, ref:
 @Composable
 private fun AttackButton(c: GameController, play: CityPlay, march: CityMarch, modifier: Modifier = Modifier) {
     var sure by remember(march.id) { mutableStateOf(false) }
-    val costs = play.shieldLeft > 0 && !Wilds.isWild(march.ref)
+    val costs = play.shieldLeft > 0 && !Wilds.isWild(march.ref) && !Bosses.isBoss(march.ref)
     MenuButton(
         if (sure && costs) "GIVE UP SHIELD" else "ATTACK", modifier, primary = !(sure && costs), danger = sure && costs,
         enabled = play.online && !play.waiting && !play.locked,
@@ -330,7 +398,7 @@ internal fun ArmyChips(c: GameController, play: CityPlay, onMap: Boolean = false
 @Composable
 private fun SmallAttack(c: GameController, play: CityPlay, march: CityMarch) {
     var sure by remember(march.id) { mutableStateOf(false) }
-    val costs = play.shieldLeft > 0 && !Wilds.isWild(march.ref)
+    val costs = play.shieldLeft > 0 && !Wilds.isWild(march.ref) && !Bosses.isBoss(march.ref)
     val ready = play.online && !play.waiting && !play.locked
     Box(
         Modifier.raised(if (!ready) Face.Grey else if (sure && costs) Face.Red else Face.Gold, 8.dp, 2.dp)
@@ -398,6 +466,11 @@ private fun OnlineLabels(c: GameController, play: CityPlay) {
             val name = if (w.kind == PoiKind.CAMP) "Camp" else "Ruins"
             if (w.besieger != null) tag(over(w.cell, 1.5f), "⚔ $name ${w.level}", 0xFFFF8A7A.toInt(), 0xCC3A1517.toInt())
             else tag(over(w.cell, 1.5f), "$name ${w.level}", if (w.kind == PoiKind.CAMP) 0xFFFFB0A0.toInt() else 0xFFE0D0FF.toInt())
+        }
+        map.boss?.takeIf { it.backMs <= now }?.let { b ->
+            val raging = b.healMs > now
+            val text = (if (b.guests.any { it.fighting }) "⚔ " else "") + "${b.kind.label} ${b.level}" + if (raging) " · ${b.life}/${b.kind.life}" else ""
+            tag(over(b.cell, if (b.kind == BossKind.DRAGON) 4.7f else 3.8f), text, if (raging) 0xFFFF8A7A.toInt() else 0xFFFFB070.toInt(), 0xDD3A1A10.toInt())
         }
         for (t in map.cities) {
             val cell = land.plots.getOrNull(t.plot) ?: continue

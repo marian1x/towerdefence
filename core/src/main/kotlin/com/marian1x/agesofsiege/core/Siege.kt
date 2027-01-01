@@ -65,6 +65,8 @@ data class SiegeEntry(
     /** Kind of the jewel that was stolen from the defender, and of the artifact the attacker won. */
     val stolen: String? = null,
     val prize: String? = null,
+    /** Everything that a fallen beast gave, see [Bosses]. */
+    val prizes: List<String> = emptyList(),
     /** How far the building of the defender's Ark was thrown back. */
     val delayMs: Long = 0,
 )
@@ -254,7 +256,7 @@ object SiegeRules {
     /** The first soldier marches: a shield is given up, and there is no way back. */
     fun begin(city: CityState): CityState = city.siege.let { s ->
         if (s == null || s.begun) city else city.copy(
-            siege = s.copy(begun = true), shieldMs = if (Wilds.isWild(s.ref)) city.shieldMs else 0,
+            siege = s.copy(begun = true), shieldMs = if (Wilds.isWild(s.ref) || Bosses.isBoss(s.ref)) city.shieldMs else 0,
             log = city.log.map { if (!it.attack && it.ref == s.ref) it.copy(revenge = false) else it },
         )
     }
@@ -347,6 +349,16 @@ object SiegeRules {
         return withdrawn(home, survivors, now).copy(
             log = noted(home.log, entry),
             deeds = from.deeds.copy(camps = from.deeds.camps + (if (won) 1 else 0), soldiersLost = from.deeds.soldiersLost + lost, goldLooted = from.deeds.goldLooted + taken.gold),
+        )
+    }
+
+    /** Books an attack that took nothing from anybody: [entry] tells what it brought. */
+    internal fun returned(from: CityState, battle: SiegeBattle, entry: SiegeEntry, now: Long): CityState {
+        val survivors = battle.survivors()
+        val lost = from.siege!!.army.troops.size - survivors.size
+        val home = CityRules.grant(begin(from), coins = entry.coins.toLong())
+        return withdrawn(home, survivors, now).copy(
+            log = noted(home.log, entry.copy(soldiersLost = lost)), deeds = from.deeds.copy(soldiersLost = from.deeds.soldiersLost + lost),
         )
     }
 

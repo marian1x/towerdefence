@@ -8,6 +8,7 @@ Nothing here needs the Blender UI.
 | `tools/blender/kit.py` | The modelling kit: coursed masonry, slates and tiles, planks, folded cloth, doors, windows, ivy and grass, vertex colours, weathering and baked ambient occlusion |
 | `tools/blender/stronghold.py` | Towers (3 levels each), weapon heads, the Keep, the rival castle, town buildings, wall, arrow, boulder, and the realm's goblin camp, supply wagon and ruins |
 | `tools/blender/figures.py` | Soldiers, villagers and raiders: own bodies on the Kenney skeleton, with its CC0 animations |
+| `tools/blender/figures.py` (`beast_*`) | The great beasts. The dragon is modelled as it sits (`SEATED`) and keeps only "idle"; its strikes are moved in code (`GameController.poseBeast`) |
 | `tools/blender/build_assets.py` | What still comes straight from the Kenney packs: the selection ring |
 | `tools/art/ground_texture.py` | The painted ground texture (needs only Python + numpy) |
 

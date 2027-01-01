@@ -283,6 +283,7 @@ async function showOverview() {
             tile('Raids today', num(today.raids), today.raids ? Math.round(100 * today.raidsWon / today.raids) + '% won' : 'none yet'),
             tile('Attacks today', num(today.sieges), today.sieges ? Math.round(100 * today.siegesWon / today.sieges) + '% broke the Keep' : 'between rulers'),
             tile('Camps attacked today', num(today.camps), today.camps ? Math.round(100 * today.campsWon / today.camps) + '% won' : 'none yet'),
+            tile('Blows against beasts today', num(today.blows), today.beasts ? num(today.beasts) + (today.beasts === 1 ? ' beast fell' : ' beasts fell') : 'none fell'),
             tile('Jewels used today', num(today.forged), today.forged ? num(today.broken) + ' broke' : 'none yet'),
             tile('Chat lines today', num(today.messages), today.reports ? num(today.reports) + (today.reports === 1 ? ' report' : ' reports') : 'nothing reported'),
             tile('Registered', num(o.players), 'players in total')),
@@ -293,6 +294,7 @@ async function showOverview() {
             chart('Raids per day', ['raid', 'raids'], days('raids'), 'bars'),
             chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars'),
             chart('Attacks on camps and ruins per day', ['attack', 'attacks'], days('camps'), 'bars'),
+            chart('Great beasts brought down per day', ['beast', 'beasts'], days('beasts'), 'bars'),
             chart('Sieges watched per day', ['time', 'times'], days('watched'), 'bars'),
             chart('Chat lines per day', ['line', 'lines'], days('messages'), 'bars'),
             chart('Jewels and artifacts found per day', ['find', 'finds'], days('finds'), 'bars'),
@@ -331,6 +333,8 @@ const RULES = [
     ['Map and armies', [
         ['marchSpeed', 'Speed of armies', 'percent; at 100 an army needs 10 seconds per cell, about 1 to 5 minutes to a neighbour'],
         ['wilds', 'Loot of camps and ruins', 'percent; 0 takes all of them off the map'],
+        ['bosses', 'Hoards of the great beasts', 'percent; 0 means that none come'],
+        ['bossMinutes', 'Rage of a beast', 'minutes in which the blows of all armies add up; afterwards its wounds close'],
         ['watching', 'Everybody may watch sieges live', null, 'checkbox']]],
     ['Jewels and artifacts', [
         ['jewels', 'How often they drop', 'percent; 100 is one jewel per 3,000 raiders, 0 is never']]],
@@ -400,7 +404,7 @@ function createWorld(defaults, ai) {
 }
 
 async function showWorld(id) {
-    const { world: w, ranking, finale, alliances, now } = await call('world?id=' + encodeURIComponent(id));
+    const { world: w, ranking, finale, alliances, beasts, beastKinds, now } = await call('world?id=' + encodeURIComponent(id));
     const ended = w.phase === 'ENDED';
     const form = h('form', { onsubmit: e => {
         e.preventDefault();
@@ -445,6 +449,19 @@ async function showWorld(id) {
                 h('button.small', { type: 'button', onclick: () => ask('Change ' + a.name, [field('Name', 'name', a.name, { required: true, maxLength: 20 }), field('Short name', 'tag', a.tag, { required: true, maxLength: 4 }), field('Motto', 'motto', a.motto, { maxLength: 120 })],
                     'Save', v => call('alliance/rename', { world: w.id, alliance: a.id, ...v })) }, 'Rename'),
                 h('button.small.danger', { type: 'button', onclick: () => ask('Dissolve ' + a.name, typed(a.name), 'Dissolve', v => call('alliance/dissolve', { world: w.id, alliance: a.id, ...v }), { danger: true, text: 'All members lose their alliance and its chat. This can\u2019t be undone.' }) }, 'Dissolve\u2026')) }], alliances)),
+        !ended && h('section.card', h('div.head', h('div.grow', h('h2', 'Great beasts')),
+            w.rules.bosses > 0 && h('button', { type: 'button', onclick: () => ask('Send a beast', [h('div.grid',
+                field('Beast', 'kind', beastKinds[0].id, { choices: beastKinds.map(k => [k.id, `${k.label} (at least ${k.armies} armies)`]) }),
+                amount('Province', 'province', 1), amount('Level', 'level', Math.max(3, ranking[0]?.keep ?? 3), 'about the Keep of the rulers who should fight it'))],
+                'Send it', v => call('beast/send', { world: w.id, ...v }), { text: 'It takes the place of a beast that is already there. Everybody reads about it in the chat.', done: 'It has arrived' }) }, 'Send a beast')),
+            w.rules.bosses === 0 ? h('p.dim', 'Switched off in the rules.') : table([
+                { title: 'Province', num: true, cell: b => b.province + 1 }, { title: 'Beast', cell: b => [b.kind, h('span.dim', ' level ' + b.level)] },
+                { title: 'Life', num: true, cell: b => b.there ? num(b.life) + ' / ' + num(b.full) : '' },
+                { title: 'State', cell: b => !b.there ? (b.fellMs ? 'Fell ' + ago(b.fellMs, now) : 'Has left') + ', the next one comes in ' + span(Math.max(0, b.backMs - now)) :
+                    b.rageMs ? [tag('rages', 'warn'), ' for ' + span(b.rageMs - now)] : 'Leaves in ' + span(Math.max(0, b.leavesMs - now)) },
+                { title: 'Blows', cell: b => b.hunters.map(x => x.name + ' ' + x.points).join(', ') },
+                { title: '', num: true, cell: b => b.there && h('button.small.danger', { type: 'button', onclick: () => ask('Take the ' + b.kind + ' away?', [], 'Take it away', () => call('beast/remove', { world: w.id, province: b.province + 1 }), { danger: true }) }, 'Take away') }],
+                beasts, { empty: 'None yet. The first one comes to a province as soon as somebody there has a Keep of level 3.' })),
         h('section.card', h('h2', 'Ranking'), table([
             { title: '#', num: true, cell: p => p.hidden ? '\u2013' : ranking.filter(q => !q.hidden).indexOf(p) + 1 },
             { title: 'Ruler', cell: p => [p.tag && h('span.dim', '[' + p.tag + '] '), playerLink(p), ' ', p.ai && tag('AI, ' + levelName(p.ai).toLowerCase()), p.shieldMs > now && tag('shield'), p.online && tag('online', 'good'), p.marchTo && tag('marches to ' + p.marchTo), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
@@ -661,7 +678,7 @@ function city(p, c, eras, maxKeep, kinds, now) {
             ['Attacks won / lost', num(d.siegesWon) + ' / ' + num(d.siegesLost)], ['Defences won / lost', num(d.defended) + ' / ' + num(d.sacked)],
             c.ai && ['Plays', levelName(c.ai)], c.ai && ['Next visit', c.nextVisit > now ? 'in ' + span(c.nextVisit - now) : 'now'], ['Raiders stopped', num(d.kills)], ['Days active', num(d.daysActive)],
             c.marchTo && ['Army on the road', `${num(c.marchSoldiers)} soldiers, ` + (c.marchHome ? 'home in ' + span(c.marchHome - now) : c.marchArrives > now ? `at ${c.marchTo} in ` + span(c.marchArrives - now) : 'waiting before ' + c.marchTo)],
-            ['Camps and ruins taken', num(d.camps ?? 0)],
+            ['Camps and ruins taken', num(d.camps ?? 0)], ['Great beasts brought down', num(d.bosses ?? 0)],
             [c.marchTo ? 'Soldiers at home' : 'Soldiers', c.troops.map(t => `${t.count} ${t.name}`).join(', ') || 'none'], ['Walls', num(c.walls)],
             ['Jewels in the army / Keep', '+' + c.armor + ' / +' + c.keepGem], ['Keep archers / cannons', c.keepArchers + ' / ' + c.keepCannons], ['Skin of the Keep', c.skin ?? 'none'],
             ['Hunts', num(d.hunts)], ['Finds picked up', num(d.finds)]]),

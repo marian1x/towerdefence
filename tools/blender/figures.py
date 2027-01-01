@@ -561,8 +561,285 @@ def shaman():
     return k
 
 
+# ------------------------------------------------------------------ great beasts of the online map
+
+def spline(pts, steps):
+    """Smooth curve through points of any size (here x, y, z, radius)."""
+    q = [pts[0]] + list(pts) + [pts[-1]]
+    out = []
+    for i in range(1, len(q) - 2):
+        for s in range(steps):
+            f = s / steps
+            out.append([0.5 * (2 * b + (c_ - a) * f + (2 * a - 5 * b + 4 * c_ - d) * f * f + (3 * b - a - 3 * c_ + d) * f ** 3) for a, b, c_, d in zip(q[i - 1], q[i], q[i + 1], q[i + 2])])
+    return out + [list(pts[-1])]
+
+
+def tube(k, pts, back, belly=None, n=12, steps=5, flat=1.0, side=None, rough=0.1):
+    """A living limb: a round skin along a curve of (x, y, z, radius), paler on its belly."""
+    path = spline(pts, steps)
+    ps = [Vector(p[:3]) for p in path]
+    s = side and Vector(side)
+    rows = []
+    for i, p in enumerate(ps):
+        d = (ps[min(i + 1, len(ps) - 1)] - ps[max(i - 1, 0)]).normalized()
+        s = Vector((0, 1, 0)).cross(d) if s is None else s - d * s.dot(d)
+        s.normalize()
+        u = s.cross(d)
+        r = max(path[i][3], 0.001)
+        rows.append([tuple(p + (s * math.cos(a) * flat + u * math.sin(a)) * r) for a in (TAU * j / n for j in range(n))])
+    fs, cs = [], []
+    for i in range(len(rows) - 1):
+        for j in range(n):
+            low = math.sin(TAU * (j + 0.5) / n)
+            fs.append([i * n + (j + 1) % n, i * n + j, (i + 1) * n + j, (i + 1) * n + (j + 1) % n])
+            tone = belly if belly is not None and low > 0.45 else mix(back, 0x000000, 0.22) if low < -0.8 else back
+            # Belly plates lie across, scales along the back.
+            cs.append(lin(tone) * ((0.88 if i % 2 else 1.06) if tone == belly else 1 + k.rnd.uniform(-rough, rough)))
+    fs += [list(range(n)), [len(rows) * n - 1 - j for j in range(n)]]
+    cs += [lin(back)] * 2
+    k.faces(sum(rows, []), fs, cs)
+
+
+def claws(k, x, y, z, w, size, color=BONE_W, n=3):
+    for i in range(n):
+        a = (i / (n - 1) - 0.5) * 2
+        q = x + a * w
+        k.hull([(q - size * 0.35, y, z), (q + size * 0.35, y, z), (q, y + size * 0.55, z - size * 0.1), (q + a * size * 0.3, y - size * 0.25, z + size * 1.3)], color, mat=GLOSS)
+
+
+def moss(k, x, y, z, w, d, count=26):
+    k.leaves((x, y - 0.014, z), (w * 0.62, 0.006, d * 0.62), count, size=0.024, n=(0, 1, 0))
+
+
+def troll():
+    """Troll King: a mossy hill of a fellow with a tree for a club."""
+    k = Kit(31)
+    hide, pale = 0x6F8C88, 0xA8B596
+    legs(k, hide, hide, thick=1.6, bare=True)
+    torso(k, hide, belt=LEATHER_D, buckle=GOLD_D, wide=1.3, skirt=0x6B4A30, ragged=True)
+    k.bone = "torso"
+    with squash(k, 0, 0, 0.0, sz=0.92):
+        k.lathe([(0.15, 0.2), (0.196, 0.235), (0.2, 0.275), (0.19, 0.32), (0.15, 0.365), (0.08, 0.392), (0, 0.395)], hide, n=18, dense=9, colors=[hide] * 6)
+    with squash(k, 0, 0.27, 0.075, 0.83, 0.62, 0.78):
+        k.ball(0.165, pale, mat=MATTE, n=16)
+    for x, y in ((-0.06, 0.33), (0.085, 0.24), (0.03, 0.2)):
+        k.ball(0.011, mix(pale, 0x4A5A30, 0.5), x, y, 0.198 - abs(y - 0.27) * 0.5, mat=MATTE, n=6)
+    # A necklace of skulls and a fur on the back.
+    for i in range(7):
+        a = math.radians(18 + i * 24)
+        k.ball(0.024 if i % 3 == 0 else 0.015, BONE_W, math.cos(a) * 0.15, 0.345 - math.sin(a) * 0.05, 0.07 + math.sin(a) * 0.1, mat=MATTE, n=8)
+    k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.17, 0.37, -0.06), (0.1, 0.4, -0.02), (0.2, 0.2, -0.17), (0.12, 0.11, -0.2), (0.15, 0.3, -0.19))], 0x5A4030)
+    arms(k, hide, mix(hide, pale, 0.3), cuff=LEATHER, thick=1.7)
+    for sx, bone in ((1, "arm-left"), (-1, "arm-right")):
+        k.bone = bone
+        with squash(k, sx * 0.17, 0.335, 0, 1.0, 0.85, 1.0):
+            k.ball(0.105, hide, mat=MATTE, n=12)
+        moss(k, sx * 0.18, 0.42, -0.01, 0.045, 0.04)
+    y, r = head(k, hide, eyes=0xFFD23A, brow=0x46502C, ears=0.1, tusks=True, size=0.98, mood=1.0)
+    # Moss beard and a crown that is much too small.
+    k.hull([(sx * r * a, y + r * b, r * d) for sx in (-1, 1) for a, b, d in ((0.72, -0.5, 0.6), (0.5, -0.9, 0.72), (0.0, -1.25, 0.86), (0.3, -0.8, 0.95), (0.0, -0.85, 0.99), (0.6, -0.8, 0.3))], 0x5E7234)
+    k.lathe([(r * 0.66, y + r * 0.78), (r * 0.74, y + r * 0.84), (r * 0.76, y + r * 1.04), (r * 0.7, y + r * 1.04), (r * 0.66, y + r * 0.86)], GOLD, n=16, mat=GLOSS, dense=9)
+    for i in range(7):
+        a = TAU * i / 7 + 0.22
+        k.lathe_at(math.cos(a) * r * 0.73, y + r * 1.0, math.sin(a) * r * 0.73, [(0.022, 0), (0.0, 0.085)], GOLD, n=5, mat=GLOSS)
+        k.ball(0.014, RED, math.cos(a) * r * 0.77, y + r * 0.93, math.sin(a) * r * 0.77, n=6)
+    # The club: a young tree, roots first.
+    k.bone = "arm-right"
+    x = -0.36
+    tube(k, [(x, 0.29, -0.16, 0.03), (x, 0.29, 0.05, 0.036), (x + 0.01, 0.3, 0.25, 0.055), (x - 0.01, 0.31, 0.42, 0.085), (x, 0.3, 0.54, 0.07), (x, 0.3, 0.58, 0.02)], WOOD_D, n=9, steps=3, rough=0.2)
+    for i in range(9):
+        a, z = i * 2.4, 0.3 + 0.03 * i
+        c_, s_ = math.cos(a), math.sin(a)
+        k.hull([(x + c_ * 0.06 + d * s_, 0.3 + s_ * 0.06 - d * c_, z + e) for d, e in ((-0.02, 0), (0.02, 0), (0, 0.022), (0, -0.022))] + [(x + c_ * 0.145, 0.3 + s_ * 0.145, z + 0.02)], STEEL if i % 2 else BONE_W, mat=GLOSS)
+    return k
+
+
+def colossus():
+    """Stone Colossus: boulders held together by something that glows."""
+    k = Kit(32)
+    light, tone, deep = 0xA9A79E, 0x8A8C8E, 0x6C7076
+
+    def glow(pts):
+        k.hull(pts, 0x6FF0FF, mat=GLOW, jitter=0, grad=0)
+    for sx, bone in ((1, "leg-left"), (-1, "leg-right")):
+        k.bone = bone
+        k.rock(0.1, sx * 0.105, 0.05, 0.025, deep, 0.7, seed=3 + sx)
+        k.rock(0.088, sx * 0.1, 0.145, 0.0, tone, 0.9, seed=8 + sx)
+        k.ball(0.06, 0x6FF0FF, sx * 0.1, 0.1, 0.005, mat=GLOW, n=8)
+    k.bone = "torso"
+    k.rock(0.155, 0, 0.215, 0.0, deep, 0.62, seed=5)
+    k.ball(0.14, 0x6FF0FF, 0, 0.25, 0.0, mat=GLOW, n=10)
+    with squash(k, 0, 0, 0, 1.18, 1.0, 0.92):
+        k.rock(0.185, 0, 0.335, 0.0, light, 0.68, seed=12)
+    k.rock(0.1, 0.085, 0.3, 0.095, tone, 0.8, seed=21)
+    k.rock(0.1, -0.085, 0.3, 0.095, light, 0.8, seed=22)
+    k.rock(0.085, 0.0, 0.225, 0.095, tone, 0.7, seed=23)
+    # A rune on the breast.
+    for a, b in (((-0.03, 0.375), (0.03, 0.335)), ((0.03, 0.335), (-0.03, 0.3)), ((-0.03, 0.3), (0.03, 0.262))):
+        k.beam((a[0], a[1], 0.178), (b[0], b[1], 0.188), 0.016, 0x6FF0FF, mat=GLOW, bevel=0.003)
+    for sx, bone in ((1, "arm-left"), (-1, "arm-right")):
+        k.bone = bone
+        k.rock(0.118, sx * 0.19, 0.36, 0.0, light if sx > 0 else tone, 0.85, seed=31 + sx)
+        k.ball(0.06, 0x6FF0FF, sx * 0.255, 0.3, 0.0, mat=GLOW, n=8)
+        k.rock(0.085, sx * 0.3, 0.295, 0.0, tone, 0.9, seed=34 + sx)
+        k.rock(0.125, sx * 0.405, 0.29, 0.015, light if sx < 0 else deep, 0.88, seed=37 + sx)
+        for i in range(3):
+            k.rock(0.045, sx * (0.36 + i * 0.045), 0.255, 0.115, tone, 0.9, seed=41 + i)
+        moss(k, sx * 0.19, 0.455, -0.01, 0.05, 0.05, 34)
+    # A little fir has taken root on one shoulder.
+    k.bone = "arm-left"
+    k.beam((0.2, 0.44, -0.02), (0.2, 0.52, -0.02), 0.018, WOOD_D)
+    for i, (q, yy) in enumerate(((0.062, 0.48), (0.05, 0.52), (0.034, 0.565))):
+        k.lathe_at(0.2, yy, -0.02, [(q, 0), (q * 0.5, 0.035), (0.0, 0.075)], (0x3E6A34, 0x4A7A3A, 0x5B8A44)[i], n=9)
+    k.bone = "head"
+    k.rock(0.125, 0, 0.495, 0.03, tone, 0.84, seed=51)
+    # Heavy brow, deep eyes, a jaw like a doorstep.
+    k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.1, 0.555, 0.09), (0.085, 0.52, 0.155), (0.02, 0.51, 0.172), (0.1, 0.525, 0.1), (0.03, 0.56, 0.15))], light)
+    k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.085, 0.455, 0.09), (0.075, 0.41, 0.13), (0.03, 0.4, 0.158), (0.06, 0.45, 0.155), (0.06, 0.4, 0.06))], light)
+    k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.018, 0.525, 0.15), (0.026, 0.465, 0.165), (0.012, 0.48, 0.185))], deep)
+    k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.09, 0.515, 0.08), (0.08, 0.465, 0.08), (0.08, 0.5, 0.125), (0.02, 0.5, 0.14), (0.02, 0.47, 0.14))], DARK)
+    for sx in (-1, 1):
+        glow([(sx * x, y, z) for x, y, z in ((0.03, 0.512, 0.15), (0.072, 0.505, 0.138), (0.066, 0.482, 0.138), (0.034, 0.484, 0.15), (0.05, 0.498, 0.156), (0.05, 0.498, 0.12))])
+    moss(k, 0, 0.6, 0.0, 0.05, 0.045, 34)
+    return k
+
+
+def dragon():
+    """Elder Dragon on its hoard, modelled as it sits (see SEATED)."""
+    k = Kit(33)
+    red, belly, horn = 0xB23A2A, 0xE6B878, 0x4A3A34
+    skin, skin_d = 0xE8823A, 0x8E2E22
+    k.bone = "leg-left"
+    # The hoard.
+    k.lathe([(0.42, 0.0), (0.4, 0.02), (0.3, 0.045), (0.16, 0.06), (0.0, 0.065)], GOLD_D, n=20, mat=GLOSS, dense=0.06, jitter=0.1)
+    for i in range(84):
+        a, q = i * 2.39996, 0.12 + 0.3 * math.sqrt(k.rnd.random())
+        y = 0.05 * (1 - (q / 0.46) ** 2) + 0.006
+        with k.at(math.cos(a) * q, y, math.sin(a) * q, pitch=k.rnd.uniform(-35, 35), roll=k.rnd.uniform(-35, 35)):
+            k.lathe([(0.021, 0.0), (0.021, 0.007), (0.0, 0.009)], GOLD if i % 3 else 0xFFDE7A, n=7, mat=GLOSS, dense=9)
+    for x, z, col in ((0.3, 0.2, 0x58B8FF), (-0.33, 0.12, 0xFF5A7A), (-0.2, 0.3, 0x7CF08A), (0.16, 0.34, 0xC08AFF)):
+        k.hull([(x + a * 0.025, 0.03 + b * 0.03, z + d * 0.025) for a, b, d in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1.3, 0), (0, -1, 0))], col, mat=GLOSS)
+    k.bone = "torso"
+    body = [(0.33, 0.06, 0.3, 0.004), (0.41, 0.065, 0.14, 0.022), (0.39, 0.07, -0.06, 0.036), (0.25, 0.09, -0.24, 0.056), (0.08, 0.13, -0.27, 0.088), (0.0, 0.19, -0.17, 0.128), (0.0, 0.25, -0.03, 0.14), (0.0, 0.33, 0.07, 0.118), (0.0, 0.4, 0.095, 0.085)]
+    tube(k, body, red, belly, n=14, steps=5)
+    # The tip of the tail, and plates down the back.
+    k.hull([(0.33, 0.065, 0.29), (0.285, 0.06, 0.345), (0.365, 0.06, 0.36), (0.31, 0.1, 0.34), (0.32, 0.055, 0.42)], skin_d)
+    neck = [(0.0, 0.35, 0.08, 0.108), (0.0, 0.46, 0.115, 0.078), (0.0, 0.56, 0.085, 0.063), (0.0, 0.655, 0.055, 0.058), (0.0, 0.725, 0.09, 0.056), (0.0, 0.745, 0.15, 0.05)]
+    for row, bone, count in ((body[2:], "torso", 11), (neck[:-1], "head", 8)):
+        k.bone = bone
+        path = spline(row, 8)
+        for i in range(count):
+            j = int((i + 0.5) / count * (len(path) - 2))
+            p, q = Vector(path[j][:3]), Vector(path[j + 1][:3])
+            d = (q - p).normalized()
+            side = Vector((0, 1, 0)).cross(d)
+            side = side.normalized() if side.length > 0.25 and bone == "torso" else Vector((1, 0, 0))
+            up = d.cross(side)
+            r = path[j][3]
+            b = p + up * r * 0.93
+            h = 0.03 + r * 0.32
+            k.hull([tuple(b + d * h * 0.55 + side * 0.008), tuple(b + d * h * 0.55 - side * 0.008), tuple(b - d * h * 0.55 + side * 0.008), tuple(b - d * h * 0.55 - side * 0.008), tuple(b + up * h - d * h * 0.5)], skin_d)
+    k.bone = "head"
+    tube(k, neck, red, belly, n=12, steps=4, side=(1, 0, 0))
+    with k.at(0, 0.755, 0.13, pitch=12):
+        # Skull, long snout, open jaw.
+        k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.05, 0.045, -0.06), (0.075, 0.02, -0.02), (0.07, 0.052, 0.03), (0.06, -0.035, -0.03), (0.062, -0.01, 0.05), (0.02, 0.07, -0.01))], red)
+        k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.058, 0.05, 0.02), (0.06, -0.008, 0.04), (0.036, 0.034, 0.15), (0.042, 0.0, 0.17), (0.022, 0.032, 0.205), (0.024, -0.002, 0.21))], mix(red, 0xFFFFFF, 0.05))
+        k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.052, -0.02, 0.0), (0.05, -0.05, 0.0), (0.034, -0.062, 0.14), (0.034, -0.042, 0.15), (0.014, -0.056, 0.18))], belly)
+        k.hull([(sx * x, y, z) for sx in (-1, 1) for x, y, z in ((0.046, -0.004, 0.02), (0.04, -0.045, 0.02), (0.026, -0.01, 0.17), (0.022, -0.045, 0.14))], 0x5A1414)
+        for sx in (-1, 1):
+            # Teeth, nostrils, angry eyes, cheek spikes and horns.
+            for z, h in ((0.19, 0.026), (0.155, 0.018), (0.12, 0.02), (0.085, 0.014)):
+                q = 0.021 + (0.2 - z) * 0.17
+                k.hull([(sx * q - 0.006, 0.002, z), (sx * q + 0.006, 0.002, z), (sx * q, 0.002, z + 0.008), (sx * q, 0.002 - h, z)], BONE_W, mat=GLOSS)
+            k.ball(0.011, mix(red, 0x000000, 0.35), sx * 0.02, 0.033, 0.19, mat=MATTE, n=6)
+            eye(k, sx * 0.062, 0.03, 0.045, 0.02, 0.019, 0xFF9A1E, 0xFFE070, slit=True, yaw=sx * 52)
+            k.hull([(sx * x, y, z) for x, y, z in ((0.035, 0.045, 0.09), (0.07, 0.056, 0.055), (0.078, 0.06, 0.0), (0.05, 0.075, 0.02), (0.045, 0.06, 0.075))], skin_d)
+            tube(k, [(sx * 0.05, 0.05, -0.035, 0.022), (sx * 0.078, 0.095, -0.085, 0.018), (sx * 0.1, 0.12, -0.15, 0.011), (sx * 0.095, 0.155, -0.2, 0.001)], horn, n=7, steps=3)
+            tube(k, [(sx * 0.066, -0.01, -0.03, 0.013), (sx * 0.1, 0.0, -0.08, 0.008), (sx * 0.115, 0.01, -0.115, 0.001)], horn, n=6, steps=2)
+    # Legs: folded hind legs, straight front legs, all with claws.
+    for sx, bone in ((1, "leg-left"), (-1, "leg-right")):
+        k.bone = bone
+        with squash(k, sx * 0.135, 0.15, -0.13, 0.6, 1.0, 1.12):
+            k.ball(0.115, red, mat=MATTE, n=14)
+        tube(k, [(sx * 0.16, 0.12, -0.08, 0.05), (sx * 0.175, 0.07, -0.02, 0.038), (sx * 0.175, 0.05, 0.05, 0.034), (sx * 0.175, 0.045, 0.09, 0.02)], red, n=9, steps=3, side=(1, 0, 0))
+        claws(k, sx * 0.175, 0.045, 0.09, 0.026, 0.03)
+        k.bone = "torso"
+        with squash(k, sx * 0.095, 0.31, 0.075, 0.7, 1.0, 0.9):
+            k.ball(0.082, red, mat=MATTE, n=12)
+        tube(k, [(sx * 0.115, 0.31, 0.09, 0.056), (sx * 0.13, 0.2, 0.125, 0.038), (sx * 0.13, 0.1, 0.15, 0.031), (sx * 0.13, 0.055, 0.185, 0.034), (sx * 0.13, 0.05, 0.215, 0.02)], red, n=9, steps=3, side=(1, 0, 0))
+        claws(k, sx * 0.13, 0.05, 0.215, 0.026, 0.032)
+    # Wings, half spread.
+    for sx, bone in ((1, "arm-left"), (-1, "arm-right")):
+        k.bone = bone
+        v = lambda x, y, z: Vector((sx * x, y, z))
+        root, elbow, wrist = v(0.07, 0.38, 0.0), v(0.25, 0.56, -0.1), v(0.33, 0.78, -0.06)
+        tips = [v(0.72, 0.72, -0.16), v(0.68, 0.48, -0.22), v(0.5, 0.3, -0.24), v(0.13, 0.27, -0.17)]
+        tube(k, [(*root, 0.042), (*((root + elbow) / 2 + v(0, 0, -0.01)), 0.03), (*elbow, 0.027), (*((elbow + wrist) / 2 + v(0.012, 0, 0)), 0.02), (*wrist, 0.019)], red, n=8, steps=3, side=(0, 0, 1))
+        k.hull([tuple(wrist + q) for q in (v(0.014, 0, 0), v(-0.014, 0, 0), v(0, 0, 0.014), v(0, 0, -0.014), v(-0.02, 0.085, 0.03))], BONE_W, mat=GLOSS)
+        starts = [wrist, wrist, wrist, elbow]
+        bow = lambda a, b, f, up: a + (b - a) * f + Vector((0, up * math.sin(f * math.pi), 0))
+        for a, b in zip(starts, tips):
+            tube(k, [(*bow(a, b, f, 0.05), 0.015 * (1 - f) + 0.002) for f in (0, 0.33, 0.66, 1.0)], red, n=6, steps=2, side=(0, 0, 1))
+        # Skin between the fingers: hangs a little and ends in an arc.
+        m, w = 6, 5
+        edges = [(lambda f, a=a, b=b: bow(a, b, f, 0.05)) for a, b in zip(starts, tips)] + [lambda f: root + (v(0.03, 0.22, -0.13) - root) * f]
+        for q in range(4):
+            pts, fs, cs = [], [], []
+            for i in range(m + 1):
+                f = i / m
+                a, b = edges[q](f), edges[q + 1](f)
+                if q == 2:
+                    a = elbow + (wrist - elbow) * max(0, 1 - f * 2.2) if f < 0.0 else a
+                mid = (a + b) / 2
+                for j in range(w + 1):
+                    g = j / w
+                    sag = math.sin(g * math.pi)
+                    hang = starts[min(q, 3)] * 0.5 + (starts[q + 1] if q < 3 else root) * 0.5
+                    p_ = a + (b - a) * g
+                    p_ = p_ + (hang - mid) * sag * 0.22 * f * f + Vector((0, 0, -0.03 * sag * f))
+                    pts.append(tuple(p_))
+            for i in range(m):
+                for j in range(w):
+                    a = i * (w + 1) + j
+                    fs.append([a, a + 1, a + w + 2, a + w + 1])
+                    cs.append(lin(mix(skin, skin_d, 0.55 * i / m + (0.16 if j in (0, w - 1) else 0))))
+            k.faces(pts, fs, cs)
+            k.faces(pts, [f[::-1] for f in fs], [c_ * 0.8 for c_ in cs])
+    return k
+
+
+# These were modelled in the "idle" pose of the skeleton, not with their arms stretched out.
+SEATED = {"beast_dragon"}
+
+
+def unpose(arm, obj):
+    """Moves every vertex to where it belongs in the rest pose, so that "idle" shows the model as it was made."""
+    act = next(a for a in bpy.data.actions if a.name.split(".")[0] == "idle")
+    arm.animation_data_create()
+    tracks = [(t, t.mute) for t in arm.animation_data.nla_tracks]
+    for t, _ in tracks:
+        t.mute = True
+    arm.animation_data.action = act
+    if act.slots:
+        arm.animation_data.action_slot = act.slots[0]
+    bpy.context.scene.frame_set(int(act.frame_range[0]))
+    bpy.context.view_layer.update()
+    back = {b.name: (b.matrix @ b.bone.matrix_local.inverted()).inverted() for b in arm.pose.bones}
+    names = {g.index: g.name for g in obj.vertex_groups}
+    for v in obj.data.vertices:
+        if v.groups:
+            v.co = back[names[v.groups[0].group]] @ v.co
+    arm.animation_data.action = None
+    for t, mute in tracks:
+        t.mute = mute
+    for b in arm.pose.bones:
+        b.matrix_basis.identity()
+
+
 FIGURES = dict(archer_crew=archer_crew, swordsman=swordsman, knight=knight, pikeman=pikeman, villager=villager, villager_f=villager_f,
-               raider=raider, outrider=outrider, brute=brute, warlord=warlord, rival=rival, shaman=shaman)
+               raider=raider, outrider=outrider, brute=brute, warlord=warlord, rival=rival, shaman=shaman,
+               beast_troll=troll, beast_colossus=colossus, beast_dragon=dragon)
 
 
 def build(name):
@@ -578,6 +855,8 @@ def build(name):
     obj.parent = arm
     obj.modifiers.new("Armature", 'ARMATURE').object = arm
     arm.name = name
+    if name in SEATED:
+        unpose(arm, obj)
     return arm, obj
 
 
@@ -586,7 +865,7 @@ def main():
         c.reset()
         names = sorted(ONLY) if ONLY else list(FIGURES)
         for i, name in enumerate(names):
-            for row, (pose, frame) in enumerate((("walk", 5), ("holding-both-shoot" if name == "archer_crew" else "attack-melee-right", 3))):
+            for row, (pose, frame) in enumerate((("idle" if name.startswith("beast") else "walk", 5), ("holding-both-shoot" if name == "archer_crew" else "attack-melee-right", 3))):
                 arm, _ = build(name)
                 act = next(a for a in bpy.data.actions if a.name.split(".")[0] == pose)
                 arm.animation_data_create()

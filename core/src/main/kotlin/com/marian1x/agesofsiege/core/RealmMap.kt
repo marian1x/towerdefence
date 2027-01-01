@@ -20,6 +20,8 @@ class Province(val seed: Long) {
     val plots: List<Int>
     /** Camps and ruins. */
     val wilds: List<Poi>
+    /** Where the beasts settle, see [Bosses]. */
+    val lair: Int
     val westGate = world.idx(world.home.first, world.home.second)
     val eastGate = world.idx(world.rivalHome.first, world.rivalHome.second)
 
@@ -45,6 +47,10 @@ class Province(val seed: Long) {
             (p.kind != PoiKind.CAMP && p.kind != PoiKind.RUINS) || chosen.any { RealmMap.apart(it, cell) < 2 }
         }
         wilds = world.pois.toList()
+        // The lair lies as far away from everybody as possible.
+        val others = chosen + wilds.map { world.idx(it.x, it.y) } + listOf(westGate, eastGate)
+        lair = land.filter { it !in others }.maxBy { cell -> others.minOf { RealmMap.apart(it, cell) } }
+        for (dy in -1..1) for (dx in -1..1) world.terrain[world.idx(lair % World.W + dx, lair / World.W + dy)] = Terrain.GRASS
         world.explored.fill(true)
     }
 
@@ -114,6 +120,10 @@ data class CityMarch(
 object MarchRules {
     /** An army without orders waits this long before the walls and then goes home. */
     const val WAIT_MS = 30 * 60_000L
+
+    /** Before the lair of a beast an army waits longer, until its allies are there. */
+    fun waitMs(ref: String): Long = if (Bosses.isBoss(ref)) Bosses.GATHER_MS else WAIT_MS
+
     private const val STEP_MS = 10_000L
 
     /** How long an army needs for [steps] cells. */
@@ -127,8 +137,9 @@ object MarchRules {
         var m = city.march ?: return city
         if (city.siege != null) return city
         if (!m.returning) {
-            if (now < m.arriveMs + WAIT_MS) return city
-            m = m.turned(m.arriveMs + WAIT_MS)
+            val patience = m.arriveMs + waitMs(m.ref)
+            if (now < patience) return city
+            m = m.turned(patience)
         }
         return if (m.homeMs <= now) home(city) else if (m === city.march) city else city.copy(march = m)
     }
@@ -169,6 +180,16 @@ object Wilds {
     /** The place as a ruler with a Keep of about [level] would have built it. */
     fun fort(kind: PoiKind, level: Int, seed: Long, rules: WorldRules = WorldRules()): CityState {
         val keep = level.coerceIn(1, CityRules.MAX_KEEP)
+        return hideout(
+            if (kind == PoiKind.CAMP) listOf("archer", "archer", "catapult", "ballista") else listOf("frost", "archer", "ballista", "archer"), keep * 4,
+            if (kind == PoiKind.CAMP) List(keep * 3) { if (it % 3 == 2) "bowman" else if (keep >= 4 && it % 3 == 1) "knight" else "swordsman" } else emptyList(),
+            level, seed, rules,
+        )
+    }
+
+    /** A place with up to [towers] towers of these [kinds] along the ways, and [guards] around its Keep. */
+    internal fun hideout(kinds: List<String>, towers: Int, guards: List<String>, level: Int, seed: Long, rules: WorldRules = WorldRules()): CityState {
+        val keep = level.coerceIn(1, CityRules.MAX_KEEP)
         val era = Era.entries.first { CityRules.maxKeep(it) >= keep }
         val plenty = 100_000 * CityRules.HOUR_MS
         val empty = CityRules.newCity(seed, 0, rules).copy(gold = plenty, wood = plenty, stone = plenty, keepLevel = keep, era = era, shieldMs = 0)
@@ -179,8 +200,7 @@ object Wilds {
             .filter { c -> c !in ways && ways.any { max(abs(it.first - c.first), abs(it.second - c.second)) <= 2 } }
             .map { c -> c to ways.count { max(abs(it.first - c.first), abs(it.second - c.second)) <= 3 } + rng.nextFloat() * 8f }
             .sortedByDescending { it.second }.map { it.first }
-        val kinds = if (kind == PoiKind.CAMP) listOf("archer", "archer", "catapult", "ballista") else listOf("frost", "archer", "ballista", "archer")
-        val wanted = minOf(keep * 4, CityRules.maxBuildings(keep))
+        val wanted = minOf(towers, CityRules.maxBuildings(keep))
         var built = 0
         for ((x, y) in near) {
             if (built == wanted) break
@@ -190,7 +210,7 @@ object Wilds {
         return SiegeRules.fort(
             empty.copy(
                 structures = game.toSave().structures.map { it.copy(level = towerLevel) },
-                troops = if (kind == PoiKind.CAMP) List(keep * 3) { TroopData(if (it % 3 == 2) "bowman" else if (keep >= 4 && it % 3 == 1) "knight" else "swordsman", 1f) } else emptyList(),
+                troops = guards.map { TroopData(it, 1f) },
             ),
         )
     }
@@ -296,6 +316,7 @@ data class MapView(
     val cities: List<MapCity> = emptyList(),
     val wilds: List<MapWild> = emptyList(),
     val marches: List<MapMarch> = emptyList(),
+    val boss: MapBoss? = null,
 ) : NetMsg()
 
 /** An army that marches toward the city of the player who is told about it. */

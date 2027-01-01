@@ -49,6 +49,8 @@ internal data class Account(
     val bond: Bond? = null,
     val asks: List<String> = emptyList(),
     val invites: List<String> = emptyList(),
+    /** What a fallen beast has left for this ruler, see [Lairs]. */
+    val hoards: List<Hoard> = emptyList(),
 )
 
 /** What makes a world different from the others. Changed by the server's keeper only. */
@@ -72,6 +74,8 @@ internal data class WorldMeta(
     /** Camps and ruins that were taken, by [com.marian1x.agesofsiege.core.Wilds.ref]. */
     val wilds: Map<String, WildState> = emptyMap(),
     val alliances: Map<String, Alliance> = emptyMap(),
+    /** The great beasts, by province. */
+    val beasts: Map<Int, Beast> = emptyMap(),
 )
 
 /**
