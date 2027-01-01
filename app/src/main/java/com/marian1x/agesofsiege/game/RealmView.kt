@@ -14,7 +14,6 @@ import com.marian1x.agesofsiege.core.MapMarch
 import com.marian1x.agesofsiege.core.MapView
 import com.marian1x.agesofsiege.core.PoiKind
 import com.marian1x.agesofsiege.core.Province
-import com.marian1x.agesofsiege.core.Terrain
 import com.marian1x.agesofsiege.core.World
 import com.marian1x.agesofsiege.engine.KeepArt
 import com.marian1x.agesofsiege.engine.Mesh
@@ -22,7 +21,7 @@ import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
 import com.marian1x.agesofsiege.engine.ModelLibrary
 import com.marian1x.agesofsiege.engine.Models
-import com.marian1x.agesofsiege.engine.Palette
+import com.marian1x.agesofsiege.engine.RealmGround
 import com.marian1x.agesofsiege.engine.RealmMist
 import com.marian1x.agesofsiege.engine.Renderer3D
 import com.marian1x.agesofsiege.engine.V3
@@ -38,23 +37,21 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * The zoomed-out 3D realm: smooth painted terrain generated from [World], forests, fog-of-war clouds,
- * landmarks for points of interest, both capitals and marching armies. Lives in [Renderer3D.realmScene].
+ * The zoomed-out 3D realm: the land of [RealmLand] with its [RealmScenery] and [RealmLife], fog-of-war clouds,
+ * landmarks for points of interest, the rulers' cities and borders, and marching armies. Lives in [Renderer3D.realmScene].
  */
 class RealmView internal constructor(
     private val r3d: Renderer3D,
     private val models: ModelLibrary,
     private val eraVisuals: EraVisuals,
     private val profile: PlayerProfile,
+    /** The painted strokes of the ground, see [com.marian1x.agesofsiege.engine.PaintedGround.detail]. */
+    private val strokes: () -> com.google.android.filament.Texture,
 ) {
     companion object {
         /** World units per realm cell. */
         const val CELL = 2f
-        /** Cells of open sea drawn around the continent. */
-        private const val MARGIN = 4
-        /** Terrain vertices per cell edge. */
-        private const val RES = 4
-        const val WATER_Y = -0.2f
+        const val WATER_Y = RealmGround.WATER_Y
         const val MIN_DIST = 9f
         const val MAX_DIST = 80f
 
@@ -62,18 +59,23 @@ class RealmView internal constructor(
         val widthUnits get() = World.W * CELL
         val heightUnits get() = World.H * CELL
 
-        private fun hash(a: Int, b: Int, salt: Int = 0): Float {
-            var h = a * 374761393 + b * 668265263 + salt * 1274126177
-            h = (h xor (h ushr 13)) * 1274126177
-            h = h xor (h ushr 16)
-            return (h and 0xffff) / 65535f // 0..1
-        }
+        private fun hash(a: Int, b: Int) = RealmLand.hash(a, b)
+
+        /** The rulers of an offline realm, in the order of the campaign. */
+        val LORD_COLORS = intArrayOf(0xFF8A7A, 0xFFC04D, 0xC79BFF, 0x6FD6FF, 0xFF9BD2)
+        const val MINE = 0xFFC93C
+        const val FRIEND = 0x62DC74
+        /** Lands of other rulers online; neighbours rarely share one. */
+        private val BANNERS = intArrayOf(0xE8503C, 0x4C86F0, 0xB25CE8, 0xF08A2C, 0x2CC4C4, 0xE85CA8, 0x8C6AF0, 0xC8D0DC, 0x9A6A48, 0x3C5CB8)
     }
 
     private var builtSeed: Long? = null
-    private val gx = (World.W + 2 * MARGIN) * RES + 1
-    private val gz = (World.H + 2 * MARGIN) * RES + 1
-    private val heights = FloatArray(gx * gz)
+    /** The land on the map; there is none before [build]. */
+    private lateinit var land: RealmLand
+    private lateinit var scenery: RealmScenery
+    private val ground by lazy { RealmGround(r3d, strokes()) }
+    private val life = lazy { RealmLife(r3d) }
+    private var age = Era.MEDIEVAL
 
     private val owned = ArrayList<Pair<Int, Mesh>>() // static entities + meshes, freed on rebuild
     private val mist = lazy { RealmMist(r3d, CELL) }
@@ -104,63 +106,8 @@ class RealmView internal constructor(
     private var selShown = false
     private var time = 0f
 
-    // ------------------------------------------------------------------ terrain sampling
-
-    private fun cellBaseHeight(x: Int, y: Int, world: World): Float {
-        if (!world.inBounds(x, y)) {
-            val d = max(max(-x, x - (World.W - 1)), max(-y, y - (World.H - 1))).toFloat()
-            return -0.55f - 0.25f * d
-        }
-        return when (world.terrainAt(x, y)) {
-            Terrain.WATER -> -0.6f
-            Terrain.GRASS -> 0.05f
-            Terrain.FOREST -> 0.14f
-            Terrain.HILLS -> 0.62f
-            Terrain.MOUNTAIN -> 0.95f // the peaks themselves are part of the scenery
-        }
-    }
-
-    private fun cellRoughness(x: Int, y: Int, world: World): Float {
-        if (!world.inBounds(x, y)) return 0.05f
-        return when (world.terrainAt(x, y)) {
-            Terrain.WATER -> 0.08f
-            Terrain.GRASS -> 0.07f
-            Terrain.FOREST -> 0.1f
-            Terrain.HILLS -> 0.22f
-            Terrain.MOUNTAIN -> 0.35f
-        }
-    }
-
-    private fun ease(t: Float) = t * t * (3f - 2f * t)
-
-    /** Smooth noise 0..1 with features [size] world units wide. */
-    private fun noise(wx: Float, wz: Float, size: Float, salt: Int) = blend(wx * CELL / size, wz * CELL / size) { x, y -> hash(x, y, salt) }
-
-    /** Soft blend of a per-cell value at world position (cell centers are the sample points). */
-    private inline fun blend(wx: Float, wz: Float, f: (Int, Int) -> Float): Float {
-        val fx = wx / CELL - 0.5f
-        val fy = wz / CELL - 0.5f
-        val x0 = floor(fx).toInt()
-        val y0 = floor(fy).toInt()
-        val tx = ease(fx - x0)
-        val ty = ease(fy - y0)
-        val a = f(x0, y0) * (1 - tx) + f(x0 + 1, y0) * tx
-        val b = f(x0, y0 + 1) * (1 - tx) + f(x0 + 1, y0 + 1) * tx
-        return a * (1 - ty) + b * ty
-    }
-
-    /** Terrain height at a world position (bilinear over the vertex grid). */
-    fun heightAt(wx: Float, wz: Float): Float {
-        val fi = (wx / CELL + MARGIN) * RES
-        val fj = (wz / CELL + MARGIN) * RES
-        val i0 = floor(fi).toInt().coerceIn(0, gx - 2)
-        val j0 = floor(fj).toInt().coerceIn(0, gz - 2)
-        val tx = (fi - i0).coerceIn(0f, 1f)
-        val tz = (fj - j0).coerceIn(0f, 1f)
-        val a = heights[j0 * gx + i0] * (1 - tx) + heights[j0 * gx + i0 + 1] * tx
-        val b = heights[(j0 + 1) * gx + i0] * (1 - tx) + heights[(j0 + 1) * gx + i0 + 1] * tx
-        return max(WATER_Y, a * (1 - tz) + b * tz)
-    }
+    /** Height of the ground at a world position. */
+    fun heightAt(wx: Float, wz: Float): Float = if (this::land.isInitialized) land.heightAt(wx, wz) else 0f
 
     /** World position -> realm cell, or null outside the map. */
     fun cellAt(wx: Float, wz: Float): Pair<Int, Int>? {
@@ -171,36 +118,65 @@ class RealmView internal constructor(
 
     // ------------------------------------------------------------------ building
 
-    /** (Re)builds the static realm when the campaign (world seed) changes. */
-    fun ensureBuilt(camp: Campaign) {
-        if (builtSeed == camp.world.seed) return
-        val world = camp.world
-        build(
-            world, camp.mp?.takeIf { it.setup.realmFormat != null }?.players?.map { it.home }
-                ?: (listOfNotNull(world.home, world.allyHome, world.rivalHome) + camp.lords.drop(1).map { it.homeX to it.homeY }),
-        )
+    /** All of a land that can be worked out away from the main thread. */
+    private class Plan(world: World, cities: List<Int>) {
+        val land = RealmLand(world, cities)
+        val scenery = RealmScenery(land)
+        val things = scenery.build(cities)
+        val pixels = land.paint()
+        val surface = land.mesh()
     }
 
-    private fun build(world: World, homes: List<Pair<Int, Int>>) {
-        clear()
-        builtSeed = world.seed
-        buildHeights(world)
-        addStatic(buildTerrain(world), r3d.litInstance(0xFFFFFF), shadows = false)
-        addStatic(buildScenery(world, homes), r3d.litInstance(0xFFFFFF), shadows = true)
-        val sea = r3d.waterMaterial.createInstance().apply {
-            setParameter("deepColor", 0.05f, 0.22f, 0.40f, 1f)
-            setParameter("shallowColor", 0.12f, 0.48f, 0.56f, 1f)
-            setParameter("foamColor", 0.80f, 0.92f, 0.94f, 0f)
+    private val drafts = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "realm").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
+    private var draft: Pair<Long, java.util.concurrent.Future<Plan>>? = null
+
+    /** Begins to draw the map of [world] if nobody has, and shows it as soon as it is finished. Returns whether it is there. */
+    private fun ready(world: World, homes: () -> List<Pair<Int, Int>>, show: Boolean = true): Boolean {
+        if (builtSeed == world.seed) return true
+        val now = draft?.takeIf { it.first == world.seed } ?: run {
+            val cities = homes().map { (x, y) -> world.idx(x, y) }
+            (world.seed to drafts.submit<Plan> { Plan(world, cities) }).also { draft = it }
         }
-        addStatic(buildWater(), sea, shadows = false, y = WATER_Y)
+        if (!show || !now.second.isDone) return false
+        draft = null
+        build(world.seed, now.second.get())
+        return true
     }
 
-    private fun addStatic(b: MeshBuilder, mi: com.google.android.filament.MaterialInstance, shadows: Boolean, y: Float = 0f) {
-        val mesh = r3d.upload(b)
-        val e = r3d.createRenderable(mesh, mi, shadows)
+    private fun homes(camp: Campaign) = camp.mp?.takeIf { it.setup.realmFormat != null }?.players?.map { it.home }
+        ?: (listOfNotNull(camp.world.home, camp.world.allyHome, camp.world.rivalHome) + camp.lords.drop(1).map { it.homeX to it.homeY })
+
+    /** The player may rise over this realm soon: draw its map in the meantime. */
+    fun prepare(camp: Campaign) { ready(camp.world, { homes(camp) }, show = false) }
+
+    private fun build(seed: Long, plan: Plan) {
+        clear()
+        builtSeed = seed
+        land = plan.land
+        scenery = plan.scenery
+        addStatic(r3d.upload(plan.things), r3d.litInstance(0xFFFFFF))
+        land.show(ground, plan.pixels)
+        addStatic(r3d.upload(plan.surface.first, plan.surface.second), ground.land)
+        addStatic(r3d.upload(sea()), ground.sea, y = WATER_Y)
+        life.value.settle(land, scenery.mills, age)
+    }
+
+    private fun addStatic(mesh: Mesh, mi: com.google.android.filament.MaterialInstance, y: Float = 0f) {
+        val e = r3d.createRenderable(mesh, mi, shadows = false)
         r3d.setTransform(e, 0f, y, 0f)
         r3d.realmScene.addEntity(e)
         owned += e to mesh
+    }
+
+    private fun sea(): MeshBuilder = MeshBuilder().apply {
+        val out = 75f
+        val up = V3(0f, 1f, 0f)
+        val a = V3(-out, 0f, -out)
+        val b = V3(widthUnits + out, 0f, -out)
+        val c = V3(widthUnits + out, 0f, heightUnits + out)
+        val d = V3(-out, 0f, heightUnits + out)
+        triN(a, b, c, up, up, up, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF)
+        triN(a, c, d, up, up, up, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF)
     }
 
     private fun clear() {
@@ -228,277 +204,87 @@ class RealmView internal constructor(
         sites.clear()
         for (a in marchers.values) releaseArmy(a)
         marchers.clear()
+        towns.values.forEach(::releaseTown)
+        towns.clear()
+        claimKey = 0
         marchPlaces.clear()
         ways.clear()
     }
 
-    private fun buildHeights(world: World) {
-        for (j in 0 until gz) for (i in 0 until gx) {
-            val wx = (i.toFloat() / RES - MARGIN) * CELL
-            val wz = (j.toFloat() / RES - MARGIN) * CELL
-            val base = blend(wx, wz) { x, y -> cellBaseHeight(x, y, world) }
-            val rough = blend(wx, wz) { x, y -> cellRoughness(x, y, world) }
-            val broad = noise(wx, wz, 3.2f, 3)
-            // Fine ridges only where the land is rough; the plains stay soft.
-            val ridge = noise(wx, wz, 1.3f, 17)
-            heights[j * gx + i] = base + (2f * (broad * 0.7f + ridge * 0.3f) - 1f) * rough
-        }
+    // ------------------------------------------------------------------ the towns and the lands of the rulers
+
+    private class Town(val look: String, val entity: Int, val mesh: Mesh)
+    private val towns = HashMap<Int, Town>()
+    private val settled = HashSet<Int>()
+    private val townMi by lazy { r3d.litInstance(0xFFFFFF, r3d.neonMaterial) }
+
+    /** The houses around the Keep [model] that stands on [cell], drawn [scale] times its size. */
+    private fun town(cell: Int, era: Era, level: Int, model: String, scale: Float) {
+        val look = "$era-$level-$model"
+        val old = towns[cell]
+        if (old?.look == look) return
+        if (old != null) releaseTown(old)
+        val box = models.bounds(model)
+        val core = if (box == null) 1f else max(box[3], box[5]) * scale
+        val b = scenery.town(cell, era, level, core)
+        if (b.vertexCount == 0) { towns.remove(cell); return }
+        val mesh = r3d.upload(b)
+        val e = r3d.createRenderable(mesh, townMi, shadows = false)
+        r3d.setTransform(e, 0f, 0f, 0f)
+        r3d.realmScene.addEntity(e)
+        towns[cell] = Town(look, e, mesh)
     }
 
-    private fun terrainColor(world: World, wx: Float, wz: Float, h: Float, ny: Float): Int {
-        // Wavy borders between the regions instead of straight cell edges.
-        val x = (wx + (noise(wx, wz, 1.7f, 31) - 0.5f) * 1.1f) / CELL - 0.5f
-        val y = (wz + (noise(wx, wz, 1.7f, 37) - 0.5f) * 1.1f) / CELL - 0.5f
-        val ix = floor(x).toInt()
-        val iy = floor(y).toInt()
-        fun palette(cx: Int, cy: Int): Int = when {
-            !world.inBounds(cx, cy) -> 0xD9BE82
-            else -> when (world.terrainAt(cx, cy)) {
-                Terrain.WATER -> 0xD9BE82
-                Terrain.GRASS -> 0x6A9648
-                Terrain.FOREST -> 0x47803F
-                Terrain.HILLS -> 0xA3A052
-                Terrain.MOUNTAIN -> 0x8C8A78
-            }
-        }
-        val fx = ease(x - ix)
-        val south = MeshBuilder.mix(palette(ix, iy), palette(ix + 1, iy), fx)
-        val north = MeshBuilder.mix(palette(ix, iy + 1), palette(ix + 1, iy + 1), fx)
-        val blended = MeshBuilder.mix(south, north, ease(y - iy))
-        val slope = ((0.9f - ny) * 2.6f).coerceIn(0f, 0.9f)
-        val rocky = MeshBuilder.mix(blended, 0x7F7884, slope)
-        val sand = ((0.03f - h) / 0.16f).coerceIn(0f, 1f)
-        val coast = MeshBuilder.mix(rocky, 0xDCC184, sand)
-        // Broad light and dark patches, like brushed paint.
-        return MeshBuilder.shade(coast, 0.82f + noise(wx, wz, 2.6f, 9) * 0.26f + noise(wx, wz, 0.9f, 13) * 0.08f)
+    private fun releaseTown(t: Town) {
+        r3d.destroyEntity(t.entity)
+        r3d.destroyMesh(t.mesh)
     }
 
-    /** One smooth surface: normals and colors live on the vertices, so no facets or checkers show. */
-    private fun buildTerrain(world: World): MeshBuilder {
-        val b = MeshBuilder()
-        val step = CELL / RES
-        fun h(i: Int, j: Int) = heights[j.coerceIn(0, gz - 1) * gx + i.coerceIn(0, gx - 1)]
-        val pos = Array(gx * gz) { k -> V3((k % gx) * step - MARGIN * CELL, heights[k], (k / gx) * step - MARGIN * CELL) }
-        val nrm = Array(gx * gz) { k ->
-            val i = k % gx
-            val j = k / gx
-            V3(h(i - 1, j) - h(i + 1, j), 2f * step, h(i, j - 1) - h(i, j + 1)).normalized()
-        }
-        val col = IntArray(gx * gz) { k -> terrainColor(world, pos[k].x, pos[k].z, pos[k].y, nrm[k].y) }
-        fun tri(p: Int, q: Int, r: Int) = b.triN(pos[p], pos[q], pos[r], nrm[p], nrm[q], nrm[r], col[p], col[q], col[r])
-        for (j in 0 until gz - 1) for (i in 0 until gx - 1) {
-            val p00 = j * gx + i
-            val p10 = p00 + 1
-            val p01 = p00 + gx
-            val p11 = p01 + 1
-            // Split along the diagonal that bends less.
-            if (kotlin.math.abs(heights[p00] - heights[p11]) < kotlin.math.abs(heights[p10] - heights[p01])) {
-                tri(p00, p01, p11)
-                tri(p00, p11, p10)
-            } else {
-                tri(p00, p01, p10)
-                tri(p10, p01, p11)
-            }
-        }
-        return b
-    }
+    private var claimKey = 0
 
-    private fun buildWater(): MeshBuilder = MeshBuilder().apply {
-        val x0 = -MARGIN * CELL - 30f
-        val z0 = -MARGIN * CELL - 30f
-        val w = (World.W + 2 * MARGIN) * CELL + 60f
-        val d = (World.H + 2 * MARGIN) * CELL + 60f
-        val n = 32
-        for (i in 0 until n) for (k in 0 until n) {
-            val ax = x0 + w * i / n; val bx = x0 + w * (i + 1) / n
-            val az = z0 + d * k / n; val bz = z0 + d * (k + 1) / n
-            quad(V3(ax, 0f, bz), V3(bx, 0f, bz), V3(bx, 0f, az), V3(ax, 0f, az), Palette.WHITE)
-        }
-    }
-
-    /** Forests, lone trees, bushes and mountain rocks – one merged mesh. */
-    private fun buildScenery(world: World, homes: List<Pair<Int, Int>>): MeshBuilder {
-        val b = MeshBuilder()
-        val rnd = Random(world.seed)
-        val blocked = HashSet<Int>()
-        for (p in world.pois) blocked += world.idx(p.x, p.y)
-        for (h in homes) for (dy in -1..1) for (dx in -1..1) {
-            val hx = h.first + dx; val hy = h.second + dy
-            if (world.inBounds(hx, hy)) blocked += world.idx(hx, hy)
-        }
-        for (y in 0 until World.H) for (x in 0 until World.W) {
-            if (world.idx(x, y) in blocked) continue
-            val t = world.terrainAt(x, y)
-            val trees = when (t) {
-                Terrain.FOREST -> 5 + rnd.nextInt(3)
-                Terrain.GRASS -> if (rnd.nextFloat() < 0.12f) 1 + rnd.nextInt(2) else 0
-                Terrain.HILLS -> if (rnd.nextFloat() < 0.3f) 1 else 0
-                else -> 0
-            }
-            repeat(trees) {
-                val px = x * CELL + 0.25f + rnd.nextFloat() * (CELL - 0.5f)
-                val pz = y * CELL + 0.25f + rnd.nextFloat() * (CELL - 0.5f)
-                tree(b, px, heightAt(px, pz) - 0.03f, pz, 0.75f + rnd.nextFloat() * 0.45f, rnd)
-            }
-            if (t == Terrain.HILLS && rnd.nextFloat() < 0.5f) {
-                val px = x * CELL + 0.4f + rnd.nextFloat() * (CELL - 0.8f)
-                val pz = y * CELL + 0.4f + rnd.nextFloat() * (CELL - 0.8f)
-                b.push { translate(px, heightAt(px, pz), pz); ico(0.16f, 0x5E8A3E, 1, 0.25f, rnd.nextInt(), 0.7f, 0.05f) }
-            }
-            if (t == Terrain.MOUNTAIN) {
-                // A tall peak near the middle of the cell and lower ones leaning on it: ranges grow together.
-                val mx = (x + 0.5f) * CELL + (rnd.nextFloat() - 0.5f) * 1.1f
-                val mz = (y + 0.5f) * CELL + (rnd.nextFloat() - 0.5f) * 1.1f
-                peak(b, mx, heightAt(mx, mz) - 0.25f, mz, 1.1f + rnd.nextFloat() * 0.4f, 1.5f + rnd.nextFloat() * 1.3f, rnd)
-                val turn = rnd.nextFloat() * 6.28f
-                repeat(2) { k ->
-                    val a = turn + k * 2.6f
-                    val px = mx + cos(a) * 0.72f
-                    val pz = mz + sin(a) * 0.72f
-                    peak(b, px, heightAt(px, pz) - 0.2f, pz, 0.5f + rnd.nextFloat() * 0.18f, 0.75f + rnd.nextFloat() * 0.55f, rnd)
-                }
-            }
-            if (t == Terrain.MOUNTAIN || (t == Terrain.HILLS && rnd.nextFloat() < 0.25f)) {
-                repeat(1 + rnd.nextInt(2)) {
-                    val px = x * CELL + 0.3f + rnd.nextFloat() * (CELL - 0.6f)
-                    val pz = y * CELL + 0.3f + rnd.nextFloat() * (CELL - 0.6f)
-                    val r = 0.14f + rnd.nextFloat() * 0.18f
-                    b.push { translate(px, heightAt(px, pz), pz); ico(r, 0x8A8490, 1, 0.3f, rnd.nextInt(), 0.75f, r * 0.3f) }
-                }
-            }
-        }
-        return b
-    }
-
-    /** A craggy peak: ridges and gullies run down from the top, snow lies on the high ridges and melts away unevenly. */
-    private fun peak(b: MeshBuilder, x: Float, y: Float, z: Float, r: Float, h: Float, rnd: Random) {
-        val n = 12
-        val turn = rnd.nextFloat() * 6.28f
-        val rings = floatArrayOf(1f, 0.66f, 0.4f, 0.17f)
-        val ys = floatArrayOf(0f, 0.3f, 0.6f, 0.86f)
-        val leanX = (rnd.nextFloat() - 0.5f) * 0.3f * r
-        val leanZ = (rnd.nextFloat() - 0.5f) * 0.3f * r
-        val side = FloatArray(n) { (if (it % 2 == 0) 1.14f else 0.82f) + (rnd.nextFloat() - 0.5f) * 0.16f }
-        val melt = FloatArray(n) { rnd.nextFloat() * 0.3f }
-        val snowy = h > 1.3f
-        val p = Array(rings.size) { k ->
-            Array(n) { i ->
-                val a = turn + (i + (rnd.nextFloat() - 0.5f) * 0.35f) * MeshBuilder.TAU / n
-                val q = r * rings[k] * (1f + (side[i] - 1f) * (if (k == 3) 0.6f else 1f))
-                val px = x + cos(a) * q + leanX * ys[k]
-                val pz = z + sin(a) * q + leanZ * ys[k]
-                val py = y + h * (ys[k] + (rnd.nextFloat() - 0.5f) * 0.07f)
-                // The foot follows the land down to the shore instead of floating over it.
-                V3(px, if (k == 0) min(py, heightAt(px, pz) - 0.06f) else py, pz)
-            }
-        }
-        val top = V3(x + leanX, y + h, z + leanZ)
-        fun tone(k: Int, i: Int): Int {
-            val ridge = i % 2 == 0
-            val rock = MeshBuilder.mix(if (ridge) 0x8A7C6E else 0x645A58, 0x9C9490, ys[k] * 0.5f)
-            return when {
-                k == 0 -> MeshBuilder.mix(rock, 0x7E8458, 0.55f)
-                snowy && ys[k] + (if (ridge) 0.1f else -0.06f) > 0.5f + melt[i] -> if (ridge) 0xF4F8FC else 0xD2DEEE
-                else -> rock
-            }
-        }
-        val peakTone = if (snowy) 0xFAFCFF else 0xB0ACB0
-        fun face(a: V3, c: V3, d: V3, ca: Int, cc: Int, cd: Int) {
-            val f = (c - a).cross(d - a).normalized()
-            // Leaned towards the sky, so no flank turns black whichever way it faces.
-            val g = ((if (f.y < 0f) f * -1f else f) + V3(0f, 0.55f, 0f)).normalized()
-            fun soft(v: V3) = (g * 1.6f + V3(v.x - x, h * 0.25f, v.z - z).normalized()).normalized()
-            b.triN(a, c, d, soft(a), soft(c), soft(d), ca, cc, cd)
-        }
-        for (i in 0 until n) {
-            val j = (i + 1) % n
-            for (k in 0 until rings.size - 1) {
-                face(p[k][i], p[k + 1][i], p[k + 1][j], tone(k, i), tone(k + 1, i), tone(k + 1, j))
-                face(p[k][i], p[k + 1][j], p[k][j], tone(k, i), tone(k + 1, j), tone(k, j))
-            }
-            val last = rings.size - 1
-            face(p[last][i], top, p[last][j], tone(last, i), peakTone, tone(last, j))
-        }
-    }
-
-    private fun tree(b: MeshBuilder, x: Float, y: Float, z: Float, s: Float, rnd: Random) {
-        b.push {
-            translate(x, y, z)
-            rotateY(rnd.nextFloat() * 6.28f)
-            cone(6, 0.085f * s, 0f, 0.36f * s, 0x6B4A2E)
-            if (rnd.nextFloat() < 0.6f) {
-                val dark = if (rnd.nextBoolean()) 0x1F5240 else 0x28603E
-                val lean = (rnd.nextFloat() - 0.5f) * 0.06f * s
-                skirt(this, 0.37f * s, 0.14f * s, 0.62f * s, dark, 0x468A4E, 0f, rnd)
-                skirt(this, 0.3f * s, 0.36f * s, 0.84f * s, dark, 0x529A54, lean * 0.4f, rnd)
-                skirt(this, 0.22f * s, 0.59f * s, 1.04f * s, dark, 0x62A858, lean * 0.7f, rnd)
-                skirt(this, 0.14f * s, 0.82f * s, 1.24f * s, dark, 0x78B862, lean, rnd)
-            } else {
-                val light = if (rnd.nextBoolean()) 0x86B83E else 0x6CA83A
-                val turn = rnd.nextFloat() * 6.28f
-                crown(this, 0f, 0.74f * s, 0f, 0.27f * s, 0x2A6230, light, rnd)
-                for (k in 0..2) {
-                    val a = turn + k * 2.09f
-                    crown(this, cos(a) * 0.19f * s, (0.48f + k * 0.05f) * s, sin(a) * 0.19f * s, 0.21f * s, 0x245A2C, light, rnd)
-                }
-            }
-        }
-    }
-
-    /** One tier of a pine: drooping branches with ragged tips, dark between them and light at the ends. */
-    private fun skirt(b: MeshBuilder, r: Float, y0: Float, y1: Float, low: Int, high: Int, lean: Float, rnd: Random) {
-        val n = 7
-        val turn = rnd.nextFloat() * 6.28f
-        val top = V3(lean, y1, 0f)
-        val shade = MeshBuilder.mix(low, high, 0.45f)
-        for (i in 0 until n) {
-            val a = turn + i * MeshBuilder.TAU / n
-            val half = MeshBuilder.TAU / n / 2f
-            val long = r * (0.9f + rnd.nextFloat() * 0.25f)
-            val tip = V3(lean + cos(a) * long, y0 - r * 0.08f, sin(a) * long)
-            val left = V3(lean + cos(a - half) * r * 0.66f, y0 + r * 0.22f, sin(a - half) * r * 0.66f)
-            val right = V3(lean + cos(a + half) * r * 0.66f, y0 + r * 0.22f, sin(a + half) * r * 0.66f)
-            val out = V3(cos(a), 0.8f, sin(a)).normalized()
-            val nl = V3(cos(a - half), 0.5f, sin(a - half)).normalized()
-            val nr = V3(cos(a + half), 0.5f, sin(a + half)).normalized()
-            b.triN(top, left, tip, out, nl, out, shade, low, high)
-            b.triN(top, tip, right, out, out, nr, shade, high, low)
-        }
-    }
-
-    private val ball = MeshBuilder.icosphere(1)
-
-    /** A leafy crown: a ball with an uneven, tufted surface, lit from above. */
-    private fun crown(b: MeshBuilder, x: Float, y: Float, z: Float, r: Float, low: Int, high: Int, rnd: Random) {
-        val (verts, faces) = ball
-        val c = V3(x, y, z)
-        val bump = FloatArray(verts.size) { r * (0.84f + rnd.nextFloat() * 0.34f) }
-        val fleck = FloatArray(verts.size) { rnd.nextFloat() * 0.3f - 0.15f }
-        fun tone(i: Int) = MeshBuilder.mix(low, high, (verts[i].y * 0.5f + 0.5f + fleck[i]).coerceIn(0f, 1f))
-        for (f in faces) {
-            val (i, j, k) = f
-            val p = verts[i] * bump[i]
-            val q = verts[j] * bump[j]
-            val s = verts[k] * bump[k]
-            // Half way between round and faceted: tufts catch the light without looking like a gem.
-            val flat = (q - p).cross(s - p).normalized()
-            val face = if (flat.dot(verts[i]) < 0f) flat * -1f else flat
-            fun n(v: V3) = (v + face * 0.7f).normalized()
-            b.triN(c + p, c + q, c + s, n(verts[i]), n(verts[j]), n(verts[k]), tone(i), tone(j), tone(k))
-        }
+    private fun claim(list: List<RealmGround.Claim>) {
+        var key = 17
+        for (c in list) key = key * 31 + c.x.toBits() + 7 * c.z.toBits() + 13 * c.r.toBits() + c.color
+        if (key == claimKey) return
+        claimKey = key
+        ground.setClaims(list, land::bend)
     }
 
     // ------------------------------------------------------------------ per frame
 
-    fun update(camp: Campaign, dt: Float, selected: Pair<Int, Int>?) {
-        ensureBuilt(camp)
+    /** Returns false while the map is still being drawn. */
+    fun update(camp: Campaign, dt: Float, selected: Pair<Int, Int>?): Boolean {
+        if (!ready(camp.world, { homes(camp) })) return false
         time += dt
         val world = camp.world
+        age = camp.evolution.era
         mist.value.update(world, dt)
+        life.value.update(dt, age, scenery.mills)
         updateLandmarks(camp)
+        updateClaims(camp)
         updateArmies(camp, dt)
         updatePaths(camp)
         showSelection(selected, world)
+        return true
+    }
+
+    /** Every ruler's land: it grows with the Keep and reaches out around satellite cities and bases. */
+    private fun updateClaims(camp: Campaign) {
+        val world = camp.world
+        val out = ArrayList<RealmGround.Claim>()
+        fun add(x: Int, y: Int, r: Float, color: Int) { out += RealmGround.Claim(cellCenter(x), cellCenter(y), r, color) }
+        add(world.home.first, world.home.second, 3.3f + 0.28f * camp.evolution.keepLevel, MINE)
+        world.allyHome?.let { (x, y) -> add(x, y, 3.6f, FRIEND) }
+        for (c in camp.evolution.colonies) add(c.x, c.y, 2.3f + 0.2f * c.level, c.focus.accentRgb)
+        val view = camp.mp
+        if (view != null && view.setup.realmFormat != null) {
+            for (p in view.players) if (p.slot != view.mySlot) add(p.homeX, p.homeY, 3.6f, if (view.isOpponent(p.slot)) BANNERS[p.slot % BANNERS.size] else FRIEND)
+        } else camp.lords.forEachIndexed { i, lord ->
+            val color = if (lord.vassal) FRIEND else LORD_COLORS[i % LORD_COLORS.size]
+            if (lord.contact || world.isExplored(lord.homeX, lord.homeY)) add(lord.homeX, lord.homeY, 3.6f + 0.4f * lord.era.index, color)
+            for (p in world.pois) if (world.isExplored(p.x, p.y)) lord.frontier.bases[p.id]?.let { add(p.x, p.y, 2f + 0.2f * it, color) }
+        }
+        claim(out)
     }
 
     private fun showSelection(sel: Pair<Int, Int>?, world: World) {
@@ -523,22 +309,40 @@ class RealmView internal constructor(
     private val marchers = HashMap<String, Army>()
     private val marchPlaces = HashMap<String, FloatArray>()
     private val ways = HashMap<Pair<Int, Int>, List<Int>>()
+    private var claimedFor: MapView? = null
+
+    /** The ruler's own land is golden, that of allies green; an alliance has one colour for all its members. */
+    private fun claimLands(land: Province, map: MapView) {
+        if (claimedFor === map && claimKey != 0) return
+        claimedFor = map
+        claim(map.cities.mapNotNull { c ->
+            val cell = land.plots.getOrNull(c.plot) ?: return@mapNotNull null
+            RealmGround.Claim(cellCenter(cell % World.W), cellCenter(cell / World.W), 2.9f + 0.22f * c.keep, landColor(c))
+        })
+    }
+
+    /** The colour of a ruler's borders and name online. */
+    fun landColor(c: MapCity): Int = if (c.me) MINE else if (c.ally) FRIEND else BANNERS[(if (c.tag.isNotEmpty()) c.tag else c.ref).hashCode().mod(BANNERS.size)]
 
     private fun releaseSite(site: Site) {
         models.release(site.model)
     }
 
     /** One province of an online world as the server told it in [map], at server time [now]. */
-    fun updateOnline(land: Province, map: MapView, now: Long, dt: Float, selected: Pair<Int, Int>?) {
+    fun updateOnline(land: Province, map: MapView, now: Long, dt: Float, selected: Pair<Int, Int>?): Boolean {
         val world = land.world
-        if (builtSeed != world.seed) build(world, (land.plots + land.lair).map { it % World.W to it / World.W })
+        if (!ready(world, { (land.plots + land.westGate + land.eastGate).map { it % World.W to it / World.W } })) return false
         time += dt
         mist.value.update(world, dt)
+        map.cities.firstOrNull { it.me }?.let { age = it.era }
+        life.value.update(dt, age, scenery.mills)
+        claimLands(land, map)
         val alive = HashSet<String>()
         for (c in map.cities) {
             val cell = land.plots.getOrNull(c.plot) ?: continue
             alive += c.ref
             site(c.ref, "${c.keep}-${c.era}-${c.skin}-${c.me}-$cell", cell) { city(c) }
+            town(cell, c.era, c.keep, eraVisuals.keepModel(c.era, c.keep), keepSize(c))
         }
         for (w in map.wilds) {
             if (w.backMs > now) continue
@@ -552,14 +356,19 @@ class RealmView internal constructor(
             sites[b.ref]?.model?.animate(if (fights && b.kind != BossKind.DRAGON) "attack-melee-right" else "idle", time * (if (fights) 0.8f else 0.6f))
         }
         sites.entries.removeAll { (ref, site) -> (ref !in alive).also { if (it) releaseSite(site) } }
+        val kept = map.cities.mapNotNull { land.plots.getOrNull(it.plot) }.toHashSet()
+        towns.entries.removeAll { (cell, t) -> (cell !in kept).also { if (it) releaseTown(t) } }
         updateMarches(land, map, now, dt)
         showSelection(selected, world)
+        return true
     }
 
     private fun city(c: MapCity): Pair<Model, Float> {
         val model = models.acquire(eraVisuals.keepModel(c.era, c.keep), 2, r3d.realmScene, foe = !c.me && c.skin == null, paint = c.skin?.let { KeepSkin.of(it) }?.let(KeepArt::paint))
-        return model to (if (c.me) 0.95f else 0.85f) + 0.045f * (c.keep - 1).coerceAtMost(12)
+        return model to keepSize(c)
     }
+
+    private fun keepSize(c: MapCity) = (if (c.me) 0.95f else 0.85f) + 0.045f * (c.keep - 1).coerceAtMost(12)
 
     private inline fun site(ref: String, look: String, cell: Int, make: () -> Pair<Model, Float>) {
         val old = sites[ref]
@@ -625,6 +434,7 @@ class RealmView internal constructor(
 
     internal fun destroy() {
         if (mist.isInitialized()) mist.value.destroy()
+        if (life.isInitialized()) life.value.destroy()
     }
 
     private fun landmarkModel(kind: PoiKind) = when (kind) {
@@ -652,6 +462,8 @@ class RealmView internal constructor(
             homeSkin = skin
             homeLevel = level
         }
+        settled.clear()
+        world.idx(world.home.first, world.home.second).let { settled += it; town(it, era, level, look, 1.05f + 0.07f * (level - 1)) }
         val ally = world.allyHome
         if (ally != null && allyModel == null) {
             allyModel = models.acquire("keep", 1, r3d.realmScene).also {
@@ -678,7 +490,11 @@ class RealmView internal constructor(
             val lord = camp.lordAt(p.id)
             val visible = (world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && lord?.contact == true)) &&
                 (enemy || !(p.cleared && (p.kind == PoiKind.CACHE || p.kind == PoiKind.CAMP)))
-            val name = if (enemy) "realm_rival_castle" else landmarkModel(p.kind).first
+            // A lord of a later age rules from a Keep of that age, with a town around it.
+            val ruler = holder ?: lord?.takeIf { p.kind == PoiKind.RIVAL_CAPITAL }
+            val rank = if (p.kind == PoiKind.RIVAL_CAPITAL) 5 + 2 * (ruler?.era?.index ?: 0) else holder?.frontier?.bases?.get(p.id) ?: 0
+            val modern = ruler != null && ruler.era != Era.MEDIEVAL
+            val name = if (modern) eraVisuals.keepModel(ruler!!.era, rank) else if (enemy) "realm_rival_castle" else landmarkModel(p.kind).first
             val previous = poiModels[p.id]
             if (previous != null && (!visible || previous.name != name)) {
                 models.release(previous)
@@ -686,20 +502,32 @@ class RealmView internal constructor(
             }
             if (!visible) continue
             val created = p.id !in poiModels
-            val model = poiModels.getOrPut(p.id) { models.acquire(name, 4, r3d.realmScene) }
+            val model = poiModels.getOrPut(p.id) { models.acquire(name, 4, r3d.realmScene, foe = modern) }
             val hostileCapital = p.kind == PoiKind.RIVAL_CAPITAL && view == null
             if (created || enemy || hostileCapital) {
                 val cx = cellCenter(p.x)
                 val cz = cellCenter(p.y)
-                val yaw = if (p.kind == PoiKind.RIVAL_CAPITAL) Math.PI.toFloat() * 0.5f else hash(p.id, 7) * 6.28f
+                val yaw = if (modern) 0f else if (p.kind == PoiKind.RIVAL_CAPITAL) Math.PI.toFloat() * 0.5f else hash(p.id, 7) * 6.28f
                 val scale = when {
+                    modern -> if (p.kind == PoiKind.RIVAL_CAPITAL) 1.25f else 0.62f + 0.06f * rank
                     holder != null -> 0.65f + 0.11f * (holder.frontier.bases[p.id] ?: 0)
                     hostileCapital -> 1.05f + 0.10f * (lord?.era?.index ?: 0)
                     else -> landmarkModel(p.kind).second
                 }
                 r3d.setTransform(model.root, cx, heightAt(cx, cz), cz, yaw = yaw, scale = scale)
+                if (ruler != null) {
+                    val cell = world.idx(p.x, p.y)
+                    settled += cell
+                    town(cell, ruler.era, rank, name, scale)
+                }
             }
         }
+        for (col in camp.evolution.colonies) {
+            val cell = world.idx(col.x, col.y)
+            settled += cell
+            town(cell, era, col.level, eraVisuals.keepModel(era, 1), 0.62f + 0.06f * col.level)
+        }
+        towns.entries.removeAll { (cell, t) -> (cell !in settled).also { if (it) releaseTown(t) } }
         // Render player-founded Satellite Cities / Colonies with focus-colored base rings.
         val aliveCols = HashSet<Int>()
         for (col in camp.evolution.colonies) {
@@ -733,16 +561,7 @@ class RealmView internal constructor(
     /** Point along an expedition's path in world units. */
     private fun pathPoint(e: Expedition, progress: Float): FloatArray = pathPoint(e.path, progress)
 
-    private fun pathPoint(route: List<Int>, progress: Float): FloatArray {
-        val i0 = progress.toInt().coerceIn(0, route.lastIndex)
-        val i1 = (i0 + 1).coerceAtMost(route.lastIndex)
-        val f = (progress - i0).coerceIn(0f, 1f)
-        val a = route[i0]
-        val b = route[i1]
-        val x = cellCenter(a % World.W) * (1 - f) + cellCenter(b % World.W) * f
-        val z = cellCenter(a / World.W) * (1 - f) + cellCenter(b / World.W) * f
-        return floatArrayOf(x, z)
-    }
+    private fun pathPoint(route: List<Int>, progress: Float): FloatArray = land.along(route, progress)
 
     private fun releaseArmy(army: Army) {
         army.models.forEach(models::release)

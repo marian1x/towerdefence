@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 internal class RealmMist(private val renderer: Renderer3D, cellSize: Float) {
     companion object {
         const val HEIGHT = 3.35f
-        private const val FEATHER = 3.5f
+        private const val FEATHER = 10f
         private const val REVEAL_SECONDS = 0.65f
     }
 
@@ -107,7 +107,8 @@ internal class RealmMist(private val renderer: Renderer3D, cellSize: Float) {
                             float wisps = mistNoise((p - drift * 0.6) * vec2(0.32, 0.43));
                             float cloud = mix(broad, wisps, 0.32);
                             float distOutside = max(max(-p.x, p.x - limits.x), max(-p.y, p.y - limits.y));
-                            float border = 1.0 - smoothstep(-0.2, 3.5, distOutside);
+                            // The open sea has no secrets: only the coast lies in the mist.
+                            float border = 1.0 - smoothstep(1.0, 7.0, distOutside + (cloud - 0.5) * 5.0);
                             float feathered = cover + (cloud - 0.5) * 0.55 * cover * (1.0 - cover);
                             float alpha = smoothstep(0.06, 0.96, feathered) * mix(0.85, 0.97, cloud) * border;
                             vec3 cloudColor = mix(vec3(0.25, 0.36, 0.48), vec3(0.70, 0.82, 0.87), smoothstep(0.12, 0.89, cloud));

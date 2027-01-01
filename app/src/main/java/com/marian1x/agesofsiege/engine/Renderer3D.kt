@@ -749,8 +749,8 @@ class Renderer3D(context: Context) {
         )
     }
 
-    /** Uploads a mesh. Interleaved: position (float3), tangent frame (float4), color (ubyte4). */
-    fun upload(b: MeshBuilder): Mesh {
+    /** Uploads a mesh. Interleaved: position (float3), tangent frame (float4), color (ubyte4). [index] = corners shared between triangles. */
+    fun upload(b: MeshBuilder, index: IntArray? = null): Mesh {
         val n = b.vertexCount
         val stride = 32
         val data = ByteBuffer.allocateDirect(n * stride).order(ByteOrder.nativeOrder())
@@ -783,18 +783,19 @@ class Renderer3D(context: Context) {
             .build(engine)
         vb.setBufferAt(engine, 0, data)
 
-        val indices = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder())
-        for (i in 0 until n) indices.putInt(i)
+        val count = index?.size ?: n
+        val indices = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder())
+        if (index == null) for (i in 0 until n) indices.putInt(i) else for (i in index) indices.putInt(i)
         indices.flip()
         val ib = IndexBuffer.Builder()
-            .indexCount(n)
+            .indexCount(count)
             .bufferType(IndexBuffer.Builder.IndexType.UINT)
             .build(engine)
         ib.setBuffer(engine, indices)
 
         val cx = (b.minB[0] + b.maxB[0]) / 2; val cy = (b.minB[1] + b.maxB[1]) / 2; val cz = (b.minB[2] + b.maxB[2]) / 2
         val hx = (b.maxB[0] - b.minB[0]) / 2 + 0.01f; val hy = (b.maxB[1] - b.minB[1]) / 2 + 0.01f; val hz = (b.maxB[2] - b.minB[2]) / 2 + 0.01f
-        return Mesh(vb, ib, n, Box(cx, cy, cz, hx, hy, hz)).also { meshes += it }
+        return Mesh(vb, ib, count, Box(cx, cy, cz, hx, hy, hz)).also { meshes += it }
     }
 
     /** Creates a renderable entity (not yet added to the scene). */
@@ -831,6 +832,18 @@ class Renderer3D(context: Context) {
         m[8] = s * cp * scale; m[9] = -sp * scale; m[10] = c * cp * scale; m[11] = 0f
         m[12] = x; m[13] = y; m[14] = z; m[15] = 1f
         tm.setTransform(inst, m)
+    }
+
+    /** Turns [e] around the axis that looks at the south (the sails of a windmill). */
+    fun setRoll(e: Int, x: Float, y: Float, z: Float, roll: Float, scale: Float = 1f) {
+        val tm = engine.transformManager
+        val c = cos(roll) * scale; val s = sin(roll) * scale
+        val m = tmpMat
+        m[0] = c; m[1] = s; m[2] = 0f; m[3] = 0f
+        m[4] = -s; m[5] = c; m[6] = 0f; m[7] = 0f
+        m[8] = 0f; m[9] = 0f; m[10] = scale; m[11] = 0f
+        m[12] = x; m[13] = y; m[14] = z; m[15] = 1f
+        tm.setTransform(tm.getInstance(e), m)
     }
 
     private fun readAsset(context: Context, path: String): ByteBuffer {

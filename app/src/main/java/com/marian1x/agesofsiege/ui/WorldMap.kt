@@ -1,12 +1,8 @@
 package com.marian1x.agesofsiege.ui
 
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -15,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,11 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,11 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,6 +51,7 @@ import com.marian1x.agesofsiege.core.Rival
 import com.marian1x.agesofsiege.core.RivalMission
 import com.marian1x.agesofsiege.core.World
 import com.marian1x.agesofsiege.game.GameController
+import com.marian1x.agesofsiege.game.RealmView
 import com.marian1x.agesofsiege.game.UiSound
 
 /**
@@ -83,90 +76,95 @@ fun WorldMapScreen(c: GameController) {
                 .pointerInput(Unit) { detectTapGestures(onTap = { c.onTap(it.x, it.y) }) }
         )
         RealmLabels(c)
-        Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Box(Modifier.weight(1f).fillMaxHeight().padding(10.dp)) {
-                Column(Modifier.align(Alignment.TopStart)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MenuButton("BASE", icon = GameIcon.BACK) { c.openBase() }
-                        val evoReady = camp.canAdvanceEra().first || camp.canBuildArkStage().first
-                        NavButton(
-                            if (camp.evolution.era == Era.CYBERPUNK) "KEEP · ARK ${camp.evolution.arkStage}/5" else "KEEP · LV.${camp.evolution.keepLevel}",
-                            icon = GameIcon.CASTLE,
-                            highlight = evoReady,
-                        ) { c.openKeep() }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    CameraControls(c)
+        var page by remember { mutableStateOf<RealmPage?>(null) }
+        val sel = c.hud.realmSel
+        LaunchedEffect(sel) { if (sel != null) page = null }
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp)) {
+            Column(Modifier.align(Alignment.TopStart)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MenuButton("BASE", icon = GameIcon.BACK) { c.openBase() }
+                    val evoReady = camp.canAdvanceEra().first || camp.canBuildArkStage().first
+                    NavButton(
+                        if (camp.evolution.era == Era.CYBERPUNK) "KEEP · ARK ${camp.evolution.arkStage}/5" else "KEEP · LV.${camp.evolution.keepLevel}",
+                        icon = GameIcon.CASTLE,
+                        highlight = evoReady,
+                    ) { c.openKeep() }
                 }
-                GameText(
-                    "Drag to pan · pinch to zoom",
-                    color = Color.White, fontSize = 12.sp,
-                    modifier = Modifier.align(Alignment.BottomStart)
-                        .clip(RoundedCornerShape(10.dp)).background(Color(0xB0101420)).padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+                Spacer(Modifier.height(6.dp))
+                CameraControls(c)
             }
-            SidePanel(c, camp)
+            if (sel == null && page == null) MapHint("Tap a place to see what is there", Modifier.align(Alignment.BottomStart))
+            Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                RealmStrip(c)
+                val open = page
+                when {
+                    sel != null -> MapCard(Modifier.weight(1f, fill = false), onClose = { c.hud.realmSel = null }) {
+                        SelectionCard(c, sel.first, sel.second) { c.hud.realmSel = null }
+                    }
+                    open != null -> MapCard(Modifier.weight(1f, fill = false), onClose = { page = null }) { RealmPageContent(c, camp, open) }
+                    else -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NavButton(if (camp.mp != null) "PLAYERS" else if (camp.lords.size == 1) "RIVAL" else "LORDS", icon = GameIcon.CROWN) { page = RealmPage.LORDS }
+                        if (c.hud.reports.isNotEmpty()) NavButton("NEWS", icon = GameIcon.SCROLL) { page = RealmPage.NEWS }
+                        NavButton("KEY", icon = GameIcon.COMPASS) { page = RealmPage.KEY }
+                    }
+                }
+            }
         }
     }
 }
 
+private enum class RealmPage { LORDS, NEWS, KEY }
+
 @Composable
-private fun SidePanel(c: GameController, camp: Campaign) {
+internal fun MapHint(text: String, modifier: Modifier) = GameText(
+    text, color = Color.White, fontSize = 12.sp,
+    modifier = modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xB0101420)).padding(horizontal = 10.dp, vertical = 4.dp),
+)
+
+/** What a ruler has to know on the map: the stores, the army and the next wave. */
+@Composable
+private fun RealmStrip(c: GameController) {
+    val hud = c.hud
+    Row(
+        Modifier.tray(Color(0xE6242A60), 11.dp).padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RealmResource(ResourceKind.GOLD, hud.gold)
+        RealmResource(ResourceKind.WOOD, hud.wood)
+        RealmResource(ResourceKind.STONE, hud.stone)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            VectorIcon(GameIcon.SHIELD, color = Color(0xFF9FC8FF), size = 13.dp)
+            GameText("${hud.readyTroops}/${hud.armyCap}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (hud.phase == Phase.ACTIVE) Box(Modifier.tray(Color(0xE63A1517), 9.dp, rim = Danger).padding(horizontal = 10.dp, vertical = 4.dp)) {
+        GameText("Wave ${hud.wave} attacks your base!", color = Color(0xFFFFA18F), fontSize = 12.sp)
+    } else if (hud.countdown in 1..59) Box(Modifier.tray(Color(0xD9242A60), 9.dp).padding(horizontal = 10.dp, vertical = 3.dp)) {
+        GameText("Next wave in ${hud.countdown}s", color = TextDim, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun RealmPageContent(c: GameController, camp: Campaign, page: RealmPage) {
     val hud = c.hud
     val evo = camp.evolution
-    Column(
-        Modifier.width(264.dp).fillMaxHeight().padding(end = 9.dp, top = 9.dp, bottom = 9.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xF1273141), Color(0xF3121926))))
-            .border(1.dp, Color(0xFF4F5660), RoundedCornerShape(12.dp))
-            .verticalScroll(rememberScrollState()).padding(12.dp),
-    ) {
-        GameText(hud.settings.lordName, fontFamily = GameFont, fontSize = 19.sp, color = Gold)
-        GameText(
-            "${evo.era.label} · Galaxy ${GameController.roman(evo.galaxy)} · Outposts ${evo.outposts}",
-            color = Color(0xFF000000L or evo.era.accentRgb.toLong()),
-            fontSize = 11.sp,
-        )
-        if (evo.era == Era.CYBERPUNK) {
-            GameText(
-                if (evo.arkLaunched) "Orbital Ark: LAUNCHED" else "Orbital Ark: Stage ${evo.arkStage}/5",
-                color = Color(0xFFF0ABFC),
-                fontSize = 11.sp,
+    when (page) {
+        RealmPage.LORDS -> {
+            GameText(hud.settings.lordName, fontFamily = GameFont, fontSize = 18.sp, color = Gold, maxLines = 1, modifier = Modifier.padding(end = 30.dp))
+            GameText("${evo.era.label} · Galaxy ${GameController.roman(evo.galaxy)} · Outposts ${evo.outposts}", color = Color(0xFF000000L or evo.era.accentRgb.toLong()), fontSize = 11.sp)
+            if (evo.era == Era.CYBERPUNK) GameText(
+                if (evo.arkLaunched) "Orbital Ark: LAUNCHED" else "Orbital Ark: Stage ${evo.arkStage}/5", color = Color(0xFFF0ABFC), fontSize = 11.sp,
             )
+            GameText("Army ${hud.armyTotal}/${hud.armyCap} · ${hud.readyTroops} at base · ${hud.away} away", color = TextDim, fontSize = 12.sp)
+            if (camp.mp != null) MatchStatus(c) else RivalStatus(c)
         }
-        Spacer(Modifier.height(6.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(Color(0xB3111722)).padding(6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RealmResource(ResourceKind.GOLD, hud.gold)
-            RealmResource(ResourceKind.WOOD, hud.wood)
-            RealmResource(ResourceKind.STONE, hud.stone)
-        }
-        GameText(
-            "Army ${hud.armyTotal}/${hud.armyCap} · ${hud.readyTroops} at base · ${hud.away} away",
-            color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
-        )
-        if (hud.phase == Phase.ACTIVE) {
-            GameText("⚠ Wave ${hud.wave} is attacking your base!", color = Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-        } else {
-            GameText("Next wave in ${hud.countdown}s", color = TextDim, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(8.dp))
-        val sel = hud.realmSel
-        if (sel == null) {
-            GameText("Tap the land to choose a destination.", color = Color.White, fontSize = 14.sp)
-        } else {
-            SelectionCard(c, sel.first, sel.second) { hud.realmSel = null }
-        }
-        if (camp.mp != null) MatchStatus(c) else RivalStatus(c)
-        if (sel == null) Legend()
-        if (hud.reports.isNotEmpty()) {
-            SectionLabel("Reports")
-            for ((text, good) in hud.reports.take(8)) {
-                GameText("• $text", color = if (good) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp))
+        RealmPage.NEWS -> {
+            GameText("News", fontFamily = GameFont, fontSize = 18.sp, color = Gold)
+            for ((text, good) in hud.reports.take(12)) {
+                GameText("• $text", color = if (good) Color(0xFF9CE8A8) else Color(0xFFFFC59A), fontSize = 12.sp, lineHeight = 15.sp, modifier = Modifier.padding(bottom = 3.dp))
             }
         }
+        RealmPage.KEY -> Legend()
     }
 }
 
@@ -181,56 +179,32 @@ private fun RealmResource(kind: ResourceKind, amount: Int) {
 /** Name / strength tags floating above landmarks and marching armies. */
 @Composable
 private fun RealmLabels(c: GameController) {
-    val density = androidx.compose.ui.platform.LocalDensity.current.density
-    val paint = remember {
-        Paint().apply {
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            textSize = 12f * density
-        }
-    }
-    val bg = remember { Paint().apply { isAntiAlias = true } }
-    val rect = remember { RectF() }
+    val plates = rememberMapPlates()
     val pos = remember { FloatArray(2) }
     Canvas(Modifier.fillMaxSize()) {
         c.frame.intValue // redraw every frame
         val camp = c.campaign
         val world = camp.world
         val r3d = c.r3d
-        if (!r3d.showingRealm) return@Canvas
-        val canvas = drawContext.canvas.nativeCanvas
+        if (!r3d.showingRealm || !c.realmDrawn) return@Canvas
 
-        fun tag(x: Float, y: Float, z: Float, text: String, color: Int, fill: Int = 0xCC101420.toInt()) {
-            if (!r3d.worldToPicture(x, y, z, pos)) return
-            val w = paint.measureText(text) / 2 + 7f * density
-            rect.set(pos[0] - w, pos[1] - 15f * density, pos[0] + w, pos[1] + 4f * density)
-            bg.color = fill
-            canvas.drawRoundRect(rect, 8f * density, 8f * density, bg)
-            paint.color = color
-            canvas.drawText(text, pos[0], pos[1] - 1f * density, paint)
+        fun tag(key: Any, at: FloatArray, text: String, color: Int, rank: Int, badge: String = "", alarm: Boolean = false) {
+            if (r3d.worldToPicture(at[0], at[1], at[2], pos)) plates.add(key, pos[0], pos[1], text, color, rank, badge, alarm)
         }
 
         val home = c.realm.labelAnchor(world.home.first, world.home.second, 2.9f)
         val view = camp.mp
-        tag(home[0], home[1], home[2], view?.me?.name ?: c.hud.settings.lordName, 0xFF9FC8FF.toInt())
+        tag("home", home, view?.me?.name ?: c.hud.settings.lordName, RealmView.MINE, MapPlates.OWN, "${camp.evolution.keepLevel}")
         if (view != null && view.setup.realmFormat != null) {
             for (p in view.players) {
                 if (p.slot == view.mySlot) continue
                 val a = c.realm.labelAnchor(p.homeX, p.homeY, 3f)
-                val enemy = view.isOpponent(p.slot)
-                val label = if (enemy) "${p.name} ⚔${p.defense.toInt()}" else "🤝 ${p.name}"
-                tag(a[0], a[1], a[2], label, if (enemy) 0xFFFF8A7A.toInt() else 0xFF7FB8FF.toInt())
+                if (view.isOpponent(p.slot)) tag("p${p.slot}", a, "${p.name} · ${p.defense.toInt()}", 0xFF7A68, MapPlates.CITY, "⚔")
+                else tag("p${p.slot}", a, p.name, RealmView.FRIEND, MapPlates.CITY)
             }
         }
-        world.allyHome?.let { (ax, ay) ->
-            val a = c.realm.labelAnchor(ax, ay, 2.9f)
-            tag(a[0], a[1], a[2], "🤝 ${view?.other?.name ?: "Ally"}", 0xFF7FB8FF.toInt())
-        }
-        for (col in camp.evolution.colonies) {
-            val a = c.realm.labelAnchor(col.x, col.y, 2.3f)
-            tag(a[0], a[1], a[2], "${col.name} · Lv.${col.level}", 0xFF000000.toInt() or col.focus.accentRgb)
-        }
+        world.allyHome?.let { (ax, ay) -> tag("ally", c.realm.labelAnchor(ax, ay, 2.9f), view?.other?.name ?: "Ally", RealmView.FRIEND, MapPlates.CITY) }
+        for (col in camp.evolution.colonies) tag("c${col.id}", c.realm.labelAnchor(col.x, col.y, 2.3f), col.name, col.focus.accentRgb, MapPlates.CITY, "${col.level}")
         for (p in world.pois) {
             val visible = world.isExplored(p.x, p.y) || (p.kind == PoiKind.RIVAL_CAPITAL && camp.lordAt(p.id)?.contact == true)
             if (!visible) continue
@@ -238,55 +212,50 @@ private fun RealmLabels(c: GameController) {
             if (holder != null) {
                 val level = holder.frontier.bases[p.id]
                 val a = c.realm.labelAnchor(p.x, p.y, if (level != null) 2.5f else 1.8f)
-                val label = camp.rivalBaseName(p.id) + if (level == null) "" else " · Lv.$level"
-                tag(a[0], a[1], a[2], label, lordColor(camp, holder), 0xCC2A1218.toInt())
+                tag(p.id, a, camp.rivalBaseName(p.id), lordColor(camp, holder), if (level == null) MapPlates.PLACE else MapPlates.CITY, level?.toString().orEmpty())
                 continue
             }
-            if (p.cleared && p.kind != PoiKind.RUINS && p.kind != PoiKind.RIVAL_CAPITAL) continue
+            if (p.cleared && p.kind != PoiKind.RIVAL_CAPITAL) continue
             val a = c.realm.labelAnchor(p.x, p.y, if (p.kind == PoiKind.RIVAL_CAPITAL) 3.0f else 1.4f)
             when (p.kind) {
-                PoiKind.CACHE -> tag(a[0], a[1], a[2], "Supplies", 0xFFFFD34D.toInt())
-                PoiKind.CAMP -> tag(a[0], a[1], a[2], "Camp ⚔${p.power.toInt()}", 0xFFFFB0A0.toInt())
-                PoiKind.RUINS -> if (p.cleared) tag(a[0], a[1], a[2], "Ruins ✓", 0xFF9CE8A8.toInt())
-                else tag(a[0], a[1], a[2], "Ruins ⚔${p.power.toInt()}", 0xFFE0D0FF.toInt())
+                PoiKind.CACHE -> tag(p.id, a, "Supplies", 0xFFD34D, MapPlates.MINOR, "!")
+                PoiKind.CAMP -> tag(p.id, a, "Camp", 0xF08A6C, MapPlates.PLACE, "${p.power.toInt()}")
+                PoiKind.RUINS -> tag(p.id, a, "Ruins", 0xB79CF0, MapPlates.PLACE, "${p.power.toInt()}")
                 PoiKind.RIVAL_CAPITAL -> camp.lordAt(p.id)?.let { lord ->
-                    tag(a[0], a[1], a[2], if (lord.vassal) "${lord.name} (vassal)" else "${lord.name} ⚔${lord.defense.toInt()}", lordColor(camp, lord), 0xCC2A1218.toInt())
+                    tag(p.id, a, if (lord.vassal) "${lord.name} (vassal)" else lord.name, lordColor(camp, lord), MapPlates.CITY, if (lord.vassal) "" else "${lord.defense.toInt()}")
                 }
             }
         }
         for (e in camp.expeditions) {
             val a = c.realm.armyAnchor(e)
-            val power = e.troops.sumOf { Content.troopPower(it).toDouble() }.toInt()
             val mine = view == null || e.owner == view.mySlot
             val cell = e.path[e.progress.toInt().coerceIn(0, e.path.lastIndex)]
             if (!mine && !world.isExplored(cell % World.W, cell / World.W)) continue
-            val owner = if (mine) "" else "${view?.players?.getOrNull(e.owner)?.name ?: "?"} "
             val color = when {
-                view?.isOpponent(e.owner) == true -> 0xFFFF8A7A.toInt()
-                !mine -> 0xFF9FC8FF.toInt()
-                e.returning -> 0xFF9CE8A8.toInt()
-                else -> 0xFFFFD34D.toInt()
+                view?.isOpponent(e.owner) == true -> 0xFF7A68
+                !mine -> 0x7FB8FF
+                e.returning -> 0x7CE890
+                else -> 0xFFD34D
             }
-            val state = if (e.besieging) "⚔ sieging " else if (e.returning) "↩ " else ""
-            tag(a[0], a[1], a[2], "$owner$state${e.troops.size} ⚔$power", color)
+            val name = if (e.besieging) "attacks" else if (e.returning) "going home" else if (mine) "your army" else view?.players?.getOrNull(e.owner)?.name ?: "?"
+            tag("e${e.id}", a, name, color, MapPlates.ARMY, "${e.troops.size}", alarm = e.besieging)
         }
         if (view == null) for (lord in camp.lords) for (march in listOfNotNull(lord.frontier.expedition, lord.frontier.raid)) {
             if (!world.isExplored(march.cell % World.W, march.cell / World.W)) continue
             val a = c.realm.rivalMarchAnchor(march)
-            val label = when (march.mission) {
-                RivalMission.SCOUT -> if (camp.lords.size > 1) "${lord.name}'s scouts" else "Rival scouts"
-                RivalMission.CONQUER -> if (camp.lords.size > 1) "${lord.name}'s army" else "Rival expedition"
-                RivalMission.RAID -> "Raid · ${march.units} troops"
+            val many = camp.lords.size > 1
+            when (march.mission) {
+                RivalMission.SCOUT -> tag("s${lord.name}", a, if (many) "${lord.name}'s scouts" else "Rival scouts", lordColor(camp, lord), MapPlates.PLACE)
+                RivalMission.CONQUER -> tag("q${lord.name}", a, if (many) "${lord.name}'s army" else "Rival army", lordColor(camp, lord), MapPlates.ARMY)
+                RivalMission.RAID -> tag("r${lord.name}", a, "Raid!", lordColor(camp, lord), MapPlates.ARMY, "${march.units}", alarm = true)
             }
-            tag(a[0], a[1], a[2], label, lordColor(camp, lord), 0xCC2A1218.toInt())
         }
+        plates.draw(drawContext.canvas.nativeCanvas, far = r3d.camDistance > 52f)
     }
 }
 
-private val LORD_COLORS = intArrayOf(0xFFFF8A7A.toInt(), 0xFFFFC04D.toInt(), 0xFFC79BFF.toInt(), 0xFF6FD6FF.toInt(), 0xFFFF9BD2.toInt())
-
 private fun lordColor(camp: Campaign, lord: Rival): Int =
-    if (lord.vassal) 0xFF9CE8A8.toInt() else LORD_COLORS[camp.lords.indexOf(lord).coerceAtLeast(0) % LORD_COLORS.size]
+    0xFF000000.toInt() or if (lord.vassal) RealmView.FRIEND else RealmView.LORD_COLORS[camp.lords.indexOf(lord).coerceAtLeast(0) % RealmView.LORD_COLORS.size]
 
 @Composable
 private fun RivalStatus(c: GameController) {
@@ -372,8 +341,9 @@ private fun MatchStatus(c: GameController) {
 
 @Composable
 private fun Legend() {
-    SectionLabel("Map key")
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    GameText("Map key", fontFamily = GameFont, fontSize = 18.sp, color = Gold)
+    Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        LegendItem(GameIcon.STAR, Gold, "Coloured borders show who rules the land. Yours is golden.")
         LegendItem(GameIcon.CASTLE, GoldLight, "Capital and satellite cities")
         LegendItem(GameIcon.SCROLL, Color(0xFFFFD34D), "Supply caches carry unguarded loot")
         LegendItem(GameIcon.SWORDS, Color(0xFFFFB0A0), "Camps and ruins guard treasure")
@@ -412,7 +382,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
     val counts = remember(x, y) { mutableStateMapOf<String, Int>() }
     var chosenFocus by remember(x, y) { mutableStateOf(ColonyFocus.RESOURCE) }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PanelCardBg).padding(10.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         val title = when {
             isHome -> "Your capital"
             colony != null -> "${colony.name} · Lv.${colony.level}"
@@ -422,7 +392,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             !explored -> "Unexplored land"
             else -> terrain.name.lowercase().replaceFirstChar { it.uppercase() }
         }
-        GameText(title, fontFamily = GameFont, fontSize = 18.sp, color = Color.White)
+        GameText(title, fontFamily = GameFont, fontSize = 18.sp, color = Color.White, modifier = Modifier.padding(end = 30.dp))
         if (target?.left == true) {
             GameText("This player left the match.", color = TextDim, fontSize = 12.sp)
             return@Column

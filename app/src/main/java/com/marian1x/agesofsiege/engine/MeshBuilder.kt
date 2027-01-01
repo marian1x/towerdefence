@@ -123,6 +123,12 @@ class MeshBuilder {
         emit(c, nc, cc)
     }
 
+    /** One corner of a mesh that is drawn with its own list of indices. */
+    fun vertex(p: V3, n: V3, color: Int) {
+        ensure(1)
+        emit(p, n, color)
+    }
+
     private fun emit(p: V3, n: V3, color: Int) {
         val q = m.apply(p.x, p.y, p.z)
         val d = m.applyDirection(n.x, n.y, n.z)
@@ -288,7 +294,7 @@ class MeshBuilder {
 
         fun srgbToLinear(c: Int): Float = linear[c and 0xff]
 
-        private val icoCache = HashMap<Int, Pair<List<V3>, List<IntArray>>>()
+        private val icoCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<List<V3>, List<IntArray>>>()
 
         fun icosphere(subdiv: Int): Pair<List<V3>, List<IntArray>> = icoCache.getOrPut(subdiv) {
             val t = ((1.0 + sqrt(5.0)) / 2.0).toFloat()

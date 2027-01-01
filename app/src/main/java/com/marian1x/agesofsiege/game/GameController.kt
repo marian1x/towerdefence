@@ -364,7 +364,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val lighting = LightingController(r3d)
     private val cam = CameraController(r3d)
     private val eraVisuals = EraVisuals(models)
-    val realm = RealmView(r3d, models, eraVisuals, profile)
+    val realm = RealmView(r3d, models, eraVisuals, profile) { paintedGround.detail }
     private val villagers = Villagers(r3d, models)
     private var smokeTimer = 0f
 
@@ -2914,10 +2914,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             val play = city
             val land = play?.land
             val map = play?.map
-            if (hud.screen == Screen.CAMPAIGN) realm.update(mapCampaign, dt, null)
+            val drawn = if (hud.screen == Screen.CAMPAIGN) realm.update(mapCampaign, dt, null)
             else if (play == null) realm.update(campaign, dt, hud.realmSel)
-            else if (land != null && map != null) realm.updateOnline(land, map, play.clockMs, dt, hud.realmSel)
-        }
+            else land != null && map != null && realm.updateOnline(land, map, play.clockMs, dt, hud.realmSel)
+            // The clouds stay closed until there is something to see.
+            if (!drawn) { realmHold = true; hud.curtainHold = true } else if (realmHold) { realmHold = false; releaseCurtain() }
+        } else if (hud.screen == Screen.GAME && battle == null && city == null) realm.prepare(campaign)
         villagers.update(game, if (b != null) 0f else simDt, shownEra)
         chimneySmoke(simDt)
         syncStructures(simDt, dt)
@@ -4692,7 +4694,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         if (play != null) return openOnlineMap(play)
         hud.overlay = Overlay.NONE
         cam.depart(up = true)
-        withClouds { hud.screen = Screen.WORLD }
+        realmHold = true
+        withClouds(hold = true) { hud.screen = Screen.WORLD }
     }
 
     /** Rise over the online world. The clouds part when the server has shown it. */
@@ -4707,7 +4710,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         mapFresh = true
         withClouds(hold = true) {
             hud.screen = Screen.WORLD
-            if (!mapFresh) releaseCurtain()
+            if (!mapFresh && !realmHold) releaseCurtain()
         }
     }
 
@@ -4725,12 +4728,15 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** The map was asked for and isn't here yet. */
     private var mapFresh = false
+    /** The clouds wait for the land to be drawn. */
+    private var realmHold = false
+    val realmDrawn: Boolean get() = !realmHold
 
     internal fun mapShown(moved: Boolean) {
         val away = city?.homeCell == null
         if (mapFresh) {
             mapFresh = false
-            if (hud.screen == Screen.WORLD) releaseCurtain()
+            realmHold = true
         }
         if (moved && hud.screen == Screen.WORLD) {
             hud.realmSel = null

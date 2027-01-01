@@ -123,6 +123,9 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
         }
     }
 
+    /** The brush strokes; the realm map is painted with them too. */
+    val detail: Texture
+
     private val material: Material = buildMaterial()
     val instance: MaterialInstance = material.createInstance()
     private var mask: Texture? = null
@@ -153,6 +156,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
         tex.setImage(r3d.engine, 0, Texture.PixelBufferDescriptor(pixels, Texture.Format.RGBA, Texture.Type.UBYTE))
         tex.generateMipmaps(r3d.engine)
         bmp.recycle()
+        detail = tex
         instance.setParameter(
             "detail", tex,
             TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR, TextureSampler.MagFilter.LINEAR, TextureSampler.WrapMode.REPEAT)

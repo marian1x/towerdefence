@@ -1,11 +1,7 @@
 package com.marian1x.agesofsiege.ui
 
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -15,30 +11,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marian1x.agesofsiege.core.AllianceOrder
@@ -85,83 +76,101 @@ internal fun OnlineMapScreen(c: GameController) {
                 .pointerInput(Unit) { detectTapGestures(onTap = { c.onTap(it.x, it.y) }) }
         )
         OnlineLabels(c, play)
-        Row(Modifier.fillMaxSize().stillPadding()) {
-            Box(Modifier.weight(1f).fillMaxHeight().padding(10.dp)) {
-                Column(Modifier.align(Alignment.TopStart), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MenuButton("CITY", icon = GameIcon.BACK) { c.openBase() }
-                    CameraControls(c)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ChatButton(c, 36.dp)
-                        if ((play.city?.rules?.allianceSize ?: 0) > 0) AllianceButton(c, play)
-                    }
+        var armies by remember { mutableStateOf(false) }
+        val sel = c.hud.realmSel
+        LaunchedEffect(sel) { if (sel != null) armies = false }
+        Box(Modifier.fillMaxSize().stillPadding().padding(10.dp)) {
+            Column(Modifier.align(Alignment.TopStart), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                MenuButton("CITY", icon = GameIcon.BACK) { c.openBase() }
+                CameraControls(c)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChatButton(c, 36.dp)
+                    if ((play.city?.rules?.allianceSize ?: 0) > 0) AllianceButton(c, play)
                 }
-                Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ArmyChips(c, play, onMap = true)
-                }
+            }
+            Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ArmyChips(c, play, onMap = true)
             }
             val map = play.map
-            if (map != null) MapPanel(c, play, map) else Box(Modifier.width(264.dp).padding(12.dp)) {
-                GameText(if (play.online) "Your scouts are drawing the map…" else "Reconnecting…", color = GoldLight, fontSize = 14.sp)
+            Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (map == null) {
+                    MapHint(if (play.online) "Your scouts are drawing the map…" else "Reconnecting…", Modifier)
+                    return@Column
+                }
+                ProvinceBar(c, play, map)
+                when {
+                    sel != null -> MapCard(Modifier.weight(1f, fill = false), onClose = { c.hud.realmSel = null }) { PlaceCard(c, play, map, sel.second * World.W + sel.first) }
+                    armies -> MapCard(Modifier.weight(1f, fill = false), onClose = { armies = false }) { ArmyList(c, play, map) }
+                    else -> MapButtons(c, play, map) { armies = true }
+                }
             }
+            if (map != null && sel == null && !armies) MapHint("Tap a city, a camp, a ruin or a great beast", Modifier.align(Alignment.BottomStart))
         }
     }
 }
 
+/** The name of the world, and the way to its other provinces. */
 @Composable
-private fun MapPanel(c: GameController, play: CityPlay, map: MapView) {
-    val city = play.city ?: return
-    Column(
-        Modifier.width(264.dp).fillMaxHeight().padding(end = 9.dp, top = 9.dp, bottom = 9.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xF1273141), Color(0xF3121926))))
-            .border(1.dp, Color(0xFF4F5660), RoundedCornerShape(12.dp))
-            .verticalScroll(rememberScrollState()).padding(12.dp),
+private fun ProvinceBar(c: GameController, play: CityPlay, map: MapView) {
+    Row(
+        Modifier.tray(Color(0xE6242A60), 12.dp).padding(horizontal = 7.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        GameText(play.worldName, fontFamily = GameFont, fontSize = 19.sp, color = Gold, maxLines = 1)
-        if (map.provinces > 1) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Step("‹", map.province > 0) { c.showProvince(map.province - 1) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                GameText("Province ${map.province + 1} of ${map.provinces}", fontSize = 13.sp, color = Color.White)
-                if (map.province != map.home) GameText(
-                    "Back to my city", fontSize = 11.sp, color = SkyBlue,
-                    modifier = Modifier.clickable { c.showProvince(map.home) }.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-            Step("›", map.province < map.provinces - 1) { c.showProvince(map.province + 1) }
+        if (map.provinces > 1) Step("‹", map.province > 0) { c.showProvince(map.province - 1) }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 4.dp)) {
+            GameText(play.worldName, fontFamily = GameFont, fontSize = 15.sp, color = Gold, maxLines = 1)
+            if (map.province != map.home) GameText("Back to my city", fontSize = 11.sp, color = SkyBlue, modifier = Modifier.clickable { c.showProvince(map.home) })
+            else if (map.provinces > 1) GameText("Province ${map.province + 1} of ${map.provinces}", fontSize = 11.sp, color = TextDim)
         }
-        val sel = c.hud.realmSel?.let { (x, y) -> y * World.W + x }
-        val land = play.land
-        val chosen = map.cities.firstOrNull { land?.plots?.getOrNull(it.plot) == sel && sel != null }
-        val wild = map.wilds.firstOrNull { it.cell == sel }
-        Spacer(Modifier.height(4.dp))
-        val steps = if (sel == null || land == null) 0 else {
-            val from = if (map.province == map.home) play.homeCell?.let { (x, y) -> y * World.W + x } else if (map.province > map.home) land.westGate else land.eastGate
-            remember(from, sel, map.gateSteps) { if (from == null) 0 else map.gateSteps + land.way(from, sel).size - 1 }
+        if (map.provinces > 1) Step("›", map.province < map.provinces - 1) { c.showProvince(map.province + 1) }
+    }
+}
+
+private fun onTheRoad(play: CityPlay, map: MapView) =
+    map.marches.filter { it.place(play.nowMs) != null }.sortedBy { if (it.me) 0 else if (it.hostile) 1 else 2 }
+
+@Composable
+private fun MapButtons(c: GameController, play: CityPlay, map: MapView, onArmies: () -> Unit) {
+    val road = onTheRoad(play, map)
+    if (road.isNotEmpty()) NavButton("ARMIES · ${road.size}", icon = GameIcon.SWORDS, highlight = road.any { it.hostile }, onClick = onArmies)
+    map.boss?.takeIf { it.backMs <= play.nowMs }?.let { b ->
+        NavButton("${b.kind.label.uppercase()} · ${b.level}", icon = GameIcon.SKULL, highlight = b.healMs > play.nowMs) { c.lookAtPlace(b.cell % World.W, b.cell / World.W) }
+    }
+}
+
+@Composable
+private fun ArmyList(c: GameController, play: CityPlay, map: MapView) {
+    val armies = onTheRoad(play, map)
+    GameText("Armies on the road", fontFamily = GameFont, fontSize = 18.sp, color = Gold, modifier = Modifier.padding(end = 30.dp, bottom = 4.dp))
+    if (armies.isEmpty()) GameText("Nobody marches right now.", color = TextDim, fontSize = 12.sp)
+    for (m in armies.take(12)) ArmyLine(c, play, m)
+    if (armies.size > 12) GameText("… and ${armies.size - 12} more", color = TextDim, fontSize = 11.sp)
+    GameText(
+        (if (map.cities.size == 1) "1 ruler" else "${map.cities.size} rulers") + " and ${map.wilds.count { it.backMs <= play.nowMs }} camps and ruins in this province",
+        color = TextDim, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp),
+    )
+}
+
+/** Who lives on the chosen [cell], and what an army could do there. */
+@Composable
+private fun PlaceCard(c: GameController, play: CityPlay, map: MapView, cell: Int) {
+    val city = play.city ?: return
+    val land = play.land
+    val chosen = map.cities.firstOrNull { land?.plots?.getOrNull(it.plot) == cell }
+    val wild = map.wilds.firstOrNull { it.cell == cell }
+    val boss = map.boss?.takeIf { it.cell == cell }
+    val steps = if (land == null) 0 else {
+        val from = if (map.province == map.home) play.homeCell?.let { (x, y) -> y * World.W + x } else if (map.province > map.home) land.westGate else land.eastGate
+        remember(from, cell, map.gateSteps) { if (from == null) 0 else map.gateSteps + land.way(from, cell).size - 1 }
+    }
+    when {
+        chosen != null -> CityCard(c, play, city, chosen, steps)
+        wild != null -> WildCard(c, play, city, wild, steps)
+        boss != null -> BossCard(c, play, city, map, boss, steps)
+        else -> {
+            GameText("Open land", fontFamily = GameFont, fontSize = 18.sp)
+            GameText("Nobody lives here. Tap a city, a camp, a ruin or a great beast to send your army.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
         }
-        when {
-            chosen != null -> CityCard(c, play, city, chosen, steps)
-            wild != null -> WildCard(c, play, city, wild, steps)
-            map.boss != null && map.boss!!.cell == sel -> BossCard(c, play, city, map, map.boss!!, steps)
-            else -> GameText("Tap a city, a camp, a ruin or a great beast to see who lives there and to send your army.", color = TextDim, fontSize = 12.sp, lineHeight = 16.sp)
-        }
-        map.boss?.takeIf { it.cell != sel }?.let { b ->
-            val x = b.cell % World.W
-            Spacer(Modifier.height(5.dp))
-            GameText(
-                if (b.backMs > play.nowMs) "The lair of the beasts is empty" else "${b.kind.label} · level ${b.level}", color = if (b.backMs > play.nowMs) TextDim else Warm, fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().tray(PanelCardBg, 8.dp, rim = if (b.healMs > play.nowMs) Alarm else PanelBorderSoft).clickable { c.lookAtPlace(x, b.cell / World.W) }.padding(horizontal = 9.dp, vertical = 5.dp),
-            )
-        }
-        val armies = map.marches.filter { it.place(play.nowMs) != null }.sortedBy { if (it.me) 0 else if (it.hostile) 1 else 2 }
-        SectionLabel(if (armies.isEmpty()) "No army is on the road" else "Armies on the road")
-        for (m in armies.take(12)) ArmyLine(c, play, m)
-        if (armies.size > 12) GameText("… and ${armies.size - 12} more", color = TextDim, fontSize = 11.sp)
-        val free = map.cities.size
-        SectionLabel("In this province")
-        GameText(
-            (if (free == 1) "1 ruler" else "$free rulers") + " · ${map.wilds.count { it.backMs <= play.nowMs }} camps and ruins",
-            color = TextDim, fontSize = 12.sp,
-        )
     }
 }
 
@@ -174,13 +183,16 @@ private fun Step(sign: String, enabled: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun Card(rim: Color, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().tray(PanelCardBg, 11.dp, rim = rim).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) { content() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(Modifier.width(34.dp).height(3.dp).background(rim, RoundedCornerShape(2.dp)))
+        content()
+    }
 }
 
 @Composable
 private fun CityCard(c: GameController, play: CityPlay, city: CityState, t: MapCity, steps: Int) {
     Card(if (t.me) Gold else PanelBorderSoft) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(end = 30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             GameText(if (t.me) "Your city" else t.name, fontFamily = GameFont, fontSize = 18.sp, maxLines = 1)
             if (t.ai) AiTag()
         }
@@ -429,60 +441,44 @@ private fun ArmyLine(c: GameController, play: CityPlay, m: MapMarch) {
 /** Names over the cities, camps and armies. */
 @Composable
 private fun OnlineLabels(c: GameController, play: CityPlay) {
-    val density = LocalDensity.current.density
-    val paint = remember {
-        Paint().apply {
-            isAntiAlias = true
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            textSize = 11f * density
-        }
-    }
-    val bg = remember { Paint().apply { isAntiAlias = true } }
-    val rect = remember { RectF() }
+    val plates = rememberMapPlates()
     val pos = remember { FloatArray(2) }
     Canvas(Modifier.fillMaxSize()) {
         c.frame.intValue // redraw every frame
         val map = play.map ?: return@Canvas
         val land = play.land ?: return@Canvas
-        if (!c.r3d.showingRealm) return@Canvas
-        val canvas = drawContext.canvas.nativeCanvas
+        if (!c.r3d.showingRealm || !c.realmDrawn) return@Canvas
         val now = play.clockMs
-        fun tag(at: FloatArray, text: String, color: Int, fill: Int = 0xCC101420.toInt()) {
-            if (!c.r3d.worldToPicture(at[0], at[1], at[2], pos)) return
-            val w = paint.measureText(text) / 2 + 6f * density
-            rect.set(pos[0] - w, pos[1] - 13f * density, pos[0] + w, pos[1] + 4f * density)
-            bg.color = fill
-            canvas.drawRoundRect(rect, 7f * density, 7f * density, bg)
-            paint.color = color
-            canvas.drawText(text, pos[0], pos[1] - 1f * density, paint)
+        fun tag(key: Any, at: FloatArray, text: String, color: Int, rank: Int, badge: String = "", alarm: Boolean = false) {
+            if (c.r3d.worldToPicture(at[0], at[1], at[2], pos)) plates.add(key, pos[0], pos[1], text, color, rank, badge, alarm)
         }
         fun over(cell: Int, lift: Float) = c.realm.labelAnchor(cell % World.W, cell / World.W, lift)
         // Where the road leads on into the neighbouring provinces.
-        if (map.province > 0) tag(over(land.westGate, 0.6f), "‹ Province ${map.province}", 0xFFB8C4DC.toInt(), 0x99101420.toInt())
-        if (map.province < map.provinces - 1) tag(over(land.eastGate, 0.6f), "Province ${map.province + 2} ›", 0xFFB8C4DC.toInt(), 0x99101420.toInt())
+        if (map.province > 0) tag("west", over(land.westGate, 0.6f), "‹ Province ${map.province}", 0xB8C4DC, MapPlates.PLACE)
+        if (map.province < map.provinces - 1) tag("east", over(land.eastGate, 0.6f), "Province ${map.province + 2} ›", 0xB8C4DC, MapPlates.PLACE)
         for (w in map.wilds) {
             if (w.backMs > now) continue
-            val name = if (w.kind == PoiKind.CAMP) "Camp" else "Ruins"
-            if (w.besieger != null) tag(over(w.cell, 1.5f), "⚔ $name ${w.level}", 0xFFFF8A7A.toInt(), 0xCC3A1517.toInt())
-            else tag(over(w.cell, 1.5f), "$name ${w.level}", if (w.kind == PoiKind.CAMP) 0xFFFFB0A0.toInt() else 0xFFE0D0FF.toInt())
+            tag(w.ref, over(w.cell, 1.5f), if (w.kind == PoiKind.CAMP) "Camp" else "Ruins", if (w.kind == PoiKind.CAMP) 0xF08A6C else 0xB79CF0, MapPlates.PLACE, "${w.level}", alarm = w.besieger != null)
         }
         map.boss?.takeIf { it.backMs <= now }?.let { b ->
             val raging = b.healMs > now
-            val text = (if (b.guests.any { it.fighting }) "⚔ " else "") + "${b.kind.label} ${b.level}" + if (raging) " · ${b.life}/${b.kind.life}" else ""
-            tag(over(b.cell, if (b.kind == BossKind.DRAGON) 4.7f else 3.8f), text, if (raging) 0xFFFF8A7A.toInt() else 0xFFFFB070.toInt(), 0xDD3A1A10.toInt())
+            tag(
+                b.ref, over(b.cell, if (b.kind == BossKind.DRAGON) 4.7f else 3.8f), b.kind.label + if (raging) " · ${b.life}/${b.kind.life}" else "", 0xFF9A3C, MapPlates.CITY, "${b.level}",
+                alarm = raging || b.guests.any { it.fighting },
+            )
         }
         for (t in map.cities) {
             val cell = land.plots.getOrNull(t.plot) ?: continue
-            val at = over(cell, 2.9f + 0.1f * t.keep)
-            val text = (if (t.besieger != null) "⚔ " else "") + (if (t.tag.isNotEmpty()) "[${t.tag}] " else "") + t.name + (if (t.ai) " (AI)" else "") + " · ${t.keep}"
-            val color = if (t.besieger != null) 0xFFFF8A7A else if (t.me) 0xFFFFD34D else if (t.ally) 0xFF8CF29A else if (t.shieldMs > now) 0xFF7ED8FF else 0xFFFFFFFF
-            tag(at, text, color.toInt(), if (t.besieger != null) 0xCC3A1517.toInt() else 0xCC101420.toInt())
+            tag(
+                t.ref, over(cell, 2.9f + 0.1f * t.keep), (if (t.tag.isNotEmpty()) "[${t.tag}] " else "") + t.name, c.realm.landColor(t),
+                if (t.me) MapPlates.OWN else MapPlates.CITY, "${t.keep}", alarm = t.besieger != null,
+            )
         }
         for (m in map.marches) {
             val at = c.realm.marchAnchor(m.id) ?: continue
-            val color = if (m.hostile) 0xFFFF8A7A else if (m.me) 0xFFFFD34D else if (m.ally) 0xFF8CF29A else 0xFFD8DEEC
-            tag(at, (if (m.besieging) "⚔ " else "") + (if (m.me) "Your army" else m.name) + " · ${m.soldiers}", color.toInt(), 0xB0202838.toInt())
+            val color = if (m.hostile) 0xFF6A55 else if (m.me) 0xFFD34D else if (m.ally) 0x62DC74 else 0xB8C4DC
+            tag("m" + m.id, at, if (m.me) "Your army" else m.name, color, MapPlates.ARMY, "${m.soldiers}", alarm = m.hostile)
         }
+        plates.draw(drawContext.canvas.nativeCanvas, far = c.r3d.camDistance > 52f)
     }
 }
