@@ -10,12 +10,21 @@ import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.Content
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.EventRules
+import com.marian1x.agesofsiege.core.Incoming
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
 import com.marian1x.agesofsiege.core.ItemSource
+import com.marian1x.agesofsiege.core.MapCity
+import com.marian1x.agesofsiege.core.MapMarch
+import com.marian1x.agesofsiege.core.MapView
+import com.marian1x.agesofsiege.core.MapWild
+import com.marian1x.agesofsiege.core.MarchRules
 import com.marian1x.agesofsiege.core.MarketView
 import com.marian1x.agesofsiege.core.NetMsg
+import com.marian1x.agesofsiege.core.Poi
+import com.marian1x.agesofsiege.core.Province
+import com.marian1x.agesofsiege.core.RealmMap
 import com.marian1x.agesofsiege.core.RulerLine
 import com.marian1x.agesofsiege.core.SeasonFinale
 import com.marian1x.agesofsiege.core.SeasonRules
@@ -23,7 +32,10 @@ import com.marian1x.agesofsiege.core.SeasonStory
 import com.marian1x.agesofsiege.core.SeasonView
 import com.marian1x.agesofsiege.core.SiegeRules
 import com.marian1x.agesofsiege.core.SiegeTarget
+import com.marian1x.agesofsiege.core.Spot
 import com.marian1x.agesofsiege.core.TargetsList
+import com.marian1x.agesofsiege.core.WildState
+import com.marian1x.agesofsiege.core.Wilds
 import com.marian1x.agesofsiege.core.WorldInfo
 import com.marian1x.agesofsiege.core.WorldPhase
 import com.marian1x.agesofsiege.core.WorldRules
@@ -99,7 +111,7 @@ class WorldService internal constructor(private val directory: Path?, private va
                     damaged[id] = it.message ?: it.toString()
                 }.getOrNull()
             }
-            opened.sortedBy { it.startMs }.forEach { stores[it.id] = it }
+            opened.sortedBy { it.startMs }.forEach { stores[it.id] = it; settled(it) }
         }
     }
 
@@ -150,12 +162,13 @@ class WorldService internal constructor(private val directory: Path?, private va
         fun view(a: Account?, error: String? = null) = CityView(
             store.id, now, store.startMs, a?.city, a?.items.orEmpty(), order?.requestId, error, meta.name, meta.phase, meta.message,
             offers = a?.let { market.waiting(store, it) } ?: 0, trade = a?.trades?.firstOrNull(), launch = launch(store, owner),
+            incoming = incoming(store, owner, now),
         )
         if (meta.phase == WorldPhase.ENDED) return view(known).copy(finale = meta.finale, finaleCity = meta.finaleCity)
         if (now < store.startMs) return view(null, "${meta.name} has not opened its gates yet").copy(gone = true)
         if (known == null && !welcomes(store)) return view(null, "${meta.name} doesn't take new rulers at the moment").copy(gone = true)
 
-        val account = known ?: Account(owner, name, CityRules.newCity(random.nextInt(0x1000000).toLong(), now, meta.rules, store.startMs, knowledge(store)))
+        val account = known ?: Account(owner, name, CityRules.newCity(random.nextInt(0x1000000).toLong(), now, meta.rules, store.startMs, knowledge(store)), plot = freePlot(store))
         val day = WorldTime.day(store.startMs, now)
         var city = today(store, account.city, now)
         val firstToday = city.deeds.lastDay != day
@@ -167,7 +180,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         if (order == null || order.requestId in account.recent) return view(current)
         if (order.requestId.length !in 8..64) return view(current, "Invalid request")
         // A battle that is already running may still be finished during maintenance.
-        if (meta.phase == WorldPhase.LOCKED && order.order !is CityOrder.EndRaid && order.order !is CityOrder.BeginSiege && order.order !is CityOrder.EndSiege) {
+        if (meta.phase == WorldPhase.LOCKED && order.order !is CityOrder.EndRaid && order.order !is CityOrder.BeginSiege && order.order !is CityOrder.EndSiege && order.order !is CityOrder.Recall) {
             return view(current, meta.message.ifBlank { "${meta.name} is being looked after. Please come back a little later." })
         }
         if (order.order.aboutItems) {
@@ -186,10 +199,16 @@ class WorldService internal constructor(private val directory: Path?, private va
             }
         }
         val siege = order.order
-        if (siege is CityOrder.OpenSiege || siege is CityOrder.EndSiege) {
+        if (siege is CityOrder.March || siege is CityOrder.OpenSiege || siege is CityOrder.EndSiege) {
             val asked = current.copy(recent = (account.recent + order.requestId).takeLast(64))
             return try {
-                view(if (siege is CityOrder.OpenSiege) openSiege(store, asked, siege, now) else endSiege(store, asked, siege as CityOrder.EndSiege, now))
+                view(
+                    when (siege) {
+                        is CityOrder.March -> march(store, asked, siege, now)
+                        is CityOrder.OpenSiege -> openSiege(store, asked, siege, now)
+                        else -> endSiege(store, asked, siege as CityOrder.EndSiege, now)
+                    },
+                )
             } catch (e: Refusal) {
                 view(current, e.message)
             }
@@ -211,6 +230,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         }
         updated = rewarded(updated, now)
         store.commit(updated)
+        if (order.order is CityOrder.Recall) city.march?.let { m -> byRef(store, m.ref)?.let { tell(store, it) } }
         return view(updated)
     }
 
@@ -302,8 +322,8 @@ class WorldService internal constructor(private val directory: Path?, private va
     private fun besieged(store: WorldStore, now: Long): Set<String> =
         store.all.mapNotNullTo(HashSet()) { a -> a.city.siege?.takeIf { now < it.startMs + SiegeRules.LIMIT_MS }?.ref }
 
-    /** A new AI that still lives through its head start isn't there yet. */
-    private fun present(a: Account, now: Long) = a.ai == null || a.ai.nextMs > now
+    /** A new AI that still lives through its head start isn't there yet. One whose visit is only just due is. */
+    private fun present(a: Account, now: Long) = a.ai == null || a.ai.nextMs > now - CityRules.HOUR_MS
 
     internal fun targets(owner: String, worldId: String, reply: (NetMsg) -> Unit) =
         later(reply, { TargetsList(worldId, 0, emptyList()) }) { targets(owner, worldId) }
@@ -319,7 +339,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         var shielded = 0
         val open = ArrayList<SiegeTarget>()
         // Whoever fights right now may still look at the list.
-        val calm = me.copy(siege = null, raid = null)
+        val calm = me.copy(siege = null, raid = null, march = null)
         for (a in store.all) {
             if (a.owner == owner || !present(a, now)) continue
             val ref = ref(store, a.owner)
@@ -336,12 +356,50 @@ class WorldService internal constructor(private val directory: Path?, private va
         return TargetsList(worldId, mine, open.sortedBy { kotlin.math.abs(it.strength - mine) }.take(12).sortedBy { it.strength }, shielded)
     }
 
+    /** The army of [me] leaves for another city, a camp or a ruin. */
+    private fun march(store: WorldStore, me: Account, order: CityOrder.March, now: Long): Account {
+        if (order.marchId.length !in 8..64) throw Refusal("Invalid march")
+        if (me.city.siege != null || me.city.raid != null) throw Refusal("Finish the battle first")
+        if (me.city.march != null) throw Refusal("Your army is already on the road")
+        val wild = wild(store, order.ref)
+        val other = if (wild != null) null else
+            byRef(store, order.ref)?.takeIf { it.owner != me.owner && present(it, now) } ?: throw Refusal("This ruler has left the world")
+        if (wild != null) {
+            if (store.meta.rules.wilds == 0) throw Refusal("There is nothing to win there")
+            if (wild.backMs > now) throw Refusal("Nobody is there at the moment")
+        } else if (other != null) SiegeRules.refusal(me.city, CityRules.at(other.city, now), order.ref, now, order.revenge)?.let { throw Refusal(it) }
+        val goal = wild?.spot ?: spot(store, other!!) ?: throw Refusal("No road leads there")
+        val home = spot(store, me) ?: throw Refusal("Your city has no place on the map yet")
+        val travel = MarchRules.travelMs(RealmMap.legs(home, goal) { province(store, it) }.sumOf { it.steps }, store.meta.rules)
+        val out = me.copy(city = MarchRules.leave(me.city, order.marchId, order.ref, wild?.name ?: other!!.name, travel, order.revenge, now))
+        store.commit(out)
+        if (other != null) tell(store, other)
+        return out
+    }
+
     private fun openSiege(store: WorldStore, me: Account, order: CityOrder.OpenSiege, now: Long): Account {
         if (order.siegeId.length !in 8..64) throw Refusal("Invalid siege")
+        if (me.city.siege != null || me.city.raid != null) throw Refusal("Finish the battle first")
+        val there = me.city.march?.takeIf { it.ref == order.ref && it.arrived(now) } ?: throw Refusal("Your army isn't there")
+        val wild = wild(store, order.ref)
+        val busy = order.ref in besieged(store, now)
+        if (wild != null) {
+            if (wild.backMs > now) throw Refusal("Somebody else was faster: nobody is left here")
+            if (busy) throw Refusal("Somebody else is attacking this place right now")
+            val loot = Wilds.loot(wild.poi.kind, wild.level) * (store.meta.rules.wilds / 100f)
+            val out = me.copy(city = SiegeRules.openWild(me.city, fort(store, wild), order.siegeId, order.ref, wild.name, loot, now))
+            store.commit(out)
+            return out
+        }
         val other = byRef(store, order.ref)?.takeIf { it.owner != me.owner && present(it, now) } ?: throw Refusal("This ruler has left the world")
-        if (order.ref in besieged(store, now)) throw Refusal("Somebody else is attacking ${other.name} right now")
-        val there = CityRules.at(other.city, now)
-        SiegeRules.refusal(me.city, there, order.ref, now, order.revenge)?.let { throw Refusal(it) }
+        if (busy) throw Refusal("Somebody else is attacking ${other.name} right now")
+        val city = CityRules.at(other.city, now)
+        if (!store.meta.rules.sieges) throw Refusal("Rulers of this world live in peace")
+        if (SiegeRules.shielded(city, now) && !(there.revenge && SiegeRules.mayRevenge(me.city, order.ref, now))) throw Refusal("${other.name} is under a shield now")
+        return opened(store, me, other, city, order, now)
+    }
+
+    private fun opened(store: WorldStore, me: Account, other: Account, there: CityState, order: CityOrder.OpenSiege, now: Long): Account {
         val out = me.copy(city = SiegeRules.open(me.city, there, order.siegeId, order.ref, other.name, other.ai != null, now))
         store.commit(out)
         return out
@@ -357,6 +415,7 @@ class WorldService internal constructor(private val directory: Path?, private va
     /** Books the end of a siege in both cities with a single line of the journal. */
     private fun settle(store: WorldStore, me: Account, battle: com.marian1x.agesofsiege.core.SiegeBattle, now: Long): Account {
         val siege = me.city.siege ?: throw Refusal("That siege is already over")
+        if (Wilds.isWild(siege.ref)) return settleWild(store, me, siege, battle, now)
         val other = byRef(store, siege.ref)
         val rules = store.meta.rules
         val booty = if (other == null || !battle.won) null else ItemRules.stolen(other.items, battle.damage, rules.theft, random::nextDouble)
@@ -365,7 +424,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             SiegeRules.settle(me.city, CityRules.at(it.city, now), battle, ref(store, me.owner), me.name, me.ai != null, now, booty?.kind, prize?.kind)
         }
         // Nobody marched, or the other city is gone: everybody goes home as if nothing had happened.
-        var out = me.copy(city = result?.from ?: if (other == null) me.city.copy(siege = null) else SiegeRules.breakOff(me.city))
+        var out = me.copy(city = result?.from ?: SiegeRules.breakOff(if (other == null) me.city.copy(siege = siege.copy(begun = false)) else me.city).let { it.copy(march = me.city.march?.turned(now)) })
         if (result == null) store.commit(out) else {
             var items = me.items
             if (booty != null) items = ItemRules.received(out.city, items, booty)
@@ -378,6 +437,157 @@ class WorldService internal constructor(private val directory: Path?, private va
             if (hit.city.raid == null && hit.city.siege == null) push(hit.owner, look(store, hit))
         }
         return out
+    }
+
+    private fun settleWild(store: WorldStore, me: Account, siege: com.marian1x.agesofsiege.core.CitySiege, battle: com.marian1x.agesofsiege.core.SiegeBattle, now: Long): Account {
+        val wild = wild(store, siege.ref)
+        val rules = store.meta.rules
+        val won = battle.won && wild != null
+        // Old stones hide more than a camp does.
+        val prize = if (!won) null else ItemRules.siegePrize(battle.damage, rules.jewels * (if (wild!!.poi.kind == com.marian1x.agesofsiege.core.PoiKind.RUINS) 2 else 1) / 2, random::nextDouble)
+        val coins = if (wild == null) 0 else (Wilds.coins(wild.poi.kind, wild.level).toLong() * rules.raidCoins / 100 * rules.wilds / 100).toInt()
+        val city = SiegeRules.settleWild(me.city, battle, coins, now, prize?.kind)
+        val out = if (city == null) me.copy(city = SiegeRules.breakOff(me.city).copy(march = me.city.march?.turned(now))) else {
+            val items = if (prize == null) me.items else ItemRules.received(city, me.items, Item(itemId(), prize.kind, ItemSource.WON, now))
+            rewarded(me.copy(city = city, items = items), now)
+        }
+        if (won) {
+            // Those who move in next are a match for somebody who lives here.
+            val keeps = store.all.filter { it.plot / RealmMap.PLOTS == wild!!.spot.province }.map { it.city.keepLevel }
+            val level = ((if (keeps.isEmpty()) wild!!.level else keeps[random.nextInt(keeps.size)]) + random.nextInt(3) - 1).coerceIn(1, CityRules.MAX_KEEP)
+            store.commit(listOf(out), newMeta = store.meta.copy(wilds = store.meta.wilds + (siege.ref to WildState(level, now + Wilds.restMs(wild!!.poi.kind)))))
+        } else store.commit(out)
+        if (me.ai == null && city != null) metrics?.camp(won)
+        return out
+    }
+
+    /** Shows a player the city again, because something outside has changed. */
+    private fun tell(store: WorldStore, a: Account) {
+        if (a.ai == null && a.city.raid == null && a.city.siege == null) push(a.owner, look(store, a))
+    }
+
+    // ------------------------------------------------------------ the map
+
+    private val provinces = HashMap<Long, Province>()
+
+    private fun landSeed(store: WorldStore) = store.startMs / 1000 * 131 + store.id.hashCode()
+    private fun province(store: WorldStore, n: Int): Province = RealmMap.seed(landSeed(store), n).let { seed ->
+        if (provinces.size > 200) provinces.clear()
+        provinces.getOrPut(seed) { Province(seed) }
+    }
+
+    private fun spot(store: WorldStore, a: Account): Spot? =
+        if (a.plot < 0) null else Spot(a.plot / RealmMap.PLOTS, province(store, a.plot / RealmMap.PLOTS).plots[a.plot % RealmMap.PLOTS])
+
+    /** A place in the first province that isn't full. */
+    private fun freePlot(store: WorldStore, taken: Set<Int> = store.all.mapTo(HashSet()) { it.plot }): Int {
+        val n = generateSequence(0) { it + 1 }.first { n -> (0 until RealmMap.PLOTS).any { n * RealmMap.PLOTS + it !in taken } }
+        val free = (0 until RealmMap.PLOTS).map { n * RealmMap.PLOTS + it }.filter { it !in taken }
+        return free[random.nextInt(free.size)]
+    }
+
+    /** Cities from before there was a map get their place. */
+    private fun settled(store: WorldStore) {
+        val taken = store.all.mapTo(HashSet()) { it.plot }
+        val homeless = store.all.filter { it.plot < 0 }.sortedBy { it.city.deeds.joinedMs }.map { a -> a.copy(plot = freePlot(store, taken).also { taken += it }) }
+        for (some in homeless.chunked(100)) store.commit(some)
+    }
+
+    /** A camp or a ruin as it is now. */
+    private class Wild(val ref: String, val spot: Spot, val poi: Poi, val level: Int, val backMs: Long) {
+        val name get() = Wilds.name(poi.kind)
+    }
+
+    private fun wild(store: WorldStore, ref: String): Wild? {
+        val (n, id) = Wilds.parse(ref) ?: return null
+        if (n !in 0 until provinceCount(store)) return null
+        return province(store, n).let { p -> p.wilds.firstOrNull { it.id == id }?.let { wild(store, n, p, it) } }
+    }
+
+    private fun wild(store: WorldStore, n: Int, p: Province, poi: Poi): Wild {
+        val ref = Wilds.ref(n, poi.id)
+        val state = store.meta.wilds[ref]
+        return Wild(ref, Spot(n, p.world.idx(poi.x, poi.y)), poi, state?.level ?: Wilds.firstLevel(p.seed, poi.id), state?.backMs ?: 0L)
+    }
+
+    private val forts = HashMap<String, CityState>()
+
+    private fun fort(store: WorldStore, w: Wild): CityState {
+        if (forts.size > 300) forts.clear()
+        val seed = Math.floorMod(province(store, w.spot.province).seed + w.poi.id, 0x1000000L)
+        return forts.getOrPut("$seed ${w.level} ${w.poi.kind}") { Wilds.fort(w.poi.kind, w.level, seed) }
+    }
+
+    private fun provinceCount(store: WorldStore): Int = (store.all.maxOfOrNull { it.plot } ?: 0).coerceAtLeast(0) / RealmMap.PLOTS + 1
+
+    /** Armies on their way to the city of [owner]. */
+    private fun incoming(store: WorldStore, owner: String, now: Long): List<Incoming> {
+        val me = ref(store, owner)
+        return store.all.mapNotNull { a ->
+            a.city.march?.takeIf { it.ref == me && !it.returning && now < it.arriveMs + MarchRules.WAIT_MS && a.city.siege == null }?.let { Incoming(a.name, it.arriveMs, it.troops.size) }
+        }.sortedBy { it.arriveMs }.take(5)
+    }
+
+    internal fun map(owner: String, worldId: String, province: Int, reply: (NetMsg) -> Unit) = later(reply, { MapView(worldId, clock()) }) { map(owner, worldId, province) }
+
+    /** What [owner] sees of one province; -1 = their own. */
+    internal fun map(owner: String, worldId: String, province: Int): MapView {
+        val now = clock()
+        val store = stores[worldId] ?: return MapView(worldId, now)
+        val account = store.account(owner) ?: return MapView(worldId, now)
+        val me = today(store, account.city, now)
+        val myRef = ref(store, owner)
+        val calm = me.copy(siege = null, raid = null, march = null)
+        val count = provinceCount(store)
+        val home = account.plot.coerceAtLeast(0) / RealmMap.PLOTS
+        val n = (if (province < 0) home else province).coerceIn(0, count - 1)
+        val p = province(store, n)
+        val attackers = store.all.filter { a -> a.city.siege?.let { now < it.startMs + SiegeRules.LIMIT_MS } == true }.associate { it.city.siege!!.ref to it.name }
+        val cities = store.all.filter { it.plot / RealmMap.PLOTS == n && it.plot >= 0 && present(it, now) }.map { a ->
+            val c = CityRules.at(a.city, now)
+            val ref = ref(store, a.owner)
+            val mine = a.owner == owner
+            MapCity(
+                ref, a.name, a.plot % RealmMap.PLOTS, c.keepLevel, c.era, c.keepSkin, SiegeRules.strength(c),
+                towers = c.structures.count { Content.isTower(it.defId) && it.defId != "wall" && c.jobAt(it.x, it.y)?.isSite != true },
+                soldiers = c.troops.size, loot = if (mine) com.marian1x.agesofsiege.core.Cost() else SiegeRules.loot(c),
+                shieldMs = c.shieldMs, besieger = attackers[ref], ai = a.ai != null, me = mine,
+                refusal = if (mine) null else SiegeRules.refusal(calm, c, ref, now, revenge = true),
+            )
+        }
+        val rules = store.meta.rules
+        val wilds = if (rules.wilds == 0) emptyList() else p.wilds.map { poi ->
+            val w = wild(store, n, p, poi)
+            MapWild(
+                w.ref, poi.kind, w.spot.cell, w.level, SiegeRules.strength(fort(store, w)), Wilds.loot(poi.kind, w.level) * (rules.wilds / 100f),
+                (Wilds.coins(poi.kind, w.level).toLong() * rules.raidCoins / 100 * rules.wilds / 100).toInt(), w.backMs.takeIf { it > now } ?: 0L, attackers[w.ref],
+            )
+        }
+        val mySpot = spot(store, account)
+        val toGate = if (mySpot == null || n == home) 0 else
+            RealmMap.legs(mySpot, Spot(n, if (n > home) p.westGate else p.eastGate)) { province(store, it) }.sumOf { it.steps }
+        return MapView(worldId, now, p.seed, n, count, home, toGate, cities, wilds, marches(store, n, now, owner, myRef))
+    }
+
+    /** Every army that passes through province [n]. */
+    private fun marches(store: WorldStore, n: Int, now: Long, owner: String, myRef: String): List<MapMarch> = store.all.mapNotNull { a ->
+        if (a.city.march == null || !present(a, now)) return@mapNotNull null
+        val c = CityRules.at(a.city, now)
+        val m = c.march ?: return@mapNotNull null
+        val from = spot(store, a) ?: return@mapNotNull null
+        val to = wild(store, m.ref)?.spot ?: byRef(store, m.ref)?.let { spot(store, it) } ?: return@mapNotNull null
+        if (n !in minOf(from.province, to.province)..maxOf(from.province, to.province)) return@mapNotNull null
+        val legs = RealmMap.legs(from, to) { province(store, it) }
+        val all = legs.sumOf { it.steps }.coerceAtLeast(1).toFloat()
+        val at = legs.indexOfFirst { it.province == n }
+        val before = legs.take(at).sumOf { it.steps }
+        val leg = legs[at]
+        MapMarch(
+            m.id, a.name, m.name, leg.from, leg.to, before / all, if (at == legs.lastIndex) 1f else (before + leg.steps) / all,
+            m.leftMs, m.arriveMs, m.turnMs, m.homeMs, c.era,
+            m.troops.groupingBy { it.defId }.eachCount().entries.sortedByDescending { it.value }.take(3).map { it.key }, m.troops.size,
+            me = a.owner == owner, hostile = m.ref == myRef && !m.returning, besieging = c.siege != null,
+        )
     }
 
     // ------------------------------------------------------------ rulers played by the server
@@ -427,9 +637,10 @@ class WorldService internal constructor(private val directory: Path?, private va
             val born = maxOf(store.startMs, now - rules.headStartDays * WorldTime.DAY_MS)
             // Nobody has to wait a week before an AI can be attacked.
             val city = CityRules.newCity(newSeed(), born, store.meta.rules, store.startMs, knowledge(store)).copy(shieldMs = 0)
-            store.commit(Account(ruler.id(), ruler.name(store.all.mapTo(HashSet()) { it.name }), city, ai = AiMind(level, born + random.nextInt(600_000))))
+            store.commit(Account(ruler.id(), ruler.name(store.all.mapTo(HashSet()) { it.name }), city, ai = AiMind(level, born + random.nextInt(600_000)), plot = freePlot(store)))
         } else if (ais.size > wanted) {
-            val busy = besieged(store, now)
+            // Nobody marches to a city that vanishes meanwhile.
+            val busy = besieged(store, now) + store.all.mapNotNull { a -> a.city.march?.ref?.takeIf { a.ai == null } }
             ais.filter { ref(store, it.owner) !in busy }.minByOrNull { SiegeRules.strength(it.city) }?.let { store.commit(emptyList(), removed = listOf(it.owner)) }
         }
     }
@@ -447,6 +658,7 @@ class WorldService internal constructor(private val directory: Path?, private va
             if (city.deeds.lastDay != day) city = city.copy(deeds = city.deeds.copy(lastDay = day, daysActive = city.deeds.daysActive + 1))
             // What was left of a battle when the server stopped.
             city = city.copy(raid = null, siege = null)
+            if (city.march?.arrived(time) == true) return strike(store, a.owner, mind.level, time, next)
             val visit = ruler.visit(city, mind.level)
             var out = a.copy(city = visit.city)
             for (battle in visit.battles) out = searched(out, battle, time)
@@ -455,34 +667,53 @@ class WorldService internal constructor(private val directory: Path?, private va
                 put(store, a, out).also { if (it && next > now) runCatching { market.visit(store, a.owner, mind.level, clock(), random::nextDouble) }.onFailure { e -> System.err.println("AI ruler ${a.name} on the market: $e") } }
             }
             if (!done) return
-            if (next > now && sieges && random.nextDouble() < mind.level.siegeChance) attack(store, out.owner, mind.level)
+            if (next > now && random.nextDouble() < mind.level.siegeChance) attack(store, out.owner, mind.level, sieges)
         } catch (t: Throwable) {
             System.err.println("AI ruler ${a.name}: $t")
             ask { put(store, a, a.copy(ai = mind.copy(nextMs = maxOf(now, time) + CityRules.HOUR_MS))) }
         }
     }
 
-    /** An AI looks for a city it can beat and attacks it. */
-    private fun attack(store: WorldStore, owner: String, level: AiLevel) {
-        val all = ask { if ((store.account(owner)?.city?.troops?.size ?: 0) < 5) emptyList() else targets(owner, store.id).targets }.ifEmpty { return }
-        val best = if (level == AiLevel.EASY) all.shuffled(random).take(1) else all.sortedByDescending { it.loot.total.toDouble() / it.strength }.take(if (level == AiLevel.HARD) 3 else 1)
-        for (t in best) {
-            // The same order as a player's: from now on nobody else can attack this city.
-            val opened = ask {
-                val now = clock()
-                val me = store.account(owner)?.takeIf { it.ai != null && it.city.siege == null && awake(store) } ?: return@ask null
-                runCatching { openSiege(store, me.copy(city = today(store, me.city, now)), CityOrder.OpenSiege(ruler.id(), t.ref), now) }.getOrNull()
-            } ?: continue
-            val siege = opened.city.siege ?: return
-            val battle = ruler.attack(siege.fort, siege.army, level)
-            val goes = battle.won || level == AiLevel.EASY
-            ask {
-                val me = store.account(owner)?.takeIf { it.city.siege?.id == siege.id }
-                if (me != null) {
-                    if (goes) settle(store, me, battle, maxOf(clock(), siege.startMs)) else store.commit(me.copy(city = me.city.copy(siege = null)))
-                }
+    /** An AI looks for a city or a camp it can beat, and its army leaves. */
+    private fun attack(store: WorldStore, owner: String, level: AiLevel, sieges: Boolean) {
+        ask {
+            val now = clock()
+            val me = store.account(owner)?.takeIf { it.ai != null && it.city.siege == null && it.city.march == null && it.city.troops.size >= 5 && awake(store) } ?: return@ask
+            val city = today(store, me.city, now)
+            val busy = besieged(store, now)
+            val camps = if (store.meta.rules.wilds == 0 || me.plot < 0) emptyList() else province(store, me.plot / RealmMap.PLOTS).let { p ->
+                p.wilds.map { wild(store, me.plot / RealmMap.PLOTS, p, it) }.filter { it.backMs <= now && it.ref !in busy && it.level in city.keepLevel - 2..city.keepLevel }
             }
-            if (goes) return
+            val rulers = if (sieges) targets(owner, store.id).targets else emptyList()
+            val ref = if (camps.isNotEmpty() && (rulers.isEmpty() || random.nextInt(2) == 0)) camps[random.nextInt(camps.size)].ref else {
+                val best = if (level == AiLevel.EASY) rulers else rulers.sortedByDescending { it.loot.total.toDouble() / it.strength }.take(3)
+                best.ifEmpty { return@ask }.let { it[random.nextInt(it.size)].ref }
+            }
+            val out = runCatching { march(store, me.copy(city = city), CityOrder.March(ruler.id(), ref), now) }.getOrNull() ?: return@ask
+            // Back at the map when the army arrives.
+            val arrives = out.city.march?.arriveMs ?: return@ask
+            if (arrives < out.ai!!.nextMs) store.commit(out.copy(ai = out.ai.copy(nextMs = arrives)))
+        }
+    }
+
+    /** The army of an AI has arrived at [time]: it attacks, or goes home if that would be foolish. */
+    private fun strike(store: WorldStore, owner: String, level: AiLevel, time: Long, next: Long) {
+        val opened = ask {
+            val me = store.account(owner)?.takeIf { it.ai != null && awake(store) } ?: return@ask null
+            val ready = me.copy(city = today(store, me.city.copy(raid = null, siege = null), time), ai = me.ai!!.copy(nextMs = next))
+            val goal = ready.city.march?.ref ?: return@ask null
+            runCatching { openSiege(store, ready, CityOrder.OpenSiege(ruler.id(), goal), time) }.getOrElse {
+                store.commit(ready.copy(city = ready.city.copy(march = ready.city.march?.turned(time))))
+                null
+            }
+        } ?: return
+        val siege = opened.city.siege ?: return
+        val battle = ruler.attack(siege.fort, siege.army, level)
+        val goes = battle.won || level == AiLevel.EASY
+        ask {
+            val me = store.account(owner)?.takeIf { it.city.siege?.id == siege.id } ?: return@ask
+            val now = maxOf(clock(), siege.startMs)
+            if (goes) settle(store, me, battle, now) else store.commit(me.copy(city = me.city.copy(siege = null, march = me.city.march?.turned(now))))
         }
     }
 
@@ -586,7 +817,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         CityView(
             store.id, now, m.startMs, CityRules.at(a.city, now), a.items, worldName = m.name, phase = m.phase, message = m.message,
             finale = m.finale, finaleCity = m.finaleCity, offers = market.waiting(store, a), trade = a.trades.firstOrNull(),
-            launch = launch(store, account.owner),
+            launch = launch(store, account.owner), incoming = incoming(store, account.owner, now),
         )
     }
 
@@ -695,7 +926,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         val away = now - store.meta.endedMs
         for (some in store.all.toList().chunked(100)) store.commit(some.map { a ->
             val c = a.city
-            a.copy(city = c.copy(updatedMs = maxOf(now, c.updatedMs), raid = null, siege = null, shieldMs = if (c.shieldMs == 0L) 0L else c.shieldMs + away, jobs = c.jobs.map { it.copy(startMs = it.startMs + away, endsMs = it.endsMs + away) },
+            a.copy(city = MarchRules.home(c).copy(updatedMs = maxOf(now, c.updatedMs), raid = null, siege = null, shieldMs = if (c.shieldMs == 0L) 0L else c.shieldMs + away, jobs = c.jobs.map { it.copy(startMs = it.startMs + away, endsMs = it.endsMs + away) },
                 work = c.work?.let { it.copy(startMs = it.startMs + away, endsMs = it.endsMs + away) }))
         })
         // An Ark that has already left would end the season again at once.
@@ -727,7 +958,7 @@ class WorldService internal constructor(private val directory: Path?, private va
         val from = archive().resolve(key)
         if (!Files.isDirectory(from)) throw Refusal("Unknown archive")
         Files.move(from, folder(id), StandardCopyOption.ATOMIC_MOVE)
-        stores[id] = WorldStore(folder(id), id, clock())
+        stores[id] = WorldStore(folder(id), id, clock()).also(::settled)
         id
     }
 }

@@ -98,6 +98,7 @@ class ItemServerTest {
         give("bob", "ruby", "scale")
         val ruby = look("bob").items.first { it.kind == "ruby" }
         val ref = worlds.targets("ann", "1").targets.single().ref
+        clock = send("ann", CityOrder.March("march-0001", ref)).city!!.march!!.arriveMs
         val siege = send("ann", CityOrder.OpenSiege("siege-0001", ref)).city!!.siege!!
         val battle = SiegeBattle(siege.fort, siege.army)
         for (k in battle.kinds) while (battle.left(k) > 0) battle.act(SiegeAction.March(k, 0))

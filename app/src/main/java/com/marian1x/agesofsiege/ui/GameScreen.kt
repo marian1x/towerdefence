@@ -177,7 +177,7 @@ private fun Scenes(c: GameController) {
                         Hud(c)
                     }
                 }
-                Screen.WORLD -> WorldMapScreen(c)
+                Screen.WORLD -> if (c.city != null) OnlineMapScreen(c) else WorldMapScreen(c)
                 Screen.MENU -> MainMenu(c)
                 Screen.CAMPAIGN -> CampaignMapScreen(c)
             }
@@ -632,6 +632,9 @@ private fun Hud(c: GameController) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         NavButton("TREASURY", icon = GameIcon.GEM) { c.openTreasury() }
                         if (city.city?.rules?.market == true) NavButton(if (city.offers > 0) "MARKET (${city.offers})" else "MARKET", icon = GameIcon.CROWN, highlight = city.offers > 0) { c.openMarket() }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        NavButton("MAP", icon = GameIcon.COMPASS, highlight = city.incoming.isNotEmpty()) { c.openRealm() }
                         if (city.city?.rules?.sieges == true) NavButton("ATTACK", icon = GameIcon.SWORDS) { c.openSieges() }
                     }
                 }

@@ -6,6 +6,7 @@ import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.SeasonFinale
 import com.marian1x.agesofsiege.core.Stall
 import com.marian1x.agesofsiege.core.Trade
+import com.marian1x.agesofsiege.core.WildState
 import com.marian1x.agesofsiege.core.WorldPhase
 import com.marian1x.agesofsiege.core.WorldRules
 import kotlinx.serialization.Serializable
@@ -42,6 +43,8 @@ internal data class Account(
     val stalls: List<Stall> = emptyList(),
     val bids: List<Bid> = emptyList(),
     val trades: List<Trade> = emptyList(),
+    /** Where the city stands: province * [com.marian1x.agesofsiege.core.RealmMap.PLOTS] + place, -1 = nowhere yet. */
+    val plot: Int = -1,
 )
 
 /** What makes a world different from the others. Changed by the server's keeper only. */
@@ -62,6 +65,8 @@ internal data class WorldMeta(
     val finale: SeasonFinale? = null,
     /** The winner's city as it stood on the last day. */
     val finaleCity: CityState? = null,
+    /** Camps and ruins that were taken, by [com.marian1x.agesofsiege.core.Wilds.ref]. */
+    val wilds: Map<String, WildState> = emptyMap(),
 )
 
 /**

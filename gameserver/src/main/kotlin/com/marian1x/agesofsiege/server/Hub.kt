@@ -19,6 +19,7 @@ import com.marian1x.agesofsiege.core.GameWelcome
 import com.marian1x.agesofsiege.core.Levels
 import com.marian1x.agesofsiege.core.Lockstep
 import com.marian1x.agesofsiege.core.MatchRules
+import com.marian1x.agesofsiege.core.MapRead
 import com.marian1x.agesofsiege.core.MarketRead
 import com.marian1x.agesofsiege.core.NetMsg
 import com.marian1x.agesofsiege.core.NoticeRead
@@ -170,6 +171,7 @@ class Hub(
                 world?.request(s.owner ?: return, s.name, msg.worldId, msg, client::send)
             }
             is TargetsRead -> world?.targets(s.owner ?: return, msg.worldId, client::send)
+            is MapRead -> world?.map(s.owner ?: return, msg.worldId, msg.province, client::send)
             is MarketRead -> world?.market(s.owner ?: return, msg.worldId, client::send)
             is SeasonRead -> world?.season(s.owner ?: return, msg.worldId, client::send)
             is WorldsRead -> world?.list(s.owner ?: return, client::send)

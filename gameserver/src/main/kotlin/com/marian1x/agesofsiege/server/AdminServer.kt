@@ -326,7 +326,7 @@ class AdminServer internal constructor(
             put("days", each(metrics.days(60)) { (day, d) ->
                 put("day", day); put("players", d.players); put("newPlayers", d.newPlayers); put("sessions", d.sessions); put("playMs", d.playMs)
                 put("raids", d.raids); put("raidsWon", d.raidsWon); put("coopBattles", d.coopBattles); put("peak", d.peak)
-                put("sieges", d.sieges); put("siegesWon", d.siegesWon)
+                put("sieges", d.sieges); put("siegesWon", d.siegesWon); put("camps", d.camps); put("campsWon", d.campsWon)
                 put("hunts", d.hunts); put("finds", d.finds); put("forged", d.forged); put("broken", d.broken)
                 put("trades", d.trades); put("tradeCoins", d.tradeCoins); put("tradeFees", d.tradeFees)
             })
@@ -381,10 +381,10 @@ class AdminServer internal constructor(
                 put("id", p?.id ?: a.owner.takeIf { a.ai != null }); put("ai", a.ai?.level?.name); put("name", p?.shownName ?: a.name); put("hidden", a.hidden); put("suspicious", a.suspicious)
                 put("keep", c.keepLevel); put("era", c.era.label); put("wave", c.wave); put("coins", c.coins)
                 put("works", c.works); put("ark", c.ark); put("progress", SeasonRules.progress(c))
-                put("buildings", c.structures.count { it.defId != "wall" }); put("soldiers", c.troops.size)
+                put("buildings", c.structures.count { it.defId != "wall" }); put("soldiers", c.troops.size + (c.march?.troops?.size ?: 0))
                 put("raidsWon", c.heroRaidsWon()); put("raidsLost", c.deeds.raidsLost); put("kills", c.deeds.kills)
                 put("daysActive", c.deeds.daysActive); put("joinedMs", c.deeds.joinedMs)
-                put("strength", SiegeRules.strength(c)); put("siegesWon", c.deeds.siegesWon); put("siegesLost", c.deeds.siegesLost)
+                put("strength", SiegeRules.strength(c)); put("marchTo", c.march?.takeIf { !it.returning }?.name); put("siegesWon", c.deeds.siegesWon); put("siegesLost", c.deeds.siegesLost)
                 put("defended", c.deeds.defended); put("sacked", c.deeds.sacked); put("shieldMs", c.shieldMs)
                 put("lastSeen", p?.lastSeen); put("banned", p?.ban?.active(now()) == true); put("online", p?.id in online)
             })
@@ -468,6 +468,9 @@ class AdminServer internal constructor(
                 put("storage", CityRules.storage(c)); put("income", json.encodeToJsonElement(CityRules.perHour(c)))
                 put("raidSince", c.raid?.startMs); put("deeds", json.encodeToJsonElement(c.deeds))
                 put("siegeSince", c.siege?.startMs); put("siegeOf", c.siege?.name); put("shieldMs", c.shieldMs); put("strength", SiegeRules.strength(c))
+                c.march?.let { m ->
+                    put("marchTo", m.name); put("marchSoldiers", m.troops.size); put("marchArrives", m.arriveMs); put("marchHome", m.homeMs)
+                }
                 put("ai", a.ai?.level?.name); put("nextVisit", a.ai?.nextMs)
                 put("sieges", each(c.log.take(20)) { e ->
                     put("ms", e.ms); put("name", e.name); put("attack", e.attack); put("won", e.won); put("damage", e.damage); put("ai", e.ai); put("broken", e.broken)
@@ -594,6 +597,11 @@ class AdminServer internal constructor(
             "city/endsiege" -> changeCity(r, "endsiege", "called off the siege of", calm = false) {
                 if (it.city.siege == null) throw Refusal("There is no siege")
                 it.copy(city = it.city.copy(siege = null))
+            }
+            "city/marchhome" -> changeCity(r, "march", "brought home the army of", calm = false) {
+                if (it.city.march == null) throw Refusal("The army is at home")
+                if (it.city.siege != null) throw Refusal("Call off the siege first")
+                it.copy(city = com.marian1x.agesofsiege.core.MarchRules.home(it.city))
             }
             "city/shield" -> {
                 val hours = r.int("hours")?.takeIf { it in 0..24 * 90 } ?: throw Refusal("Use 0 to 2160 hours")

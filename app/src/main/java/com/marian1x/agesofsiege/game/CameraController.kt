@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import com.marian1x.agesofsiege.core.BaseGame
-import com.marian1x.agesofsiege.core.Campaign
 import com.marian1x.agesofsiege.engine.Renderer3D
 import kotlin.math.abs
 import kotlin.math.cos
@@ -182,7 +181,7 @@ internal class CameraController(private val r3d: Renderer3D) {
             return
         }
         if (battle != null && battle.intro > 0f && screen == Screen.GAME) return
-        if (screen == Screen.CAMPAIGN && r3d.showingRealm) stepRealmFly(dt) else flyDuration = 0f
+        if ((screen == Screen.CAMPAIGN || screen == Screen.WORLD) && r3d.showingRealm) stepRealmFly(dt) else flyDuration = 0f
 
         if (eraPulse > 0f && screen == Screen.GAME && !r3d.showingRealm) {
             eraPulse = (eraPulse - dt).coerceAtLeast(0f)
@@ -210,7 +209,8 @@ internal class CameraController(private val r3d: Renderer3D) {
         zoomTo = if (up) MAX_ZOOM else RealmView.MIN_DIST
     }
 
-    fun syncView(screen: Screen, campaign: Campaign, realmSel: Pair<Int, Int>?) {
+    /** [home] is the cell of the player's own city on the realm map. */
+    fun syncView(screen: Screen, home: Pair<Int, Int>?, realmSel: Pair<Int, Int>?) {
         if (screen != Screen.MENU) leaveMenu()
         val wantRealm = screen == Screen.WORLD || screen == Screen.CAMPAIGN
         if (wantRealm == r3d.showingRealm) return
@@ -227,9 +227,9 @@ internal class CameraController(private val r3d: Renderer3D) {
         eraPulse = 0f
         val to = if (wantRealm) realmRig else baseRig
         if (wantRealm) {
-            if (screen == Screen.WORLD && (to.x == 0f && to.z == 0f || realmSel == null)) {
-                to.x = RealmView.cellCenter(campaign.world.home.first) + 4f
-                to.z = RealmView.cellCenter(campaign.world.home.second)
+            if (home != null && screen == Screen.WORLD && (to.x == 0f && to.z == 0f || realmSel == null)) {
+                to.x = RealmView.cellCenter(home.first) + 4f
+                to.z = RealmView.cellCenter(home.second)
             }
             r3d.camDistance = 14f
             zoomTo = to.dist.coerceIn(30f, RealmView.MAX_DIST)
@@ -262,7 +262,7 @@ internal class CameraController(private val r3d: Renderer3D) {
     fun onZoom(
         factor: Float,
         screen: Screen,
-        campaign: Campaign,
+        home: Pair<Int, Int>?,
         onOpenBase: () -> Unit,
     ) {
         zoomTo = null
@@ -270,8 +270,8 @@ internal class CameraController(private val r3d: Renderer3D) {
         val want = r3d.camDistance / factor
         if (r3d.showingRealm) {
             r3d.camDistance = want.coerceIn(RealmView.MIN_DIST, RealmView.MAX_DIST)
-            val hx = RealmView.cellCenter(campaign.world.home.first) - r3d.camTargetX
-            val hz = RealmView.cellCenter(campaign.world.home.second) - r3d.camTargetZ
+            val hx = if (home == null) 99f else RealmView.cellCenter(home.first) - r3d.camTargetX
+            val hz = if (home == null) 99f else RealmView.cellCenter(home.second) - r3d.camTargetZ
             val overHome = hx * hx + hz * hz < 36f && screen == Screen.WORLD
             zoomOverscroll = if (want < RealmView.MIN_DIST && overHome) zoomOverscroll + (RealmView.MIN_DIST - want) else 0f
             if (zoomOverscroll > 2.5f) onOpenBase()

@@ -138,6 +138,7 @@ class PartySession(private val c: GameController, private val context: Context, 
             is CityView -> c.city?.onView(msg)
             is WorldsList -> c.city?.onWorlds(msg)
             is TargetsList -> c.city?.onTargets(msg)
+            is com.marian1x.agesofsiege.core.MapView -> c.city?.onMap(msg)
             is MarketView -> c.city?.onMarket(msg)
             is SeasonView -> c.city?.onSeason(msg)
             is Notices -> c.lettersArrived(msg.list)

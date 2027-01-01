@@ -729,9 +729,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         cover(Curtain(curtainId++, title, subtitle, accent), hold, action)
 
     /** Clouds drift over the screen, [action] changes the scene behind them, and they part again. */
-    private fun withClouds(action: () -> Unit) {
+    private fun withClouds(hold: Boolean = false, action: () -> Unit) {
         // A second tap while the clouds are still moving changes nothing.
-        if (hud.curtain == null) cover(Curtain(curtainId++, "", "", 0xFFFFFFFF, CurtainStyle.CLOUDS), false, action)
+        if (hud.curtain == null) cover(Curtain(curtainId++, "", "", 0xFFFFFFFF, CurtainStyle.CLOUDS), hold, action)
     }
 
     private fun cover(curtain: Curtain, hold: Boolean, action: () -> Unit) {
@@ -1333,7 +1333,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun leaveCity() {
-        if (showingCity) withClouds(::leaveCityNow) else leaveCityNow()
+        if (showingCity) withClouds(action = ::leaveCityNow) else leaveCityNow()
     }
 
     private fun leaveCityNow() {
@@ -1486,10 +1486,44 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.overlay = Overlay.CITY_SIEGES
     }
 
-    fun attackCity(ref: String, revenge: Boolean) {
-        if (hud.curtain != null || city == null) return
-        withCurtain("The army marches", "To the walls of another ruler", 0xFFFFA18F, hold = true) {
-            val r = city?.openSiege(ref, revenge)
+    /** The whole army leaves for another city, a camp or a ruin. */
+    fun sendArmy(ref: String, revenge: Boolean = false) {
+        val r = city?.sendArmy(ref, revenge) ?: return
+        if (r is CommandResult.Rejected) cityRefused(r.reason) else hud.overlay = Overlay.NONE
+    }
+
+    fun recallArmy() {
+        val r = city?.recall() ?: return
+        if (r is CommandResult.Rejected) cityRefused(r.reason) else audio.play("march", 0.6f)
+    }
+
+    internal fun armyLeft(march: com.marian1x.agesofsiege.core.CityMarch) {
+        audio.play("march", 0.8f, minGapMs = 0)
+        toast("Your army is on its way to ${march.name}", 0xFF7CFC9A)
+    }
+
+    internal fun armyArrived(march: com.marian1x.agesofsiege.core.CityMarch) {
+        audio.play("warhorn", 0.6f, minGapMs = 0)
+        toast("Your army stands before ${march.name} and waits for your order", 0xFFFFD34D)
+    }
+
+    internal fun armyHome() {
+        audio.play("bong", 0.4f)
+        toast("Your army is home again", 0xFF7CFC9A)
+    }
+
+    internal fun armyApproaches(army: com.marian1x.agesofsiege.core.Incoming, now: Long) {
+        audio.play("warhorn", 0.8f, minGapMs = 0)
+        val s = ((army.arriveMs - now) / 1000).coerceAtLeast(0)
+        toast("${army.name} marches on your city: ${if (s >= 60) "${s / 60}m ${s % 60}s" else "${s}s"}", 0xFFFF8A7A)
+    }
+
+    /** The army has arrived and is led against the walls. */
+    fun leadAttack() {
+        val goal = city?.city?.march ?: return
+        if (hud.curtain != null) return
+        withCurtain("To the walls!", goal.name, 0xFFFFA18F, hold = true) {
+            val r = city?.openSiege()
             if (r !is CommandResult.Ok) releaseCurtain()
             if (r is CommandResult.Rejected) cityRefused(r.reason)
         }
@@ -1931,7 +1965,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             leaveBattle()
             return
         }
-        withClouds(::leaveMatchNow)
+        withClouds(action = ::leaveMatchNow)
     }
 
     private fun leaveMatchNow() {
@@ -2162,7 +2196,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         hud.mode = InputMode.Normal
         hud.buildPreview = null
         hud.screen = Screen.GAME
-        cam.syncView(Screen.GAME, campaign, null)
+        cam.syncView(Screen.GAME, null, null)
         syncOverlays(0f, 0f)
         hud.toasts.clear()
         buildWorld()
@@ -2772,7 +2806,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val living = simulating || (city?.calm == true && hud.screen == Screen.GAME)
         val simDt = if (!living) 0f else dt * timeScale
         conductMusic(dt)
-        cam.syncView(hud.screen, campaign, hud.realmSel)
+        cam.syncView(hud.screen, realmHome, hud.realmSel)
         if (hud.screen == Screen.GAME) {
             weather(dt)
             keepDamage(simDt)
@@ -2784,7 +2818,12 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         cam.update(hud.screen, b, game, dt)
 
         if (r3d.showingRealm) {
-            if (hud.screen == Screen.CAMPAIGN) realm.update(mapCampaign, dt, null) else realm.update(campaign, dt, hud.realmSel)
+            val play = city
+            val land = play?.land
+            val map = play?.map
+            if (hud.screen == Screen.CAMPAIGN) realm.update(mapCampaign, dt, null)
+            else if (play == null) realm.update(campaign, dt, hud.realmSel)
+            else if (land != null && map != null) realm.updateOnline(land, map, play.clockMs, dt, hud.realmSel)
         }
         villagers.update(game, if (b != null) 0f else simDt)
         chimneySmoke(simDt)
@@ -4377,8 +4416,17 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             h = realm.heightAt(q[0], q[2])
         }
         val hit = p ?: return
-        val cell = realm.cellAt(hit[0], hit[2])
+        val play = city
+        val cell = if (play == null) realm.cellAt(hit[0], hit[2]) else {
+            // On the online map only cities, camps and ruins matter: the nearest one under the finger.
+            val w = com.marian1x.agesofsiege.core.World.W
+            val places = play.map?.cities.orEmpty().mapNotNull { play.land?.plots?.getOrNull(it.plot) } + play.map?.wilds.orEmpty().map { it.cell }
+            places.map { it % w to it / w }
+                .map { it to hypot(RealmView.cellCenter(it.first) - hit[0], RealmView.cellCenter(it.second) - hit[2]) }
+                .filter { it.second < 3.2f }.minByOrNull { it.second }?.first
+        }
         hud.realmSel = if (cell == hud.realmSel) null else cell
+        if (play != null && hud.realmSel != null) audio.play("toggle", 0.4f)
     }
 
     private data class TapCandidate(val id: Int, val hit: Float, val distance: Float)
@@ -4482,10 +4530,62 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     /** Rise from the base to the 3D realm. */
     fun openRealm() {
-        if (city != null || hud.curtain != null) return
+        if (hud.curtain != null) return
+        val play = city
+        if (play != null) return openOnlineMap(play)
         hud.overlay = Overlay.NONE
         cam.depart(up = true)
         withClouds { hud.screen = Screen.WORLD }
+    }
+
+    /** Rise over the online world. The clouds part when the server has shown it. */
+    private fun openOnlineMap(play: CityPlay) {
+        if (!play.calm || play.waiting || !showingCity) return
+        hud.overlay = Overlay.NONE
+        hud.selected = null
+        hud.mode = InputMode.Normal
+        hud.realmSel = null
+        play.showProvince(-1)
+        cam.depart(up = true)
+        mapFresh = true
+        withClouds(hold = true) {
+            hud.screen = Screen.WORLD
+            if (!mapFresh) releaseCurtain()
+        }
+    }
+
+    /** Moves the map camera to an army on the road. */
+    fun lookAtArmy(id: String) {
+        val a = realm.marchAnchor(id) ?: return
+        cam.flyRealmTo(a[0], a[2], delay = 0.01f, seconds = 0.6f)
+    }
+
+    /** The map was asked for and isn't here yet. */
+    private var mapFresh = false
+
+    internal fun mapShown(moved: Boolean) {
+        val away = city?.homeCell == null
+        if (mapFresh) {
+            mapFresh = false
+            if (hud.screen == Screen.WORLD) releaseCurtain()
+        }
+        if (moved && hud.screen == Screen.WORLD) {
+            hud.realmSel = null
+            // Another province is entered in its middle, one's own at the city.
+            val w = com.marian1x.agesofsiege.core.World
+            val (x, y) = city?.homeCell ?: (w.W / 2 to w.H / 2)
+            cam.focusRealmCell(x, y)
+            if (away) cam.zoomTo = 46f
+        }
+    }
+
+    fun showProvince(n: Int) {
+        val play = city ?: return
+        if (n == play.map?.province) return
+        withClouds(hold = true) {
+            mapFresh = true
+            play.showProvince(n)
+        }
     }
 
     /** Drop back down into the base. */
@@ -4501,7 +4601,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** Moves the realm camera to a cell (e.g. a report or a landmark). */
     fun focusRealmCell(x: Int, y: Int) = cam.focusRealmCell(x, y)
 
-    fun onZoom(factor: Float) = cam.onZoom(factor, hud.screen, campaign, ::openBase)
+    fun onZoom(factor: Float) = cam.onZoom(factor, hud.screen, realmHome, ::openBase)
+
+    /** Cell of the player's city on the map that is shown, or null if it lies in another province. */
+    private val realmHome: Pair<Int, Int>? get() = city.let { if (it == null) campaign.world.home else it.homeCell }
 
     /** Rotates the map around the camera target using screen-space angles. */
     fun onRotate(clockwiseDegrees: Float) = cam.onRotate(clockwiseDegrees)

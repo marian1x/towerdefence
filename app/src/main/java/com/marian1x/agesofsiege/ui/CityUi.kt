@@ -205,6 +205,7 @@ internal fun CityStatus(c: GameController, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(5.dp))
             GameText(if (finds.size == 1) "Something glitters on the battlefield" else "${finds.size} finds on the battlefield", color = Color.White, fontSize = 11.sp)
         }
+        ArmyChips(c, play)
         if (play.shieldLeft > 0) Row(
             Modifier.tray(PanelCardBg, 9.dp, rim = Color(0xFF7ED8FF)).padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         ) {

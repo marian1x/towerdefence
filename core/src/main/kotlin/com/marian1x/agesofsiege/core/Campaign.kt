@@ -156,6 +156,7 @@ class Campaign(val seed: Long, settings: CampaignSettings, initialGalaxy: Int = 
         evolution = EvolutionState(era = city.era, keepLevel = city.keepLevel, arkStage = city.ark)
         base.sync(city.toSave(), announce)
         applyModifiers()
+        base.addAwayTroops(city.march?.troops.orEmpty())
         base.applyEvolution(city.era, SeasonRules.strength(city))
         base.upgradeKeep(city.keepLevel, ItemRules.keepHealth(city.keepGem))
         base.equip(city)

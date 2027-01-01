@@ -17,12 +17,17 @@ import com.marian1x.agesofsiege.core.CityView
 import com.marian1x.agesofsiege.core.Command
 import com.marian1x.agesofsiege.core.CommandResult
 import com.marian1x.agesofsiege.core.Forged
+import com.marian1x.agesofsiege.core.Incoming
 import com.marian1x.agesofsiege.core.Item
 import com.marian1x.agesofsiege.core.ItemPlace
 import com.marian1x.agesofsiege.core.ItemRules
+import com.marian1x.agesofsiege.core.MapRead
+import com.marian1x.agesofsiege.core.MapView
+import com.marian1x.agesofsiege.core.MarchRules
 import com.marian1x.agesofsiege.core.MarketRead
 import com.marian1x.agesofsiege.core.MarketRules
 import com.marian1x.agesofsiege.core.MarketView
+import com.marian1x.agesofsiege.core.Province
 import com.marian1x.agesofsiege.core.RulerLine
 import com.marian1x.agesofsiege.core.SeasonRead
 import com.marian1x.agesofsiege.core.SeasonView
@@ -105,6 +110,20 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     /** Whom this ruler could attack, or null until the server has told. */
     var targets by mutableStateOf<TargetsList?>(null)
         private set
+    /** The part of the world on the map, or null until the server has shown it. */
+    var map by mutableStateOf<MapView?>(null)
+        private set
+    /** The land of [map]. */
+    var land: Province? = null
+        private set
+    private var mapWanted = -1
+    private var mapAskedMs = 0L
+    /** Armies on their way to this city. */
+    var incoming by mutableStateOf<List<Incoming>>(emptyList())
+        private set
+    private var warned = emptySet<Long>()
+    /** The army whose arrival the player knows about. */
+    private var arrivalTold: String? = null
     /** The result of the last siege to show. */
     var siegeReport by mutableStateOf<SiegeEntry?>(null)
         private set
@@ -126,6 +145,8 @@ class CityPlay(private val c: GameController, private val session: PartySession)
     val online get() = session.online
     val status get() = session.status
     val calm get() = city != null && raid == null && siege == null
+    /** Server clock of this very moment, for things that move on the map. */
+    val clockMs: Long get() = SystemClock.elapsedRealtime() + clockOffset
     val shieldLeft: Long get() = ((city?.shieldMs ?: 0L) - nowMs).coerceAtLeast(0L)
 
     private val pending = LinkedHashMap<String, CityOrder>()
@@ -202,6 +223,10 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         launch = null
         raid = null
         report = null
+        map = null
+        land = null
+        mapWanted = -1
+        incoming = emptyList()
         dropSiege()
         waiting = false
         pending.clear()
@@ -247,8 +272,8 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         worldName = view.worldName
         message = view.message
         locked = view.phase == WorldPhase.LOCKED
-        if (order is CityOrder.StartRaid || order is CityOrder.EndRaid || order is CityOrder.OpenSiege || order is CityOrder.EndSiege) waiting = false
-        if (order is CityOrder.OpenSiege && view.error != null) refreshTargets()
+        if (order is CityOrder.StartRaid || order is CityOrder.EndRaid || order is CityOrder.OpenSiege || order is CityOrder.EndSiege || order is CityOrder.March) waiting = false
+        if (order is CityOrder.March && view.error != null) refreshTargets()
         if (order?.aboutItems == true || order?.aboutMarket == true) forging = false
         // Somebody bought or answered something, or our own order is done: the open market is out of date.
         if (market != null && (order == null || order.aboutMarket)) refreshMarket()
@@ -276,6 +301,12 @@ class CityPlay(private val c: GameController, private val session: PartySession)
             siegeReport = fought
         }
         city = shown
+        incoming = view.incoming
+        val new = view.incoming.filter { it.arriveMs !in warned }
+        if (new.isNotEmpty()) c.armyApproaches(new.first(), view.nowMs)
+        warned = view.incoming.mapTo(HashSet()) { it.arriveMs }
+        if (order is CityOrder.March && view.error == null) shown.march?.let(c::armyLeft)
+        if (order is CityOrder.March || order is CityOrder.Recall || order == null) readMap()
         items = view.items
         offers = view.offers
         val rival = view.launch
@@ -349,8 +380,60 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         }
         val after = CityRules.at(before, nowMs)
         city = after
-        if (after.jobs != before.jobs || after.work != before.work) c.showCity(after, announce = true)
+        val home = before.march != null && after.march == null
+        if (after.jobs != before.jobs || after.work != before.work || home) c.showCity(after, announce = true)
+        val march = after.march
+        if (home) c.armyHome() else if (march != null && march.arrived(nowMs) && arrivalTold != march.id) {
+            arrivalTold = march.id
+            c.armyArrived(march)
+        }
+        if (incoming.any { nowMs > it.arriveMs + MarchRules.WAIT_MS }) incoming = incoming.filter { nowMs <= it.arriveMs + MarchRules.WAIT_MS }
+        if (c.hud.screen == Screen.WORLD && elapsed - mapAskedMs > 4_000) readMap()
     }
+
+    // ------------------------------------------------------------ the map
+
+    /** Shows [province] on the map; -1 = the one with this city. */
+    fun showProvince(province: Int) {
+        mapWanted = province
+        mapAskedMs = 0L
+        readMap(always = true)
+    }
+
+    private fun readMap(always: Boolean = false) {
+        val world = worldId ?: return
+        if (!session.online || (!always && c.hud.screen != Screen.WORLD)) return
+        mapAskedMs = SystemClock.elapsedRealtime()
+        session.sendCity(MapRead(world, mapWanted))
+    }
+
+    fun onMap(view: MapView) {
+        if (over || view.worldId != worldId || (mapWanted >= 0 && view.province != mapWanted)) return
+        // Without a seed the server had nothing to show.
+        if (view.seed == 0L) return c.releaseCurtain()
+        val moved = land?.seed != view.seed
+        if (moved) land = Province(view.seed)
+        map = view
+        c.mapShown(moved)
+    }
+
+    /** Cell of this city on the map, or null while another province is shown. */
+    val homeCell: Pair<Int, Int>?
+        get() = map?.cities?.firstOrNull { it.me }?.let { land?.plots?.getOrNull(it.plot) }?.let { it % com.marian1x.agesofsiege.core.World.W to it / com.marian1x.agesofsiege.core.World.W }
+
+    /** The whole army leaves for [ref]: a city, a camp or a ruin. */
+    fun sendArmy(ref: String, revenge: Boolean): CommandResult {
+        val now = city ?: return CommandResult.Rejected("The city isn't here yet")
+        busy()?.let { return CommandResult.Rejected(it) }
+        if (now.march != null) return CommandResult.Rejected("Your army is already on the road")
+        if (pending.isNotEmpty()) return CommandResult.Rejected("One moment, please")
+        waiting = true
+        send(CityOrder.March(newId(), ref, revenge))
+        return CommandResult.Ok
+    }
+
+    fun recall(): CommandResult =
+        order(CityOrder.Recall(city?.march?.id ?: return CommandResult.Rejected("The army is at home")))
 
     /** An order for the calm city: checked and shown at once, confirmed by the server a moment later. */
     fun order(order: CityOrder): CommandResult {
@@ -476,13 +559,15 @@ class CityPlay(private val c: GameController, private val session: PartySession)
         if (list.worldId == worldId) targets = list
     }
 
-    /** Asks the server for a look at another city. Nothing counts before the first soldier marches. */
-    fun openSiege(ref: String, revenge: Boolean): CommandResult {
+    /** The army has arrived: asks the server for a look at the place. Nothing counts before the first soldier marches. */
+    fun openSiege(): CommandResult {
+        val army = city?.march
         if (city == null || !session.online) return CommandResult.Rejected("No connection to the online world")
+        if (army == null || !army.arrived(nowMs)) return CommandResult.Rejected("Your army isn't there yet")
         if (!calm || waiting || pending.isNotEmpty()) return CommandResult.Rejected("One moment, please")
         if (locked) return CommandResult.Rejected(message.ifBlank { "$worldName is being looked after. Please come back a little later." })
         waiting = true
-        send(CityOrder.OpenSiege(newId(), ref, revenge))
+        send(CityOrder.OpenSiege(newId(), army.ref, army.revenge))
         return CommandResult.Ok
     }
 

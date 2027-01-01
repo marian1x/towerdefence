@@ -50,6 +50,14 @@ class SiegeServerTest {
     private fun city(name: String) = worlds.answer(name, name, null, "1").city!!
     private fun target(from: String, name: String) = worlds.targets(from, "1").targets.first { it.name == name }
 
+    /** The army marches and is led against the walls as soon as it is there. */
+    private fun besiege(name: String, id: String, ref: String, revenge: Boolean = false): CityView {
+        val left = send(name, CityOrder.March("march-$id", ref, revenge))
+        if (left.error != null) return left
+        clock = left.city!!.march!!.arriveMs
+        return send(name, CityOrder.OpenSiege(id, ref, revenge))
+    }
+
     /** Everybody marches at once; returns the battle as the phone saw it. */
     private fun fight(name: String, id: String): Pair<SiegeBattle, CityView> {
         val siege = city(name).siege!!
@@ -71,13 +79,16 @@ class SiegeServerTest {
         assertTrue("nobody learns who is behind a city", "bob" !in ref)
         assertEquals("you can't attack yourself", setOf("bob", "eve"), worlds.targets("ann", "1").targets.mapTo(HashSet()) { it.name })
 
-        assertNotNull(send("ann", CityOrder.OpenSiege("siege-0001", "nobody")).error)
-        val view = send("ann", CityOrder.OpenSiege("siege-0001", ref))
+        assertNotNull(besiege("ann", "siege-0001", "nobody").error)
+        assertNotNull("the army has to walk there", send("ann", CityOrder.OpenSiege("siege-0001", ref)).error)
+        pushed.clear()
+        val view = besiege("ann", "siege-0001", ref)
+        assertEquals("Bob sees them come", "ann", (pushed.first { it.first == "bob" }.second as CityView).incoming.single().name)
         assertNull(view.error)
         assertEquals("the store of the other city stays a secret", 0, view.city!!.siege!!.fort.resources.gold)
-        assertNotNull("one siege at a time", send("ann", CityOrder.OpenSiege("siege-0002", target("ann", "eve").ref)).error)
+        assertNotNull("one siege at a time", besiege("ann", "siege-0002", target("ann", "eve").ref).error)
         assertTrue("nobody else may attack Bob now", worlds.targets("eve", "1").targets.none { it.name == "bob" })
-        assertNotNull(send("eve", CityOrder.OpenSiege("siege-0003", ref)).error)
+        assertEquals("ann", worlds.map("eve", "1", -1).cities.first { it.ref == ref }.besieger)
 
         val before = city("bob")
         pushed.clear()
@@ -93,7 +104,12 @@ class SiegeServerTest {
 
         // The same request again, a siege that is over, and another try right away: nothing more to win.
         assertNotNull(send("ann", CityOrder.EndSiege("siege-0001", battle.moves, battle.game.tick)).error)
-        assertNotNull(send("ann", CityOrder.OpenSiege("siege-0004", ref)).error)
+        assertNotNull(send("ann", CityOrder.March("march-0004", ref)).error)
+        assertTrue("on the way home", city("ann").march!!.returning && city("ann").troops.isEmpty())
+        clock += 10 * 60_000
+        assertNull(city("ann").march)
+        assertEquals(10 - entry.soldiersLost, city("ann").troops.size)
+        assertNotNull("under a shield", send("ann", CityOrder.March("march-0005", ref)).error)
         assertEquals(entry, city("ann").log.single())
 
         // Everything is still there after a restart, and Bob strikes back although Ann is much stronger by now.
@@ -101,7 +117,7 @@ class SiegeServerTest {
         assertEquals(entry, city("ann").log.single())
         val told = city("bob").log.single()
         assertTrue(told.revenge)
-        assertNull(send("bob", CityOrder.OpenSiege("siege-0005", told.ref, revenge = true)).error)
+        assertNull(besiege("bob", "siege-0005", told.ref, revenge = true).error)
     }
 
     @Test
@@ -109,7 +125,7 @@ class SiegeServerTest {
         worlds.create("Aurora", 0, "", 100, WorldRules())
         ruler("ann", soldiers = 0)
         ruler("bob", towers = 8)
-        send("ann", CityOrder.OpenSiege("siege-0001", target("ann", "bob").ref))
+        besiege("ann", "siege-0001", target("ann", "bob").ref)
         send("ann", CityOrder.BeginSiege("siege-0001"))
         // Soldiers Ann doesn't have, sent within a moment.
         val moves = List(150) { com.marian1x.agesofsiege.core.SiegeMove(0, SiegeAction.March("knight", it % 3)) }
@@ -153,15 +169,99 @@ class SiegeServerTest {
         val all = worlds.ranking("1")
         assertTrue("somebody attacked somebody", all.any { a -> a.city.log.any { it.attack } })
         assertTrue(all.all { it.city.siege == null })
-        assertEquals("every attack is remembered on both sides", all.sumOf { a -> a.city.log.count { it.attack } }, all.sumOf { a -> a.city.log.count { !it.attack } })
+        assertEquals("every attack is remembered on both sides", all.sumOf { a -> a.city.log.count { it.attack && !com.marian1x.agesofsiege.core.Wilds.isWild(it.ref) } }, all.sumOf { a -> a.city.log.count { !it.attack } })
 
+        val camps = all.flatMap { a -> a.city.log.filter { it.attack && com.marian1x.agesofsiege.core.Wilds.isWild(it.ref) } }
+        println("AI rulers at camps: ${camps.count { it.won }} of ${camps.size} won, Keeps ${all.map { it.city.keepLevel }}, soldiers lost ${camps.sumOf { it.soldiersLost }}, damage ${camps.map { it.damage }}")
+        // A camp of one's own level is a fair fight for an army at home, one two levels higher is not.
+        val fallen = (-2..4).associateWith { d ->
+            val tries = all.filter { it.city.troops.size >= 5 && it.city.keepLevel + d >= 1 }.flatMap { a ->
+                (0 until 4).map { AiRuler(java.util.Random(it.toLong())).attack(com.marian1x.agesofsiege.core.Wilds.fort(com.marian1x.agesofsiege.core.PoiKind.CAMP, a.city.keepLevel + d, it * 77L), com.marian1x.agesofsiege.core.SiegeRules.army(a.city), AiLevel.NORMAL) }
+            }
+            if (tries.isEmpty()) return@associateWith null
+            println("camp at Keep ${if (d < 0) "" else "+"}$d: ${tries.count { it.won }} of ${tries.size} fall, soldiers lost ${tries.sumOf { it.army.troops.size - it.survivors().size }} of ${tries.sumOf { it.army.troops.size }}")
+            tries.count { it.won } * 100 / tries.size
+        }
+        fallen[0]?.let { assertTrue("camps of one's own level can be taken: $fallen", it >= 70) }
+        fallen[4]?.let { assertTrue("camps far above it can't: $fallen", it <= 30) }
         ruler("ann", towers = 12, soldiers = 20)
         val t = worlds.targets("ann", "1").targets.firstOrNull()
         if (t != null) {
-            assertNull(send("ann", CityOrder.OpenSiege("siege-0001", t.ref)).error)
+            assertNull(besiege("ann", "siege-0001", t.ref).error)
             assertNull(fight("ann", "siege-0001").second.error)
             assertTrue(city("ann").log.first().ai)
         }
         assertEquals("the season belongs to real players", "ann", worlds.finalePreview("1").heroes.single().name)
+    }
+
+    @Test
+    fun everybodySeesTheArmiesOnTheMap() {
+        worlds.create("Aurora", 0, "", 100, WorldRules())
+        ruler("ann", towers = 3)
+        ruler("bob", towers = 3, soldiers = 0)
+        ruler("eve")
+        val before = worlds.map("eve", "1", -1)
+        assertEquals(3, before.cities.size)
+        assertEquals("one city per place", 3, before.cities.map { it.plot }.toSet().size)
+        assertEquals("eve", before.cities.single { it.me }.name)
+        assertTrue("camps and ruins ${before.wilds.size}", before.wilds.size >= 5)
+        val ref = target("ann", "bob").ref
+        val march = send("ann", CityOrder.March("march-0001", ref)).city!!.march!!
+        assertEquals(10, march.troops.size)
+        val middle = (march.leftMs + march.arriveMs) / 2
+        clock = middle
+        val seen = worlds.map("eve", "1", -1).marches.single()
+        assertEquals("ann" to "bob", seen.name to seen.goal)
+        assertTrue(!seen.hostile && !seen.me)
+        assertEquals(0.5f, seen.place(clock)!!, 0.05f)
+        assertTrue(worlds.map("bob", "1", 0).marches.single().hostile)
+        assertNull("she calls them back", send("ann", CityOrder.Recall("march-0001")).error)
+        clock += 1000
+        assertTrue(worlds.map("bob", "1", 0).marches.single().let { !it.hostile && it.returning && it.place(clock)!! in 0.3f..0.5f })
+        assertTrue(worlds.answer("bob", "bob", null, "1").incoming.isEmpty())
+        clock = middle + (march.arriveMs - march.leftMs)
+        assertEquals(10, city("ann").troops.size)
+        assertTrue(worlds.map("eve", "1", -1).marches.isEmpty())
+
+        // An army without orders goes home by itself, also while the server is off.
+        send("ann", CityOrder.March("march-0002", ref))
+        clock += 3 * CityRules.HOUR_MS
+        worlds = WorldService(folder.root.toPath()) { clock }
+        assertEquals(10, city("ann").troops.size)
+        assertEquals("the map is the same after a restart", before.cities.map { it.ref to it.plot }.toSet(), worlds.map("eve", "1", -1).cities.map { it.ref to it.plot }.toSet())
+    }
+
+    @Test
+    fun aCampFallsAndFillsAgain() {
+        worlds.create("Aurora", 0, "", 100, WorldRules())
+        ruler("ann", towers = 5, soldiers = 20)
+        val camp = worlds.map("ann", "1", -1).wilds.minBy { it.level }
+        assertNull(besiege("ann", "siege-0001", camp.ref).error)
+        val (battle, end) = fight("ann", "siege-0001")
+        assertTrue("damage ${battle.damage} at level ${camp.level}", battle.won)
+        val entry = end.city!!.log.single()
+        assertTrue(entry.coins == camp.coins && entry.loot.gold in 1..camp.loot.gold)
+        assertEquals(1, end.city!!.deeds.camps)
+        assertTrue(worlds.map("ann", "1", -1).wilds.first { it.ref == camp.ref }.backMs > clock)
+        clock += 10 * 60_000
+        assertNotNull("nobody is there", send("ann", CityOrder.March("march-0009", camp.ref)).error)
+        clock += 13 * CityRules.HOUR_MS
+        assertEquals(0L, worlds.map("ann", "1", -1).wilds.first { it.ref == camp.ref }.backMs)
+        assertNull(send("ann", CityOrder.March("march-0010", camp.ref)).error)
+    }
+
+    @Test
+    fun aNeighbourProvinceIsReachedThroughTheGates() {
+        worlds.create("Aurora", 0, "", 100, WorldRules())
+        for (i in 1..20) ruler("ruler$i", towers = 3)
+        assertEquals(2, worlds.map("ruler1", "1", -1).provinces)
+        val far = worlds.map("ruler1", "1", 1).cities.first()
+        val m = send("ruler1", CityOrder.March("march-0001", far.ref)).city!!.march!!
+        clock = m.leftMs + 1000
+        assertEquals(1, worlds.map("ruler2", "1", 0).marches.count { it.place(clock) != null })
+        assertEquals(0, worlds.map("ruler2", "1", 1).marches.count { it.place(clock) != null })
+        clock = m.arriveMs + 1000
+        assertEquals(0, worlds.map("ruler2", "1", 0).marches.count { it.place(clock) != null })
+        assertEquals(1f, worlds.map("ruler2", "1", 1).marches.single().place(clock)!!, 0f)
     }
 }

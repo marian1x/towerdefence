@@ -101,6 +101,8 @@ data class CityState(
     /** When the world opened, for the weekly events; 0 = unknown. */
     val worldMs: Long = 0,
     val fest: EventScore = EventScore(),
+    /** The army, while it is not at home, see [MarchRules]. */
+    val march: CityMarch? = null,
 ) {
     /** The event that is on at the moment. */
     val event: EventKind? get() = EventRules.at(this, updatedMs)
@@ -152,7 +154,14 @@ sealed class CityOrder {
     data class StartRaid(val raidId: String, val hunt: Boolean = false) : CityOrder()
     @Serializable @SerialName("raidEnd")
     data class EndRaid(val raidId: String, val commands: List<RaidCommand>, val retreat: Boolean = false) : CityOrder()
+    /** The whole army leaves for another city, a camp or a ruin. */
+    @Serializable @SerialName("march")
+    data class March(val marchId: String, val ref: String, val revenge: Boolean = false) : CityOrder()
+    /** The army turns around. */
+    @Serializable @SerialName("recall")
+    data class Recall(val marchId: String) : CityOrder()
     // Sieges concern two cities, so only the server can carry these out.
+    /** The army has arrived and is led against the walls. */
     @Serializable @SerialName("siege")
     data class OpenSiege(val siegeId: String, val ref: String, val revenge: Boolean = false) : CityOrder()
     /** The first soldier marches: from here on the siege counts, even if the phone is never heard of again. */
@@ -205,7 +214,7 @@ sealed class CityOrder {
     data class MarketAgree(val bid: Long) : CityOrder()
 
     /** Only the server can say how this ends. */
-    val serverOnly: Boolean get() = this is OpenSiege || this is EndSiege || aboutItems || aboutMarket
+    val serverOnly: Boolean get() = this is March || this is OpenSiege || this is EndSiege || aboutItems || aboutMarket
     val aboutMarket: Boolean
         get() = this is MarketSell || this is MarketClose || this is MarketTake || this is MarketBid || this is MarketUnbid ||
             this is MarketAnswer || this is MarketCounter || this is MarketAgree
@@ -255,7 +264,7 @@ class CityBattle(city: CityState) {
 
 object CityRules {
     /** Raised whenever a change here (or in the battle engine) would make phone and server disagree. */
-    const val VERSION = 6
+    const val VERSION = 7
     const val HOUR_MS = 3_600_000L
     private const val MINUTE_MS = 60_000L
     /** A raid that never reports back counts as lost after this long. */
@@ -368,7 +377,7 @@ object CityRules {
             if (job == null || job.endsMs > now) break
             c = finish(accrue(c, maxOf(job.endsMs, c.updatedMs)), job)
         }
-        return accrue(c, now)
+        return MarchRules.at(accrue(c, now), now)
     }
 
     private fun accrue(city: CityState, until: Long): CityState {
@@ -407,6 +416,11 @@ object CityRules {
         return when (order) {
             is CityOrder.BeginSiege ->
                 if (city.siege?.id != order.siegeId) CityOutcome(city, "That siege is already over") else CityOutcome(SiegeRules.begin(city))
+            is CityOrder.Recall -> {
+                val m = city.march
+                if (m == null || m.id != order.marchId || m.returning) CityOutcome(city, "The army is already on its way home")
+                else CityOutcome(MarchRules.at(city.copy(march = m.turned(city.updatedMs)), city.updatedMs))
+            }
             is CityOrder.Build -> build(city, order)
             is CityOrder.Upgrade -> upgrade(city, order.x, order.y)
             is CityOrder.Specialize -> change(city, order.x, order.y) { game, s ->
@@ -532,7 +546,7 @@ object CityRules {
     private fun recruit(city: CityState, unitId: String): CityOutcome {
         if (!Content.isUnit(unitId)) return CityOutcome(city, "Unknown soldier")
         // An unfinished Barracks can't train anyone.
-        val game = base(city, finishedOnly = true)
+        val game = base(city, finishedOnly = true).also { it.addAwayTroops(city.march?.troops.orEmpty()) }
         val result = game.execute(Command.Recruit(unitId))
         if (result is CommandResult.Rejected) return CityOutcome(city, result.reason)
         return CityOutcome(
@@ -696,4 +710,6 @@ data class CityView(
     val trade: Trade? = null,
     /** Another ruler whose Ark is about to leave. */
     val launch: RulerLine? = null,
+    /** Armies on their way to this city. */
+    val incoming: List<Incoming> = emptyList(),
 ) : NetMsg()

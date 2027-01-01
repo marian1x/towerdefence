@@ -54,6 +54,10 @@ data class WorldRules(
     val events: Boolean = true,
     /** The season ends by itself when the Ark of a player leaves. */
     val autoEnd: Boolean = true,
+    /** Speed of the armies on the map. */
+    val marchSpeed: Int = 100,
+    /** What camps and ruins give, in percent of the normal game (0 = they are empty). */
+    val wilds: Int = 100,
 ) {
     /** The same rules with every number inside the range the game can handle. */
     fun sane() = WorldRules(
@@ -64,7 +68,7 @@ data class WorldRules(
         sieges, shieldDays.coerceIn(0, 365), shieldHours.coerceIn(0, 720), siegeLoot.coerceIn(0, 50),
         jewels.coerceIn(0, 100_000), theft.coerceIn(0, 100),
         market, marketFee.coerceIn(0, 50), marketDays.coerceIn(0, 365),
-        research.coerceIn(10, 100_000), events, autoEnd,
+        research.coerceIn(10, 100_000), events, autoEnd, marchSpeed.coerceIn(10, 100_000), wilds.coerceIn(0, 10_000),
     )
 }
 
@@ -100,6 +104,8 @@ data class CityDeeds(
     val hunts: Int = 0,
     val finds: Int = 0,
     val jewelsUsed: Int = 0,
+    /** Camps and ruins taken. */
+    val camps: Int = 0,
 ) {
     fun won(kills: Int, gold: Int, keepLeft: Int) = copy(
         raidsWon = raidsWon + 1, streak = streak + 1, bestStreak = maxOf(bestStreak, streak + 1),

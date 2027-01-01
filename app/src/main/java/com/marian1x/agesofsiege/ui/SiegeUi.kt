@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,7 +48,7 @@ internal fun gateName(gate: Int): String = "${'A' + gate}"
 
 /** A ruler played by the server is never passed off as a person. */
 @Composable
-private fun AiTag() {
+internal fun AiTag() {
     Box(Modifier.tray(SteelBottom, 5.dp, rim = PanelBorderSoft).padding(horizontal = 5.dp, vertical = 1.dp)) {
         GameText("AI", color = SkyBlue, fontSize = 10.sp)
     }
@@ -142,34 +141,27 @@ internal fun CitySiegesDialog(c: GameController) {
     val play = c.city ?: return
     val city = play.city ?: return
     var tab by remember { mutableIntStateOf(if (play.chronicle) 1 else 0) }
-    var sure by remember { mutableStateOf<String?>(null) }
     GameDialog("Attack another ruler", width = 600, onClose = { c.hud.overlay = Overlay.NONE }) {
-        ChipRow(listOf("Rulers", "Chronicle"), tab) { tab = it; sure = null }
+        ChipRow(listOf("Rulers", "Chronicle"), tab) { tab = it }
         Spacer(Modifier.height(8.dp))
-        fun attack(ref: String, revenge: Boolean) {
-            // Giving up the shield needs a second tap.
-            if (play.shieldLeft > 0 && sure != ref) sure = ref else {
-                sure = null
-                c.attackCity(ref, revenge)
-            }
-        }
         if (play.shieldLeft > 0) {
             Row(Modifier.fillMaxWidth().tray(PanelCardBg, 9.dp, rim = SkyBlue).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 VectorIcon(GameIcon.SHIELD, color = SkyBlue, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
-                GameText("Nobody can attack you for ${duration(play.shieldLeft)}. Your shield ends as soon as your first soldier marches.", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
+                GameText("Nobody can attack you for ${duration(play.shieldLeft)}. Your shield ends as soon as your first soldier storms another city.", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
             }
             Spacer(Modifier.height(6.dp))
         }
-        if (tab == 0) Rulers(play, city, sure) { attack(it, false) } else Chronicle(play, city, sure) { attack(it, true) }
+        if (tab == 0) Rulers(play, city) { c.sendArmy(it) } else Chronicle(play, city) { c.sendArmy(it, revenge = true) }
     }
 }
 
 @Composable
-private fun Rulers(play: CityPlay, city: CityState, sure: String?, onAttack: (String) -> Unit) {
+private fun Rulers(play: CityPlay, city: CityState, onAttack: (String) -> Unit) {
     val list = play.targets
     GameText(
-        "Your army: ${city.troops.size} soldiers and ${SiegeRules.levies(city.keepLevel)} levies. Levies are free every time; soldiers who fall are lost.",
+        if (city.march != null) "Your army is on the road. It has to come home before it can march again."
+        else "Your army: ${city.troops.size} soldiers and ${SiegeRules.levies(city.keepLevel)} levies. Levies are free every time; soldiers who fall are lost. While the army is away, its soldiers don't defend your city.",
         color = TextDim, fontSize = 12.sp, lineHeight = 16.sp,
     )
     Spacer(Modifier.height(4.dp))
@@ -179,14 +171,14 @@ private fun Rulers(play: CityPlay, city: CityState, sure: String?, onAttack: (St
             if (list.shielded > 0) "Nobody can be attacked right now. ${list.shielded} rulers of your strength or stronger are behind a shield." else "There is nobody of your strength to attack right now.",
             color = GoldLight, fontSize = 14.sp, lineHeight = 18.sp,
         )
-        else -> for (t in list.targets) TargetRow(play, t, list.strength, sure == t.ref) { onAttack(t.ref) }
+        else -> for (t in list.targets) TargetRow(play, t, list.strength) { onAttack(t.ref) }
     }
     Spacer(Modifier.height(8.dp))
     MenuButton("LOOK AGAIN", Modifier.fillMaxWidth(), enabled = list != null) { play.refreshTargets() }
 }
 
 @Composable
-private fun TargetRow(play: CityPlay, t: SiegeTarget, mine: Int, sure: Boolean, onAttack: () -> Unit) {
+private fun TargetRow(play: CityPlay, t: SiegeTarget, mine: Int, onAttack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp).tray(PanelCardBg, 11.dp, rim = PanelBorderSoft).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -199,12 +191,7 @@ private fun TargetRow(play: CityPlay, t: SiegeTarget, mine: Int, sure: Boolean, 
                     AiTag()
                 }
             }
-            val (word, color) = when {
-                t.strength * 100 < mine * 85 -> "Weaker than you" to Success
-                t.strength * 100 > mine * 130 -> "Much stronger" to Rose
-                t.strength * 100 > mine * 110 -> "Stronger than you" to Warm
-                else -> "About your strength" to GoldLight
-            }
+            val (word, color) = comparison(t.strength, mine)
             GameText("$word · Keep ${t.keep} · ${t.towers} towers · ${t.soldiers} soldiers", color = color, fontSize = 12.sp)
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -214,20 +201,29 @@ private fun TargetRow(play: CityPlay, t: SiegeTarget, mine: Int, sure: Boolean, 
             }
         }
         Spacer(Modifier.width(10.dp))
-        MenuButton(if (sure) "GIVE UP SHIELD" else "ATTACK", primary = !sure, danger = sure, enabled = play.online && !play.waiting && !play.locked, onClick = onAttack)
+        MenuButton("MARCH", primary = true, enabled = play.online && !play.waiting && !play.locked && play.city?.march == null, onClick = onAttack)
     }
 }
 
-@Composable
-private fun Chronicle(play: CityPlay, city: CityState, sure: String?, onRevenge: (String) -> Unit) {
-    if (city.log.isEmpty()) GameText("No siege yet.", color = TextDim, fontSize = 14.sp)
-    // One chance to strike back per attacker, at the latest attack.
-    val offered = HashSet<String>()
-    for (e in city.log.take(20)) EntryRow(play, e, sure == e.ref, e.revenge && !e.attack && SiegeRules.mayRevenge(city, e.ref, play.nowMs) && offered.add(e.ref)) { onRevenge(e.ref) }
+/** How strong somebody is, seen by a ruler with the strength [mine]. */
+internal fun comparison(strength: Int, mine: Int): Pair<String, Color> = when {
+    strength * 100L < mine * 85L -> "Weaker than you" to Success
+    strength * 100L > mine * 130L -> "Much stronger" to Rose
+    strength * 100L > mine * 110L -> "Stronger than you" to Warm
+    else -> "About your strength" to GoldLight
 }
 
 @Composable
-private fun EntryRow(play: CityPlay, e: SiegeEntry, sure: Boolean, revenge: Boolean, onRevenge: () -> Unit) {
+private fun Chronicle(play: CityPlay, city: CityState, onRevenge: (String) -> Unit) {
+    if (city.log.isEmpty()) GameText("No siege yet.", color = TextDim, fontSize = 14.sp)
+    // One chance to strike back per attacker, at the latest attack.
+    val offered = HashSet<String>()
+    for (e in city.log.take(20)) EntryRow(play, e, e.revenge && !e.attack && SiegeRules.mayRevenge(city, e.ref, play.nowMs) && offered.add(e.ref)) { onRevenge(e.ref) }
+}
+
+@Composable
+private fun EntryRow(play: CityPlay, e: SiegeEntry, revenge: Boolean, onRevenge: () -> Unit) {
+    val city = play.city
     // Good news for this ruler are green, whoever attacked.
     val good = e.won == e.attack
     Row(
@@ -257,7 +253,7 @@ private fun EntryRow(play: CityPlay, e: SiegeEntry, sure: Boolean, revenge: Bool
         }
         if (revenge) {
             Spacer(Modifier.width(8.dp))
-            MenuButton(if (sure) "GIVE UP SHIELD" else "REVENGE", danger = sure, primary = !sure, enabled = play.online && !play.waiting && !play.locked, onClick = onRevenge)
+            MenuButton("REVENGE", primary = true, enabled = play.online && !play.waiting && !play.locked && city?.march == null, onClick = onRevenge)
         }
     }
 }
@@ -298,7 +294,7 @@ internal fun AssaultsDialog(c: GameController, play: CityPlay) {
     val news = play.assaults
     val broken = news.any { it.won }
     GameDialog(if (broken) "Your city was attacked!" else "Your city held out!", width = 460, onClose = play::dismissAssaults) {
-        for (e in news.take(4)) EntryRow(play, e, sure = false, revenge = false) {}
+        for (e in news.take(4)) EntryRow(play, e, revenge = false) {}
         if (news.size > 4) GameText("… and ${news.size - 4} more in the chronicle", color = TextDim, fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
         GameText(

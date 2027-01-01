@@ -7,9 +7,15 @@ import com.marian1x.agesofsiege.core.PlayerProfile
 import com.marian1x.agesofsiege.core.RivalMarch
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.Expedition
+import com.marian1x.agesofsiege.core.KeepSkin
+import com.marian1x.agesofsiege.core.MapCity
+import com.marian1x.agesofsiege.core.MapMarch
+import com.marian1x.agesofsiege.core.MapView
 import com.marian1x.agesofsiege.core.PoiKind
+import com.marian1x.agesofsiege.core.Province
 import com.marian1x.agesofsiege.core.Terrain
 import com.marian1x.agesofsiege.core.World
+import com.marian1x.agesofsiege.engine.KeepArt
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
@@ -171,12 +177,19 @@ class RealmView internal constructor(
     /** (Re)builds the static realm when the campaign (world seed) changes. */
     fun ensureBuilt(camp: Campaign) {
         if (builtSeed == camp.world.seed) return
-        clear()
-        builtSeed = camp.world.seed
         val world = camp.world
+        build(
+            world, camp.mp?.takeIf { it.setup.realmFormat != null }?.players?.map { it.home }
+                ?: (listOfNotNull(world.home, world.allyHome, world.rivalHome) + camp.lords.drop(1).map { it.homeX to it.homeY }),
+        )
+    }
+
+    private fun build(world: World, homes: List<Pair<Int, Int>>) {
+        clear()
+        builtSeed = world.seed
         buildHeights(world)
         addStatic(buildTerrain(world), r3d.litInstance(0xFFFFFF), shadows = false)
-        addStatic(buildScenery(camp), r3d.litInstance(0xFFFFFF), shadows = true)
+        addStatic(buildScenery(world, homes), r3d.litInstance(0xFFFFFF), shadows = true)
         val sea = r3d.waterMaterial.createInstance().apply {
             setParameter("deepColor", 0.05f, 0.22f, 0.40f, 1f)
             setParameter("shallowColor", 0.12f, 0.48f, 0.56f, 1f)
@@ -215,6 +228,12 @@ class RealmView internal constructor(
         clearSkylines()
         for (a in armies.values) releaseArmy(a)
         armies.clear()
+        sites.values.forEach(::releaseSite)
+        sites.clear()
+        for (a in marchers.values) releaseArmy(a)
+        marchers.clear()
+        marchPlaces.clear()
+        ways.clear()
     }
 
     private fun buildHeights(world: World) {
@@ -302,14 +321,11 @@ class RealmView internal constructor(
     }
 
     /** Forests, lone trees, bushes and mountain rocks – one merged mesh. */
-    private fun buildScenery(camp: Campaign): MeshBuilder {
-        val world = camp.world
+    private fun buildScenery(world: World, homes: List<Pair<Int, Int>>): MeshBuilder {
         val b = MeshBuilder()
         val rnd = Random(world.seed)
         val blocked = HashSet<Int>()
         for (p in world.pois) blocked += world.idx(p.x, p.y)
-        val homes = camp.mp?.takeIf { it.setup.realmFormat != null }?.players?.map { it.home }
-            ?: (listOfNotNull(world.home, world.allyHome, world.rivalHome) + camp.lords.drop(1).map { it.homeX to it.homeY })
         for (h in homes) for (dy in -1..1) for (dx in -1..1) {
             val hx = h.first + dx; val hy = h.second + dy
             if (world.inBounds(hx, hy)) blocked += world.idx(hx, hy)
@@ -486,7 +502,10 @@ class RealmView internal constructor(
         updateLandmarks(camp)
         updateArmies(camp, dt)
         updatePaths(camp)
-        val sel = selected
+        showSelection(selected, world)
+    }
+
+    private fun showSelection(sel: Pair<Int, Int>?, world: World) {
         if (sel != null) {
             val cx = cellCenter(sel.first)
             val cz = cellCenter(sel.second)
@@ -499,6 +518,109 @@ class RealmView internal constructor(
         if (!show && selShown) r3d.realmScene.remove(selEntity)
         selShown = show
     }
+
+    // ------------------------------------------------------------------ the map of an online world
+
+    /** A city, a camp or a ruin that stands on the map. */
+    private class Site(val look: String, val model: Model, val skyline: Int)
+    private val sites = HashMap<String, Site>()
+    private val marchers = HashMap<String, Army>()
+    private val marchPlaces = HashMap<String, FloatArray>()
+    private val ways = HashMap<Pair<Int, Int>, List<Int>>()
+
+    private fun releaseSite(site: Site) {
+        models.release(site.model)
+        if (site.skyline != 0) r3d.destroyEntity(site.skyline)
+    }
+
+    /** One province of an online world as the server told it in [map], at server time [now]. */
+    fun updateOnline(land: Province, map: MapView, now: Long, dt: Float, selected: Pair<Int, Int>?) {
+        val world = land.world
+        if (builtSeed != world.seed) build(world, land.plots.map { it % World.W to it / World.W })
+        time += dt
+        mist.value.update(world, dt)
+        val alive = HashSet<String>()
+        for (c in map.cities) {
+            val cell = land.plots.getOrNull(c.plot) ?: continue
+            alive += c.ref
+            site(c.ref, "${c.keep}-${c.era}-${c.skin}-${c.me}-$cell", cell) { city(c) }
+        }
+        for (w in map.wilds) {
+            if (w.backMs > now) continue
+            alive += w.ref
+            site(w.ref, "${w.kind}", w.cell) { Triple(models.acquire(landmarkModel(w.kind).first, 4, r3d.realmScene), 0, landmarkModel(w.kind).second) }
+        }
+        sites.entries.removeAll { (ref, site) -> (ref !in alive).also { if (it) releaseSite(site) } }
+        updateMarches(land, map, now, dt)
+        showSelection(selected, world)
+    }
+
+    private fun city(c: MapCity): Triple<Model, Int, Float> {
+        val model = models.acquire("keep", 4, r3d.realmScene, foe = !c.me && c.skin == null, paint = c.skin?.let { KeepSkin.of(it) }?.let(KeepArt::paint))
+        eraVisuals.tint(model, c.era)
+        return Triple(model, eraVisuals.skyline(c.era, r3d.realmScene), (if (c.me) 0.95f else 0.85f) + 0.045f * (c.keep - 1).coerceAtMost(12))
+    }
+
+    private inline fun site(ref: String, look: String, cell: Int, make: () -> Triple<Model, Int, Float>) {
+        val old = sites[ref]
+        if (old?.look == look) return
+        if (old != null) releaseSite(old)
+        val (model, skyline, scale) = make()
+        val x = cellCenter(cell % World.W)
+        val z = cellCenter(cell / World.W)
+        val yaw = if (skyline != 0 || model.name == "keep") 0f else hash(cell, 7) * 6.28f
+        r3d.setTransform(model.root, x, heightAt(x, z), z, yaw = yaw, scale = scale)
+        if (skyline != 0) r3d.setTransform(skyline, x, heightAt(x, z), z, yaw = yaw, scale = scale)
+        sites[ref] = Site(look, model, skyline)
+    }
+
+    /** Cells an army walks in this province, in the order it walks them now. */
+    private fun way(land: Province, m: MapMarch): List<Int> =
+        ways.getOrPut(if (m.returning) m.to to m.from else m.from to m.to) { land.way(m.from, m.to).let { if (m.returning) it.reversed() else it } }
+
+    private fun updateMarches(land: Province, map: MapView, now: Long, dt: Float) {
+        marchPlaces.clear()
+        val dots = ArrayList<Triple<List<Int>, Float, Int>>()
+        for (m in map.marches) {
+            val place = m.place(now) ?: continue
+            val route = way(land, m)
+            val last = route.lastIndex.toFloat()
+            // Before the walls an army stands at the foot of the hill, not inside the Keep.
+            val waits = !m.returning && now >= m.arriveMs
+            val progress = ((if (m.returning) 1f - place else place) * last).coerceAtMost(if (m.b >= 1f && !m.returning) (last - 0.55f).coerceAtLeast(0f) else last)
+            val army = marchers.getOrPut(m.id) {
+                Army(m.kinds.map(eraVisuals::troopModel).ifEmpty { listOf("swordsman") }.map { models.acquire(it, 4, r3d.realmScene, foe = !m.me) })
+            }
+            equipArmy(army, m.era, null)
+            positionArmy(army, route, progress, dt, hidden = false, pose = if (m.besieging) "attack-melee-right" else if (waits) "idle" else null, size = 1.25f)
+            val p = pathPoint(route, progress)
+            marchPlaces[m.id] = floatArrayOf(p[0], heightAt(p[0], p[1]) + 1.25f, p[1])
+            val color = when {
+                m.hostile -> 0xFF6A55
+                m.returning && m.me -> 0x7CFC9A
+                m.me -> 0xFFC94D
+                else -> 0xC9D2E4
+            }
+            if (!waits) dots += Triple(route, progress, color)
+        }
+        marchers.entries.removeAll { (id, army) -> (id !in marchPlaces).also { if (it) releaseArmy(army) } }
+        val key = "online|" + dots.joinToString("|") { "${it.first.first()}-${it.first.last()}-${(it.second * 2).toInt()}-${it.third}" }
+        if (key == pathKey) return
+        pathKey = key
+        val b = MeshBuilder()
+        for ((route, from, color) in dots) {
+            var p = from + 0.3f
+            while (p < route.lastIndex) {
+                val pt = pathPoint(route, p)
+                b.push { translate(pt[0], heightAt(pt[0], pt[1]) + 0.06f, pt[1]); disc(0.11f, 0f, 8, color) }
+                p += 0.28f
+            }
+        }
+        showPaths(b)
+    }
+
+    /** Where an army is on the map right now (for labels), or null if it isn't here. */
+    fun marchAnchor(id: String): FloatArray? = marchPlaces[id]
 
     internal fun destroy() {
         if (mist.isInitialized()) mist.value.destroy()
@@ -698,7 +820,7 @@ class RealmView internal constructor(
         positionArmy(army, march.route, march.progress, dt, false)
     }
 
-    private fun positionArmy(army: Army, route: List<Int>, progress: Float, dt: Float, hidden: Boolean) {
+    private fun positionArmy(army: Army, route: List<Int>, progress: Float, dt: Float, hidden: Boolean, pose: String? = null, size: Float = 0.85f) {
         army.t += dt
         val here = pathPoint(route, progress)
         val ahead = pathPoint(route, min(route.lastIndex.toFloat(), progress + 0.3f))
@@ -716,17 +838,17 @@ class RealmView internal constructor(
                 return@forEachIndexed
             }
             // Small column: leader in front, two followers behind and to the sides.
-            val back = if (k == 0) 0f else 0.45f
-            val side = when (k) { 1 -> -0.3f; 2 -> 0.3f; else -> 0f }
+            val back = if (k == 0) 0f else 0.53f * size
+            val side = when (k) { 1 -> -0.35f; 2 -> 0.35f; else -> 0f } * size
             val x = here[0] - dx * back + dz * side
             val z = here[1] - dz * back - dx * side
             val height = heightAt(x, z)
-            if (kit != 0) r3d.setTransform(kit, x, height, z, yaw = yaw, scale = 0.85f)
+            if (kit != 0) r3d.setTransform(kit, x, height, z, yaw = yaw, scale = size)
             if (army.vehicles[k]) {
                 r3d.setTransform(m.root, x, -20f, z, scale = 0f)
             } else {
-                r3d.setTransform(m.root, x, height, z, yaw = yaw, scale = 0.85f)
-                m.animate(if (moving) "walk" else "idle", army.t + k * 0.21f)
+                r3d.setTransform(m.root, x, height, z, yaw = yaw, scale = size)
+                m.animate(pose ?: if (moving) "walk" else "idle", army.t + k * 0.21f)
             }
         }
     }
@@ -736,11 +858,6 @@ class RealmView internal constructor(
         val key = camp.expeditions.joinToString("|") { "${it.id}:${it.returning}:${(it.progress * 2).toInt()}" }
         if (key == pathKey) return
         pathKey = key
-        if (pathEntity != 0) r3d.destroyEntity(pathEntity)
-        pathMesh?.let { r3d.destroyMesh(it) }
-        pathEntity = 0
-        pathMesh = null
-        if (camp.expeditions.isEmpty()) return
         val b = MeshBuilder()
         val view = camp.mp
         for (e in camp.expeditions) {
@@ -761,6 +878,14 @@ class RealmView internal constructor(
             val last = pathPoint(e, end)
             b.push { translate(last[0], heightAt(last[0], last[1]) + 0.07f, last[1]); ring(0.55f, 0.68f, 0f, 24, color) }
         }
+        showPaths(b)
+    }
+
+    private fun showPaths(b: MeshBuilder) {
+        if (pathEntity != 0) r3d.destroyEntity(pathEntity)
+        pathMesh?.let { r3d.destroyMesh(it) }
+        pathEntity = 0
+        pathMesh = null
         if (b.vertexCount == 0) return
         val mesh = r3d.upload(b)
         pathMesh = mesh

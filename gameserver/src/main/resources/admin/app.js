@@ -281,6 +281,7 @@ async function showOverview() {
             tile('New today', num(today.newPlayers), 'yesterday ' + num(yesterday.newPlayers)),
             tile('Raids today', num(today.raids), today.raids ? Math.round(100 * today.raidsWon / today.raids) + '% won' : 'none yet'),
             tile('Attacks today', num(today.sieges), today.sieges ? Math.round(100 * today.siegesWon / today.sieges) + '% broke the Keep' : 'between rulers'),
+            tile('Camps attacked today', num(today.camps), today.camps ? Math.round(100 * today.campsWon / today.camps) + '% won' : 'none yet'),
             tile('Jewels used today', num(today.forged), today.forged ? num(today.broken) + ' broke' : 'none yet'),
             tile('Registered', num(o.players), 'players in total')),
         h('div.cols.two',
@@ -289,6 +290,7 @@ async function showOverview() {
             chart('New players per day', ['new player', 'new players'], days('newPlayers'), 'bars'),
             chart('Raids per day', ['raid', 'raids'], days('raids'), 'bars'),
             chart('Attacks between rulers per day', ['attack', 'attacks'], days('sieges'), 'bars'),
+            chart('Attacks on camps and ruins per day', ['attack', 'attacks'], days('camps'), 'bars'),
             chart('Jewels and artifacts found per day', ['find', 'finds'], days('finds'), 'bars'),
             chart('Hunts per day', ['hunt', 'hunts'], days('hunts'), 'bars'),
             chart('Market deals per day', ['deal', 'deals'], days('trades'), 'bars')),
@@ -322,6 +324,9 @@ const RULES = [
     ['Attacks between rulers', [
         ['shieldDays', 'Shield for newcomers', 'days'], ['shieldHours', 'Shield after a lost defence', 'hours; a quarter of it after a won one'],
         ['siegeLoot', 'Loot', 'percent of the store if the whole Keep falls'], ['theft', 'Stolen jewels', 'percent of such victories that take a jewel from outside the vault'], ['sieges', 'Rulers may attack each other', null, 'checkbox']]],
+    ['Map and armies', [
+        ['marchSpeed', 'Speed of armies', 'percent; at 100 an army needs 10 seconds per cell, about 1 to 5 minutes to a neighbour'],
+        ['wilds', 'Loot of camps and ruins', 'percent; 0 takes all of them off the map']]],
     ['Jewels and artifacts', [
         ['jewels', 'How often they drop', 'percent; 100 is one jewel per 3,000 raiders, 0 is never']]],
     ['Market', [
@@ -425,7 +430,7 @@ async function showWorld(id) {
             h('div.row', h('button', { type: 'button', onclick: () => ask('Reopen ' + w.name, [], 'Reopen', () => call('world/reopen', { id: w.id }), { text: 'The story is removed and the cities go on where they stopped.' }) }, 'Reopen the season'), archiveButton(w))),
         h('section.card', h('h2', 'Ranking'), table([
             { title: '#', num: true, cell: p => p.hidden ? '\u2013' : ranking.filter(q => !q.hidden).indexOf(p) + 1 },
-            { title: 'Ruler', cell: p => [playerLink(p), ' ', p.ai && tag('AI, ' + levelName(p.ai).toLowerCase()), p.shieldMs > now && tag('shield'), p.online && tag('online', 'good'), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
+            { title: 'Ruler', cell: p => [playerLink(p), ' ', p.ai && tag('AI, ' + levelName(p.ai).toLowerCase()), p.shieldMs > now && tag('shield'), p.online && tag('online', 'good'), p.marchTo && tag('marches to ' + p.marchTo), p.banned && tag('banned', 'bad'), p.hidden && tag('not ranked'), p.suspicious > 0 && tag(p.suspicious + ' suspicious raids', 'warn')] },
             { title: 'Keep', num: true, cell: p => p.keep }, { title: 'Age', cell: reached }, { title: 'Next raid', num: true, cell: p => num(p.wave) },
             { title: 'Strength', num: true, cell: p => num(p.strength) },
             { title: 'Raids won / lost', num: true, cell: p => num(p.raidsWon) + ' / ' + num(p.raidsLost) },
@@ -595,7 +600,9 @@ function city(p, c, eras, maxKeep, kinds, now) {
             ['Raids won / lost', num(Math.max(d.raidsWon, c.wave - 1)) + ' / ' + num(d.raidsLost)], ['Best streak', num(d.bestStreak)], ['Strength', num(c.strength)], ['Shield', c.shieldMs > now ? 'for ' + span(c.shieldMs - now) : 'none'],
             ['Attacks won / lost', num(d.siegesWon) + ' / ' + num(d.siegesLost)], ['Defences won / lost', num(d.defended) + ' / ' + num(d.sacked)],
             c.ai && ['Plays', levelName(c.ai)], c.ai && ['Next visit', c.nextVisit > now ? 'in ' + span(c.nextVisit - now) : 'now'], ['Raiders stopped', num(d.kills)], ['Days active', num(d.daysActive)],
-            ['Soldiers', c.troops.map(t => `${t.count} ${t.name}`).join(', ') || 'none'], ['Walls', num(c.walls)],
+            c.marchTo && ['Army on the road', `${num(c.marchSoldiers)} soldiers, ` + (c.marchHome ? 'home in ' + span(c.marchHome - now) : c.marchArrives > now ? `at ${c.marchTo} in ` + span(c.marchArrives - now) : 'waiting before ' + c.marchTo)],
+            ['Camps and ruins taken', num(d.camps ?? 0)],
+            [c.marchTo ? 'Soldiers at home' : 'Soldiers', c.troops.map(t => `${t.count} ${t.name}`).join(', ') || 'none'], ['Walls', num(c.walls)],
             ['Jewels in the army / Keep', '+' + c.armor + ' / +' + c.keepGem], ['Keep archers / cannons', c.keepArchers + ' / ' + c.keepCannons], ['Skin of the Keep', c.skin ?? 'none'],
             ['Hunts', num(d.hunts)], ['Finds picked up', num(d.finds)]]),
         c.suspicious > 0 && h('p.dim.small', 'A suspicious raid was reported as over sooner than the game can play it, even at triple speed.'),
@@ -624,6 +631,7 @@ function city(p, c, eras, maxKeep, kinds, now) {
             !ended && c.ai && h('button', { type: 'button', onclick: () => ask('How well should ' + p.name + ' play?', field('Level', 'level', c.ai, { choices: LEVELS }), 'Save', v => call('city/ai', { ...at, ...v })) }, 'AI level'),
             !ended && h('button', { type: 'button', onclick: () => ask('Shield for ' + p.name, amount('Hours from now', 'hours', c.shieldMs > now ? Math.ceil((c.shieldMs - now) / 3600000) : 24, '0 takes the shield away'), 'Save', v => call('city/shield', { ...at, ...v }), { text: 'Nobody can attack a city behind a shield. It ends when its ruler attacks somebody.' }) }, 'Shield'),
             !ended && c.siegeSince && h('button', { type: 'button', onclick: () => send('endsiege', {}, 'The siege is called off') }, 'Call off the siege'),
+            !ended && c.marchTo && !c.siegeSince && h('button', { type: 'button', onclick: () => send('marchhome', {}, 'The army is home') }, 'Bring the army home'),
             !ended && c.raidSince && h('button', { type: 'button', onclick: () => send('endraid', {}, 'The raid is over') }, 'End the raid'),
             h('button', { type: 'button', onclick: () => send('hide', { hidden: !c.hidden }) }, c.hidden ? 'Put into the ranking' : 'Take out of the ranking'),
             !ended && h('button.danger', { type: 'button', onclick: () => ask('Reset the city of ' + p.name, typed(p.name), 'Reset', v => call('city/reset', { ...at, ...v }), { danger: true, text: 'The player starts again with an empty city. Coins and items are gone too.' }) }, 'Reset\u2026'),
