@@ -120,7 +120,7 @@ internal fun SiegeBar(c: GameController, siege: SiegeInfo) {
                         .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Image(painterResource(unitIcon(if (unit == SiegeRules.LEVY) "pikeman" else unit)), null, Modifier.size(40.dp))
+                    Image(unitPainter(if (unit == SiegeRules.LEVY) "pikeman" else unit, c.game.era), null, Modifier.size(40.dp))
                     GameText("×$left", fontFamily = GameFont, fontSize = 16.sp, color = GoldLight)
                     GameText(soldierName(unit), fontSize = 10.sp, color = Color.White, maxLines = 1)
                 }

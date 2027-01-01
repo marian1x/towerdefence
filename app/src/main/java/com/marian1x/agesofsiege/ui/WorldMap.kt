@@ -553,7 +553,7 @@ private fun SelectionCard(c: GameController, x: Int, y: Int, onDone: () -> Unit)
             val n = counts[u.id] ?: 0
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
                 val name = EvolutionContent.unitName(camp.evolution.era, u.id)
-                Image(painterResource(unitIcon(u.id)), name, Modifier.size(34.dp))
+                Image(unitPainter(u.id, camp.evolution.era), name, Modifier.size(34.dp))
                 GameText("$name ($have)", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 StepButton("−") { counts[u.id] = (n - 1).coerceAtLeast(0) }
                 GameText("$n", color = Gold, fontFamily = GameFont, fontSize = 16.sp, modifier = Modifier.width(28.dp).padding(horizontal = 6.dp))

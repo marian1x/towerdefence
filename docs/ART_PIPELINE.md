@@ -7,6 +7,7 @@ Nothing here needs the Blender UI.
 |---|---|
 | `tools/blender/kit.py` | The modelling kit: coursed masonry, slates and tiles, planks, folded cloth, doors, windows, ivy and grass, vertex colours, weathering and baked ambient occlusion |
 | `tools/blender/stronghold.py` | Towers (3 levels each), weapon heads, the Keep, the rival castle, town buildings, wall, arrow, boulder, and the realm's goblin camp, supply wagon and ruins |
+| `tools/blender/era_gunpowder.py`, `era_industrial.py`, `era_modern.py`, `era_cyberpunk.py` | The buildings of the later ages (`archer_2_modern`, `keep_3_cyberpunk`...), built and exported by `stronghold.py`; shared parts are in `eraparts.py`. Pass `@modern` to build one age only. Glowing parts use the "Neon" material: the game draws it with its own light, and the vertex alpha says how bright (`kit.LIGHT`, `kit.DIM`) |
 | `tools/blender/figures.py` | Soldiers, villagers and raiders: own bodies on the Kenney skeleton, with its CC0 animations |
 | `tools/blender/ages.py` | The soldiers and vehicles of the later ages (`swordsman_industrial`, `knight_modern`...), built and exported by `figures.py`. Vehicles have no skeleton and are moved in code |
 | `tools/blender/figures.py` (`beast_*`) | The great beasts. The dragon is modelled as it sits (`SEATED`) and keeps only "idle"; its strikes are moved in code (`GameController.poseBeast`) |
@@ -47,6 +48,8 @@ $B = 'C:\Users\maria\Tools\blender-5.2.5\blender-5.2.5-windows-x64\blender.exe'
 python tools\art\ground_texture.py "$PWD"
 # Build-menu icons -> app/src/main/res/drawable-nodpi/ic_build_*.png
 & $B --background --factory-startup --python tools\blender\render_previews.py -- "$PWD" icons
+# Build and troop pictures of the later ages, into app/src/main/assets/icons
+& $B --background --factory-startup --python tools\blender\render_previews.py -- "$PWD" ages
 # QA contact sheet / character close-ups -> tools/blender/out/
 & $B --background --factory-startup --python tools\blender\render_previews.py -- "$PWD" sheet
 & $B --background --factory-startup --python tools\blender\render_previews.py -- "$PWD" chars

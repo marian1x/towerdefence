@@ -26,6 +26,9 @@ FIRE, FIRE_L = 0xFF7A22, 0xFFD45E
 ROCK, ROCK_L = 0x8D919A, 0xB6BABE
 
 MATTE, GLOSS, GLOW, FROST = 0, 1, 2, 3
+# Light in its own colour, full and half as bright. A model that uses them has a single material: the game draws it
+# with its neon shader, which reads the brightness from the alpha of the vertex colours.
+LIGHT, DIM = 4, 5
 TAU = math.tau
 
 
@@ -641,8 +644,14 @@ class Kit:
         for v in bm.verts:
             v.co = Vector((v.co.x, -v.co.z, v.co.y))
         used = sorted({f.material_index for f in bm.faces})
+        if used[-1] >= LIGHT:
+            for f in bm.faces:
+                if f.material_index >= LIGHT:
+                    for lp in f.loops:
+                        lp[self.col] = (*lp[self.col][:3], 0.0 if f.material_index == LIGHT else 0.5)
+            used = [LIGHT]
         for f in bm.faces:
-            f.material_index = used.index(f.material_index)
+            f.material_index = used.index(f.material_index) if len(used) > 1 else 0
         owner = [v[self.bone_layer] for v in bm.verts]
         bm.verts.layers.int.remove(self.bone_layer)
         me = bpy.data.meshes.new(name)
@@ -685,7 +694,7 @@ def plinth(k, r=0.45, accent=True):
 
 
 def material(kind):
-    name = ("Paint", "Shine", "Glow", "Frost")[kind]
+    name = ("Paint", "Shine", "Glow", "Frost", "Neon")[kind]
     mat = bpy.data.materials.get(name)
     if mat:
         return mat
@@ -698,8 +707,16 @@ def material(kind):
     attr.layer_name = "Color"
     links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Roughness"].default_value = (0.78, 0.32, 0.5, 0.2)[kind]
-    if kind >= GLOW:
+    bsdf.inputs["Roughness"].default_value = (0.78, 0.32, 0.5, 0.2, 0.34)[kind]
+    if kind == LIGHT:
+        # Only for pictures: the game has its own shader.
+        flip = nodes.new("ShaderNodeMath")
+        flip.operation = 'SUBTRACT'
+        flip.inputs[0].default_value = 1.0
+        links.new(attr.outputs["Alpha"], flip.inputs[1])
+        links.new(attr.outputs["Color"], bsdf.inputs["Emission Color"])
+        links.new(flip.outputs[0], bsdf.inputs["Emission Strength"])
+    elif kind >= GLOW:
         bsdf.inputs["Emission Color"].default_value = (0.5, 0.2, 0.03, 1) if kind == GLOW else (0.04, 0.2, 0.36, 1)
         bsdf.inputs["Emission Strength"].default_value = 1.0
     return mat

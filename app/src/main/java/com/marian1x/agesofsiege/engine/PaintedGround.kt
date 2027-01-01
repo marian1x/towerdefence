@@ -41,7 +41,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
         val waterFlow: Float = 1f,
         /** Contrast of the painted grass strokes (snow and ash are calmer). */
         val strokes: Float = 1f,
-        /** 1 = laid with ceramic plates and streets of light instead of grass and earth. */
+        /** 1 = paved like a city, with asphalt streets, instead of grass and earth. */
         val tech: Float = 0f,
     )
 
@@ -109,8 +109,8 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                 0x9AA2A8, 0xBCC4C8, 0x5E6A70, 0x30383E,
             )
             Era.CYBERPUNK -> Palette(
-                0x7F93D2, 0xCBD6F8, 0xA9BCEC, 0.2f, 0x8496CE,
-                0x3C4486, 0x545EA8, 0xDCE4FA, 0x6A78B4, glow = 0x4FDCFF, glowAmount = 1f, clouds = 0.25f,
+                0x525E7C, 0x7582A0, 0x3E7A74, 0.2f, 0x465070,
+                0x2A3150, 0x3A4264, 0x9AA6C4, 0x465070, glow = 0x4FDCFF, glowAmount = 1f, clouds = 0.25f,
                 waterDeep = 0x2C7ED0, waterShallow = 0x6CD0F4, foam = 0xF0FCFF, strokes = 0.12f, tech = 1f,
             )
         }
@@ -537,21 +537,27 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             float outside = smoothstep(-0.2, 2.6, max(beyond.x, beyond.y));
                             grass = mix(grass, materialParams.forest.rgb, outside * 0.8);
                             grass *= 1.0 + ((fine.r - 0.5) * 1.35 + (mid.r - 0.5) * 0.35) * strokes;
-                            // Ceramic plates, two tiles wide, with a few seams of running light.
-                            highp vec2 grid = p * 0.5;
-                            highp vec2 cell = floor(grid);
-                            vec2 inCell = fract(grid);
+                            // A plaza of big slabs, one to a tile, crossed by service channels with a line of running light.
+                            float aaP = max(fwidth(p.x) + fwidth(p.y), 0.004) * 0.6;
+                            highp vec2 cell = floor(p);
+                            vec2 toJoint = min(fract(p), 1.0 - fract(p));
                             float tone = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 437.585);
-                            vec2 toSeam = min(inCell, 1.0 - inCell) * 2.0;
-                            float seamAa = max(fwidth(p.x) + fwidth(p.y), 0.004) * 0.6;
-                            float seam = 1.0 - smoothstep(0.022, 0.022 + seamAa, min(toSeam.x, toSeam.y));
-                            float inlay = 1.0 - smoothstep(0.02, 0.02 + seamAa, abs(min(toSeam.x, toSeam.y) - 0.34));
-                            vec3 plate = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, 0.25 + 0.6 * tone + (broad.r - 0.5) * 0.6);
-                            plate = mix(plate, materialParams.forest.rgb, outside * 0.55);
-                            plate *= 1.0 - seam * 0.3;
-                            float run = fract((p.x + p.y) * 0.09 - t * 0.12 + tone);
-                            float circuit = max(seam * step(0.62, fract(tone * 7.3)), inlay * step(0.86, tone));
-                            circuit *= 0.3 + 1.1 * smoothstep(0.75, 1.0, run);
+                            float joint = 1.0 - smoothstep(0.012, 0.012 + aaP, min(toJoint.x, toJoint.y));
+                            vec3 plate = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, clamp(0.28 + 0.34 * tone + (broad.r - 0.5) * 1.3, 0.0, 1.0));
+                            // Every slab is worn a little differently: some carry ribs, some a frame.
+                            float ribs = step(0.9, tone) * step(0.5, fract(p.x * 8.0)) * (1.0 - smoothstep(0.03, 0.1, aaP));
+                            float frame = step(0.55, tone) * step(tone, 0.72) * smoothstep(0.1, 0.1 + aaP, min(toJoint.x, toJoint.y)) * (1.0 - smoothstep(0.13, 0.13 + aaP, min(toJoint.x, toJoint.y)));
+                            plate *= 1.0 - joint * 0.22 - ribs * 0.12 - frame * 0.14;
+                            plate *= 1.0 + (fine.g - 0.5) * 0.12;
+                            highp vec2 lane = abs(fract(p / vec2(6.0, 5.0)) - 0.5) * vec2(6.0, 5.0);
+                            float toLane = min(lane.x, lane.y);
+                            float channel = 1.0 - smoothstep(0.15, 0.15 + aaP, toLane);
+                            plate = mix(plate, materialParams.road.rgb * 1.25, channel * 0.85);
+                            plate = mix(plate, materialParams.grassLight.rgb * 1.35, (1.0 - smoothstep(0.02, 0.02 + aaP, abs(toLane - 0.17))) * 0.6);
+                            plate = mix(plate, materialParams.forest.rgb, outside * 0.45);
+                            highp float along = lane.x < lane.y ? p.y : p.x;
+                            float run = fract(along * 0.11 - t * 0.16 + fract(sin(dot(floor(p / vec2(6.0, 5.0)), vec2(7.1, 3.3))) * 91.7));
+                            float circuit = (1.0 - smoothstep(0.022, 0.022 + aaP, toLane)) * (0.22 + 1.2 * smoothstep(0.7, 1.0, run));
                             plate = mix(plate, materialParams.glow.rgb, min(circuit, 1.0) * 0.75);
                             grass = mix(grass, plate, tech);
                             // Sunlit rim right above the bank.
@@ -563,11 +569,13 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             vec3 dirt = mix(materialParams.road.rgb, materialParams.roadLight.rgb, worn);
                             dirt *= 1.0 + (fine.g - 0.5) * 0.7;
                             dirt *= 1.0 - smoothstep(0.52, 0.72, 1.0 - broad.g) * 0.12;
-                            // Streets: smooth, with a dashed guide light down the middle.
-                            vec3 street = mix(materialParams.road.rgb, materialParams.roadLight.rgb, smoothstep(0.0, 0.5, roadIn));
+                            // Streets: asphalt with painted edges and a dashed line down the middle.
+                            vec3 street = mix(materialParams.road.rgb, materialParams.roadLight.rgb, 0.35 + 0.5 * (fine.g - 0.5) + 0.4 * broad.g);
                             dirt = mix(dirt, street, tech);
-                            float guide = smoothstep(0.5, 0.53, roadIn) * step(0.45, fract((p.x + p.y) * 0.7 - t * 0.5)) * tech;
-                            dirt = mix(dirt, vec3(0.85, 0.97, 1.0), guide * 0.8);
+                            float edgeLine = smoothstep(0.17, 0.17 + aa, roadIn) * (1.0 - smoothstep(0.2, 0.2 + aa, roadIn));
+                            float guide = smoothstep(0.515, 0.515 + aa, roadIn) * step(0.5, fract((p.x + p.y) * 0.8)) * tech;
+                            dirt = mix(dirt, vec3(0.8, 0.85, 0.95), edgeLine * 0.45 * tech);
+                            dirt = mix(dirt, vec3(1.0, 0.8, 0.35), guide * 0.85);
                             // Shade cast by the bank, and a softer one hugging the near edge.
                             dirt *= 1.0 - (1.0 - smoothstep(bankW, bankW + mix(0.08, 0.26, farSide), roadIn)) * mix(0.16, 0.3, farSide);
 
@@ -607,7 +615,7 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
                             float cracks = sunk * onBank * smoothstep(0.5, 0.62, fine.g);
                             // The last age: light along every kerb and shore, in the seams and down the streets.
                             float kerb = smoothstep(bankW - aa, bankW + aa, inside) * (1.0 - smoothstep(bankW + 0.045, bankW + 0.045 + aa * 2.0, inside));
-                            float neon = kerb * 0.95 + (1.0 - sunk) * circuit * 0.6 + sunk * (1.0 - isPond) * guide * 0.7;
+                            float neon = kerb * 0.95 + (1.0 - sunk) * circuit * 0.6 + sunk * (1.0 - isPond) * guide * 0.15;
                             vec3 glowCol = materialParams.glow.rgb * mix(cracks, neon, tech) * materialParams.glow.a * pulse;
                             glowCol += pond * wetness * materialParams.foam.a * (0.8 + 0.2 * pulse);
                             material.emissive = vec4(glowCol, 0.0);

@@ -57,7 +57,6 @@ import com.marian1x.agesofsiege.core.StructureKind
 import com.marian1x.agesofsiege.core.TowerSpecialization
 import com.marian1x.agesofsiege.core.Trade
 import com.marian1x.agesofsiege.core.TradeEnd
-import com.marian1x.agesofsiege.game.EraVisuals.Companion.structureKit
 import com.marian1x.agesofsiege.core.BossKind
 import com.marian1x.agesofsiege.core.Bosses
 import com.marian1x.agesofsiege.engine.BattleArt
@@ -66,6 +65,7 @@ import com.marian1x.agesofsiege.engine.PaintedGround
 import com.marian1x.agesofsiege.engine.SceneryArt
 import com.marian1x.agesofsiege.engine.Mesh
 import com.marian1x.agesofsiege.engine.CyberArt
+import com.marian1x.agesofsiege.engine.Skyscrapers
 import com.marian1x.agesofsiege.engine.KeepArt
 import com.marian1x.agesofsiege.engine.MeshBuilder
 import com.marian1x.agesofsiege.engine.Model
@@ -363,7 +363,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val arsenalFx = ArsenalFx(r3d, models, fx)
     private val lighting = LightingController(r3d)
     private val cam = CameraController(r3d)
-    private val eraVisuals = EraVisuals(r3d, models)
+    private val eraVisuals = EraVisuals(models)
     val realm = RealmView(r3d, models, eraVisuals, profile)
     private val villagers = Villagers(r3d, models)
     private var smokeTimer = 0f
@@ -2424,17 +2424,18 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun mesh(key: String, build: MeshBuilder.() -> Unit): Mesh =
         meshCache.getOrPut(key) { r3d.upload(MeshBuilder().apply(build)) }
 
+    /** Battles are always fought in the Middle Ages; the base wears the age it has reached. */
+    private val shownEra: Era get() = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
+
     private fun baseModelName(s: Structure): String = when (s.defId) {
-        "keep" -> "keep"
-        "wall" -> "wall_block"
-        else -> "${s.defId}_${s.level.coerceIn(1, 3)}"
+        "keep" -> eraVisuals.keepModel(shownEra, s.level)
+        "wall" -> eraVisuals.ofAge("wall_block", shownEra)
+        else -> eraVisuals.ofAge("${s.defId}_${s.level.coerceIn(1, 3)}", shownEra)
     }
 
     private fun headModelName(s: Structure): String? = when (s.defId) {
-        "archer" -> eraVisuals.troopModel("bowman", if (battle != null) Era.MEDIEVAL else campaign.evolution.era)
-        "ballista" -> "ballista_head"
-        "catapult" -> "catapult_head"
-        "repeater" -> "repeater_head"
+        "archer" -> eraVisuals.troopModel("bowman", shownEra)
+        "ballista", "catapult", "repeater" -> eraVisuals.ofAge("${s.defId}_head", shownEra)
         "bombard" -> "bombard_head"
         "dragon" -> "dragon_head"
         else -> null
@@ -2487,7 +2488,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private fun extraPiece(s: Structure, look: String): Piece? = when {
         look.isEmpty() || s.kind == StructureKind.KEEP && beast != null -> null
         s.kind == StructureKind.KEEP -> meshPiece("keep-look-$look-${s.level}", neonMi) {
-            KeepArt.keep(this, KeepSkin.of(keepLook.orEmpty()), s.level, game.keepArchers)
+            KeepArt.keep(this, KeepSkin.of(keepLook.orEmpty()), s.level, game.keepArchers, shownEra)
             KeepArt.guns(this, game.keepCannons, s.level)
         }
         else -> meshPiece("jewels-$look-${s.kind}-${s.w}-${s.h}", neonMi) {
@@ -2496,7 +2497,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }?.also { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
 
     private fun guards(s: Structure): List<Piece> =
-        if (s.kind != StructureKind.KEEP || !showingCity || beast != null) emptyList() else List(game.keepArchers) { modelPiece(eraVisuals.troopModel("bowman", if (battle != null) Era.MEDIEVAL else campaign.evolution.era), 6) }
+        if (s.kind != StructureKind.KEEP || !showingCity || beast != null) emptyList() else List(game.keepArchers) { modelPiece(eraVisuals.troopModel("bowman", shownEra), 6) }
 
     private fun createStructureVisual(s: Structure): StructureVisual {
         val monster = beast
@@ -2515,9 +2516,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             r3d.setTransform(ground.root, s.cx, 0f, s.cy)
             val base = Piece(ground.root, floatArrayOf(-1f, 0f, -1f, 1f, 2.4f, 1f))
             val body = modelPiece(monster.model, 1)
-            return StructureVisual(base, body, null, 0, s.level, s.specialization, if (battle != null) Era.MEDIEVAL else campaign.evolution.era, 0f, lookOf(s), null, emptyList())
+            return StructureVisual(base, body, null, 0, s.level, s.specialization, shownEra, 0f, lookOf(s), null, emptyList())
         }
-        if (battle == null && campaign.evolution.era == Era.CYBERPUNK) return createCyberVisual(s)
         val baseName = baseModelName(s)
         val look = lookOf(s)
         val worn = if (s.kind == StructureKind.KEEP && look.isNotEmpty()) KeepSkin.of(keepLook.orEmpty()) else null
@@ -2525,8 +2525,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         val head = headModelName(s)?.let { modelPiece(it, 6) }
         val headY = models.headY(baseName)
         val trim = if (s.kind == StructureKind.TOWER && battle != null) profile.towerTier(s.defId) else 0
-        val visualEra = if (battle != null) Era.MEDIEVAL else campaign.evolution.era
-        val hasEraDetail = visualEra != Era.MEDIEVAL
+        val visualEra = shownEra
         val isKeep = s.kind == StructureKind.KEEP
         // Another ruler's city doesn't wear one's own colours.
         val skin = if (foeCity || worn != null) null else when (s.kind) {
@@ -2534,29 +2533,20 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             StructureKind.TOWER -> profile.skin(ArmorySlot.TOWERS)
             else -> null
         }
-        if (s.kind != StructureKind.TOWER && (hasEraDetail || skin != null) && worn == null) {
-            base.model?.let { eraVisuals.tint(it, visualEra, skin) }
-        }
+        if (s.kind != StructureKind.TOWER && skin != null && worn == null) base.model?.let { eraVisuals.dress(it, skin) }
         // Co-op: a ring in the builder's colour around every tower and wall.
         val ring = if (battle?.coop != null && (s.kind == StructureKind.TOWER || s.kind == StructureKind.WALL)) CoopInfo.COLORS[s.owner.coerceIn(0, 3)] else null
         val towerTrim = s.kind == StructureKind.TOWER && (s.level >= 4 || s.specialization != null || trim > 0)
-        val keepTrim = isKeep && s.level > 1 && worn == null && (!showingCity || game.keepArchers == 0)
-        val detail = if (ring != null || hasEraDetail || skin != null || towerTrim || keepTrim) {
-            val detailMi = if (!hasEraDetail && (trim > 0 || (s.level >= 4 && !isKeep))) metalTowerMaterial else towerMaterial
+        // (The Keeps of the later ages bring their own corner works.)
+        val keepTrim = isKeep && visualEra == Era.MEDIEVAL && s.level > 1 && worn == null && (!showingCity || game.keepArchers == 0)
+        val detail = if (ring != null || skin != null || towerTrim || keepTrim) {
+            val detailMi = if (trim > 0 || (s.level >= 4 && !isKeep)) metalTowerMaterial else towerMaterial
             meshPiece("tower-detail-$baseName-${s.level}-${s.specialization}-$trim-$ring-$visualEra-$skin-$foeCity", detailMi) {
                 if (s.kind == StructureKind.TOWER) {
                     if (s.towerDef.trap) TowerArt.trapDetail(this, s.level, s.specialization, trim)
                     else {
                         TowerArt.upgradeDetail(this, s.level, s.specialization)
                         if (trim > 0) BattleArt.gildedTrim(this, trim)
-                    }
-                }
-                if (hasEraDetail) {
-                    if (s.kind == StructureKind.TOWER || s.kind == StructureKind.KEEP) {
-                        TowerArt.eraDetail(this, visualEra, s.kind == StructureKind.KEEP)
-                    }
-                    if (s.kind != StructureKind.TOWER && !isKeep) {
-                        push { structureKit(visualEra, s.defId, s.w, s.h, base.top) }
                     }
                 }
                 if (skin != null) {
@@ -2581,34 +2571,6 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         r3d.setTransform(base.root, s.cx, 0f, s.cy)
         detail?.let { r3d.setTransform(it.root, s.cx, 0f, s.cy) }
         return StructureVisual(base, head, detail, aura, s.level, s.specialization, visualEra, headY, look, extraPiece(s, look), guards(s))
-    }
-
-    /** The last age replaces every building by its own. */
-    private fun createCyberVisual(s: Structure): StructureVisual {
-        val isTower = s.kind == StructureKind.TOWER
-        val look = lookOf(s)
-        val trim = if (s.kind == StructureKind.KEEP && look.isNotEmpty() && keepLook != null) KeepSkin.of(keepLook.orEmpty())?.trim else if (foeCity) FOE_COLOR else when (s.kind) {
-            StructureKind.KEEP -> profile.skin(ArmorySlot.KEEP)
-            StructureKind.TOWER, StructureKind.WALL -> profile.skin(ArmorySlot.TOWERS)
-            else -> null
-        }?.color
-        val base = meshPiece("cyber-${s.defId}-${s.level}-${s.specialization}-$trim", neonMi) {
-            when (s.kind) {
-                StructureKind.KEEP -> CyberArt.keep(this, s.level, trim)
-                StructureKind.WALL -> CyberArt.wall(this, trim)
-                StructureKind.TOWER -> CyberArt.tower(this, s.defId, s.level, s.specialization, trim)
-                else -> CyberArt.building(this, s.defId, s.level, trim)
-            }
-        }
-        val head = if (isTower && CyberArt.hasHead(s.defId)) meshPiece("cyber-head-${s.defId}", neonMi) { CyberArt.head(this, s.defId) } else null
-        val aura = if (s.defId == "banner") {
-            r3d.createRenderable(ringMeshCached, bannerAuraMi, shadows = false).also {
-                r3d.setTransform(it, s.cx, 0.03f, s.cy, scale = s.towerRange)
-                r3d.scene.addEntity(it)
-            }
-        } else 0
-        r3d.setTransform(base.root, s.cx, 0f, s.cy)
-        return StructureVisual(base, head, null, aura, s.level, s.specialization, Era.CYBERPUNK, CyberArt.headY(s.defId, s.level), look, extraPiece(s, look), guards(s))
     }
 
     private fun releaseStructureVisual(visual: StructureVisual) {
@@ -2684,7 +2646,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
         levelPieces += groundEntity to null
         val megacity = g.level == null && era == Era.CYBERPUNK
         // Skyscrapers line the horizon of the last age, clear of streets and of the launch pad.
-        val skyline = if (!megacity) null else CyberArt.city(g.width, g.height, terrainSeed, density) { x, z, gap ->
+        val skyline = if (!megacity) null else Skyscrapers.city(g.width, g.height, terrainSeed, density) { x, z, gap ->
             hypot(x - ARK_X, z - ARK_Z) > 4.6f && paintedGround.roadDistance(x, z) > gap
         }
         val scenery = SceneryArt.build(
@@ -2815,7 +2777,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             return
         }
         for (s in game.structures.values) {
-            if (s.defId != "house" || Random.nextFloat() > 0.5f) continue
+            if (s.defId != "house" || shownEra == Era.MODERN || Random.nextFloat() > 0.5f) continue
             val top = models.bounds(baseModelName(s))?.get(4) ?: 1f
             fx.burst(s.cx + 0.12f, top - 0.05f, s.cy - 0.1f, 1, 0xC9CDD2, speed = 0.12f, up = 0.35f, size = 0.11f, life = 2.6f, gravity = -0.12f, grow = true)
         }
@@ -2956,7 +2918,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             else if (play == null) realm.update(campaign, dt, hud.realmSel)
             else if (land != null && map != null) realm.updateOnline(land, map, play.clockMs, dt, hud.realmSel)
         }
-        villagers.update(game, if (b != null) 0f else simDt)
+        villagers.update(game, if (b != null) 0f else simDt, shownEra)
         chimneySmoke(simDt)
         syncStructures(simDt, dt)
         syncDrops(dt)
@@ -3262,9 +3224,9 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
             if (simulating && fx.freeCount(true) > 40) {
                 if (s.defId == "brazier" && Random.nextFloat() < realDt * 4.5f) {
-                    fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.35f, 1.05f, s.cy + (Random.nextFloat() - 0.5f) * 0.35f, TowerArt.FIRE, size = 0.045f, life = 0.55f, glowIntensity = 2.8f, rise = 0.7f)
+                    fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.35f, v.headY + 0.1f, s.cy + (Random.nextFloat() - 0.5f) * 0.35f, TowerArt.FIRE, size = 0.045f, life = 0.55f, glowIntensity = 2.8f, rise = 0.7f)
                 } else if (s.defId == "frost" && Random.nextFloat() < realDt * 2.5f) {
-                    fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.4f, 1.2f, s.cy + (Random.nextFloat() - 0.5f) * 0.4f, TowerArt.ICE, size = 0.038f, life = 0.65f, glowIntensity = 2.4f, rise = 0.35f)
+                    fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.4f, v.headY + 0.1f, s.cy + (Random.nextFloat() - 0.5f) * 0.4f, TowerArt.ICE, size = 0.038f, life = 0.65f, glowIntensity = 2.4f, rise = 0.35f)
                 } else if (s.defId == "storm" && Random.nextFloat() < realDt * 5f) {
                     fx.mote(s.cx + (Random.nextFloat() - 0.5f) * 0.42f, v.headY + (Random.nextFloat() - 0.5f) * 0.42f, s.cy + (Random.nextFloat() - 0.5f) * 0.42f, 0xC9B4FF, size = 0.032f, life = 0.28f, glowIntensity = 3.6f)
                 }

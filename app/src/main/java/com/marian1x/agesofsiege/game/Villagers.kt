@@ -1,6 +1,7 @@
 package com.marian1x.agesofsiege.game
 
 import com.marian1x.agesofsiege.core.BaseGame
+import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.Phase
 import com.marian1x.agesofsiege.core.Structure
 import com.marian1x.agesofsiege.core.StructureKind
@@ -37,12 +38,18 @@ class Villagers(private val r3d: Renderer3D, private val models: ModelLibrary) {
 
     private fun door(keep: Structure) = floatArrayOf(keep.cx - keep.w / 2f - 0.2f, keep.cy + 0.3f)
 
-    fun update(g: BaseGame, dt: Float) {
+    private var dressed = Era.MEDIEVAL
+
+    fun update(g: BaseGame, dt: Float, era: Era) {
+        if (era != dressed) clear()
+        dressed = era
         val keep = g.structures.values.firstOrNull { it.kind == StructureKind.KEEP } ?: return
         val work = workplaces(g)
         val wanted = (2 + work.size).coerceAtMost(9)
         while (list.size < wanted) {
-            val name = if (list.size % 3 == 1) "villager_f" else "villager"
+            // People dress for their age.
+            val plain = if (list.size % 3 == 1) "villager_f" else "villager"
+            val name = if (era == Era.MEDIEVAL) plain else "${plain}_${era.name.lowercase()}"
             val v = V(models.acquire(name, 4), 0.55f)
             val d = door(keep)
             v.x = d[0]; v.z = d[1]; v.tx = v.x; v.tz = v.z

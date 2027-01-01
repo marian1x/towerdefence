@@ -202,47 +202,6 @@ internal object TowerArt {
         }
     }
 
-    /** Distinct 3D era architecture trims around towers & the Keep in Evolution Mode (Gunpowder -> Cyberpunk). */
-    fun eraDetail(builder: MeshBuilder, era: Era, isKeep: Boolean) = with(builder) {
-        val r = if (isKeep) 1.02f else 0.48f
-        val hBase = if (isKeep) 0.14f else 0.08f
-        when (era) {
-            Era.MEDIEVAL -> Unit
-            Era.GUNPOWDER -> {
-                // Star-fort iron plinth & 4 bronze bastion finials.
-                prism(8, r * 1.08f, r * 1.02f, 0.01f, hBase, 0x8A8490, BRONZE)
-                for (i in 0 until 4) push {
-                    rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
-                    translate(r * 0.96f, 0f, 0f)
-                    prism(6, 0.08f, 0.06f, hBase, hBase + if (isKeep) 0.55f else 0.32f, BRONZE, BRASS)
-                    ico(0.065f, BRASS, 0, cy = hBase + if (isKeep) 0.59f else 0.36f)
-                }
-            }
-            Era.INDUSTRIAL -> {
-                // Riveted steel armor ring + twin iron smokestack/antenna struts.
-                prism(8, r * 1.1f, r * 1.06f, 0.01f, hBase + 0.05f, 0x6E7E94, 0x9CB0C2)
-                for (side in listOf(-1f, 1f)) push {
-                    translate(side * r * 0.88f, 0f, -r * 0.62f)
-                    val top = if (isKeep) 1.65f else 1.05f
-                    prism(6, 0.065f, 0.05f, hBase, top, 0x7E8EA4, 0xB4CCDC)
-                    prism(6, 0.085f, 0.085f, top - 0.12f, top - 0.04f, BRONZE)
-                }
-            }
-            Era.MODERN -> {
-                // Sleek titanium pad + 4 tactical radar/sensor posts with teal emitters.
-                prism(8, r * 1.12f, r * 1.08f, 0.01f, hBase + 0.04f, 0x9AA8B4, 0x5FDCD0)
-                for (i in 0 until 4) push {
-                    rotateY(i * MeshBuilder.TAU / 4f + MeshBuilder.TAU / 8f)
-                    translate(r * 0.96f, 0f, 0f)
-                    cbox(0.09f, 0.09f, hBase, hBase + if (isKeep) 0.72f else 0.44f, 0xC6D0D8, 0x5FDCD0)
-                    cbox(0.13f, 0.04f, hBase + if (isKeep) 0.66f else 0.39f, hBase + if (isKeep) 0.78f else 0.49f, 0x4FD1C5)
-                }
-            }
-            // The last age has its own buildings (CyberArt).
-            Era.CYBERPUNK -> Unit
-        }
-    }
-
     private fun crystal(builder: MeshBuilder, radius: Float, low: Float, high: Float) = with(builder) {
         val middle = low + (high - low) * 0.54f
         prism(5, radius * 0.45f, radius, low, middle, ICE_SHADOW)

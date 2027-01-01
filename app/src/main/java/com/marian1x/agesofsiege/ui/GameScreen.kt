@@ -997,8 +997,7 @@ private fun CostAmount(kind: ResourceKind, amount: Int, color: Color, fontSize: 
 
 @Composable
 private fun BuildIcon(id: String, era: Era, modifier: Modifier) {
-    if (era == Era.CYBERPUNK) Image(remember(id) { cyberIcon(id) }, contentDescription = nameOf(id, era), modifier = modifier)
-    else Image(painterResource(buildIconRes(id)), contentDescription = nameOf(id), modifier = modifier)
+    Image(buildPainter(id, era), contentDescription = nameOf(id, era), modifier = modifier)
 }
 
 /** Orders to towers make no sense in the city of somebody else. */

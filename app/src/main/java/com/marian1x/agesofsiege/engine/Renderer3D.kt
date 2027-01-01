@@ -770,7 +770,7 @@ class Renderer3D(context: Context) {
             data.put((MeshBuilder.srgbToLinear(c shr 16 and 0xff) * 255f + 0.5f).toInt().toByte())
             data.put((MeshBuilder.srgbToLinear(c shr 8 and 0xff) * 255f + 0.5f).toInt().toByte())
             data.put((MeshBuilder.srgbToLinear(c and 0xff) * 255f + 0.5f).toInt().toByte())
-            data.put(if (c and MeshBuilder.NEON != 0) 0 else 255.toByte())
+            data.put(MeshBuilder.paint(c).toByte())
         }
         data.flip()
         val vb = VertexBuffer.Builder()

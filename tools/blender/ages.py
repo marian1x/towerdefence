@@ -562,6 +562,98 @@ def hover_mech():
 
 RED_C = 0xC8402E
 
+# ------------------------------------------------------------------ townspeople
+
+def hair(k, y, r, color, bun=False):
+    """A cap of hair with a fringe, and a bun at the back."""
+    k.lathe([(r * 1.04, y + r * 0.36), (r * 1.0, y + r * 0.62), (r * 0.72, y + r * 0.94), (0.0, y + r * 1.1)], color, n=14, dense=9)
+    k.hull([(sx * r * a, y + r * b, r * d) for sx in (-1, 1) for a, b, d in ((0.1, 0.66, 0.86), (0.9, 0.34, 0.5), (0.8, 0.62, 0.5), (0.1, 0.5, 0.98), (0.5, 0.44, 0.88))], color)
+    k.hull([(sx * r * a, y + r * b, r * d) for sx in (-1, 1) for a, b, d in ((1.02, 0.45, 0.0), (0.92, -0.35, -0.2), (0.6, -0.5, -0.95), (0.8, 0.4, -0.8))], color)
+    if bun:
+        k.ball(r * 0.36, color, 0, y + r * 0.45, -r * 1.12, mat=MATTE, n=10)
+
+
+def lapels(k, coat, shirt, tie=None):
+    """An open coat over a shirt."""
+    k.bone = "torso"
+    k.hull([(sx * a, b, z) for sx in (-1, 1) for a, b, z in ((0.045, 0.345, 0.07), (0.045, 0.345, 0.098), (0.03, 0.23, 0.1), (0.03, 0.23, 0.116))], shirt)
+    if tie:
+        k.hull([(sx * a, b, z) for sx in (-1, 1) for a, b, z in ((0.012, 0.34, 0.1), (0.018, 0.25, 0.118), (0.0, 0.23, 0.12), (0.006, 0.34, 0.085))], tie)
+    for sx in (-1, 1):
+        k.hull([(sx * a, b, z) for a, b, z in ((0.05, 0.35, 0.09), (0.085, 0.32, 0.092), (0.035, 0.24, 0.12), (0.055, 0.35, 0.105), (0.03, 0.245, 0.11))], mix(coat, 0x000000, 0.2))
+
+
+def townsman(age):
+    k = Kit(341 + len(age))
+    coat, legs_c, boots, shirt, tie = dict(gunpowder=(0x8A3E34, 0xC9B48A, 0x2E2A2C, WHITE, None), industrial=(0x6A5240, 0x4A4E5A, 0x2A2420, 0xD8D0BC, 0xB0483A),
+                                           modern=(0xE08A2E, 0x3E4E74, 0x3A3A42, 0x2E3640, None), cyberpunk=(0x33406A, 0x28304C, PEARL, 0x1E2640, None))[age]
+    legs(k, boots, legs_c)
+    torso(k, coat, belt=LEATHER_D if age != "cyberpunk" else CYAN, skirt=coat if age in ("gunpowder", "cyberpunk") else None, buckle=BRASS)
+    arms(k, coat, SKIN, cuff=WHITE if age == "gunpowder" else CYAN if age == "cyberpunk" else None)
+    if age != "modern":
+        lapels(k, coat, shirt, tie)
+    y, r = head(k, SKIN, eyes=0x5A6A4A, brow=0x5A3A20, mood=0.1)
+    hair(k, y, r, 0x5A3A20 if age != "cyberpunk" else 0x2E2440)
+    if age == "gunpowder":
+        # Three-cornered hat.
+        k.lathe([(r * 0.98, y + r * 0.6), (r * 0.92, y + r * 1.0), (r * 0.6, y + r * 1.2), (0.0, y + r * 1.25)], 0x3A2C2A, n=14, dense=9)
+        for i in range(3):
+            a = math.radians(90 + i * 120)
+            b = a + TAU / 3
+            p, q = (math.cos(a) * r * 1.6, math.sin(a) * r * 1.6), (math.cos(b) * r * 1.6, math.sin(b) * r * 1.6)
+            k.hull([(p[0], y + r * 0.6, p[1]), (q[0], y + r * 0.6, q[1]), (p[0] * 0.5, y + r * 0.6, p[1] * 0.5), (q[0] * 0.5, y + r * 0.6, q[1] * 0.5), (p[0] * 0.95, y + r * 0.78, p[1] * 0.95), (q[0] * 0.95, y + r * 0.78, q[1] * 0.95),
+                    ((p[0] + q[0]) * 0.48, y + r * 1.06, (p[1] + q[1]) * 0.48), ((p[0] + q[0]) * 0.44, y + r * 0.6, (p[1] + q[1]) * 0.44)], 0x4A3834)
+    elif age == "industrial":
+        # Bowler hat.
+        k.lathe([(r * 1.34, y + r * 0.6), (r * 1.36, y + r * 0.66), (r * 1.0, y + r * 0.66), (r * 0.98, y + r * 1.06), (r * 0.66, y + r * 1.34), (0.0, y + r * 1.42)], 0x34302E, n=18, dense=9)
+        k.lathe([(r * 1.02, y + r * 0.66), (r * 1.01, y + r * 0.82)], 0xB0483A, n=18)
+    elif age == "modern":
+        # A builder: safety vest and hard hat.
+        k.bone = "torso"
+        for sx in (-1, 1):
+            k.hull([(sx * a, b, z) for a, b, z in ((0.05, 0.35, 0.085), (0.075, 0.35, 0.085), (0.055, 0.22, 0.108), (0.08, 0.22, 0.1), (0.05, 0.35, 0.1), (0.075, 0.35, 0.1), (0.055, 0.22, 0.12), (0.08, 0.22, 0.112))], 0xEAF27A)
+        k.bone = "head"
+        k.lathe([(r * 1.16, y + r * 0.5), (r * 1.18, y + r * 0.56), (r * 1.05, y + r * 0.62), (r * 0.96, y + r * 1.0), (r * 0.6, y + r * 1.24), (0.0, y + r * 1.3)], 0xF6C832, n=16, mat=GLOSS, dense=9)
+        k.hull([(sx * r * a, y + r * b, r * d) for sx in (-1, 1) for a, b, d in ((0.7, 0.52, 0.8), (0.0, 0.5, 1.5), (0.45, 0.5, 1.36), (0.7, 0.6, 0.8), (0.0, 0.57, 1.5), (0.45, 0.57, 1.36))], 0xF6C832, mat=GLOSS)
+    else:
+        # Glasses of light and a headset.
+        k.hull([(sx * r * a, y + r * b, r * d) for sx in (-1, 1) for a, b, d in ((0.0, 0.24, 1.12), (0.0, -0.02, 1.14), (0.62, 0.24, 0.94), (0.6, 0.0, 0.96), (0.96, 0.18, 0.4), (0.96, 0.06, 0.4))], CYAN, mat=FROST)
+        for sx in (-1, 1):
+            k.ball(r * 0.26, PEARL, sx * r * 1.04, y + r * 0.08, 0.0, n=8)
+    return k
+
+
+def townswoman(age):
+    k = Kit(351 + len(age))
+    dress, top, boots, locks = dict(gunpowder=(0x4E7A9A, 0x4E7A9A, LEATHER_D, 0xA8622C), industrial=(0x7A3E5A, 0xE6DCC8, LEATHER_D, 0x3A2620),
+                                    modern=(0xD85A6A, 0xF2F0EA, 0xF0F0F4, 0xD8A850), cyberpunk=(0xC84AA8, PEARL, 0x2A3050, 0x6ADCF0))[age]
+    legs(k, boots, SKIN if age == "modern" else mix(dress, 0x101828, 0.4))
+    torso(k, top, belt=mix(dress, 0x000000, 0.25), skirt=dress, buckle=BRASS if age != "cyberpunk" else CYAN)
+    arms(k, top, SKIN, cuff=WHITE if age == "gunpowder" else CYAN if age == "cyberpunk" else None)
+    if age == "gunpowder":
+        k.bone = "torso"
+        k.hull([(sx * a, b, z) for sx in (-1, 1) for a, b, z in ((0.05, 0.19, 0.1), (0.05, 0.19, 0.125), (0.075, 0.1, 0.13), (0.075, 0.1, 0.15))], WHITE)
+    y, r = head(k, SKIN, eyes=0x4A7A8A, brow=mix(locks, 0x201010, 0.5), mood=0.0)
+    hair(k, y, r, locks, bun=age != "modern")
+    if age == "gunpowder":
+        # White bonnet.
+        k.lathe([(r * 1.16, y + r * 0.5), (r * 1.12, y + r * 0.62), (r * 1.12, y + r * 0.8), (r * 0.74, y + r * 1.16), (0.0, y + r * 1.26)], WHITE, n=14, dense=9)
+    elif age == "industrial":
+        # Wide hat with a ribbon and a flower.
+        k.lathe([(r * 1.6, y + r * 0.62), (r * 1.62, y + r * 0.68), (r * 0.94, y + r * 0.72), (r * 0.86, y + r * 1.04), (0.0, y + r * 1.12)], 0xE8D8B4, n=18, dense=9)
+        k.lathe([(r * 0.97, y + r * 0.72), (r * 0.94, y + r * 0.86)], dress, n=18)
+        k.ball(r * 0.22, 0xE0596A, r * 0.8, y + r * 0.88, r * 0.5, mat=MATTE, n=8)
+    elif age == "modern":
+        k.ball(r * 0.34, locks, 0, y + r * 0.2, -r * 1.2, mat=MATTE, n=10)
+        k.hull([(sx * r * a, y + r * b, r * d) for sx in (-1, 1) for a, b, d in ((0.2, 0.3, -1.1), (0.24, -0.3, -1.4), (0.08, -0.9, -1.35), (0.16, -0.2, -1.15))], locks)
+    else:
+        k.lathe([(r * 1.07, y + r * 0.52), (r * 1.08, y + r * 0.62), (r * 1.03, y + r * 0.7)], CYAN, n=16, mat=FROST)
+    return k
+
+
+AGE_NAMES = ("gunpowder", "industrial", "modern", "cyberpunk")
+TOWNSFOLK = {**{"villager_" + a: (lambda a=a: townsman(a)) for a in AGE_NAMES}, **{"villager_f_" + a: (lambda a=a: townswoman(a)) for a in AGE_NAMES}}
+
 SOLDIERS = dict(swordsman_gunpowder=pike_guard, archer_crew_gunpowder=sharpshooter, knight_gunpowder=dragoon,
                 swordsman_industrial=trench_infantry, archer_crew_industrial=marksman,
                 swordsman_modern=assault_infantry, archer_crew_modern=drone_operator,

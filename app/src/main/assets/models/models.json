@@ -3,13 +3,61 @@
   "headY": 0.5,
   "height": 0.65
  },
+ "archer_1_cyberpunk": {
+  "headY": 0.6,
+  "height": 0.67
+ },
+ "archer_1_gunpowder": {
+  "headY": 0.52,
+  "height": 0.628
+ },
+ "archer_1_industrial": {
+  "headY": 0.54,
+  "height": 0.63
+ },
+ "archer_1_modern": {
+  "headY": 0.52,
+  "height": 0.56
+ },
  "archer_2": {
   "headY": 0.66,
   "height": 0.811
  },
+ "archer_2_cyberpunk": {
+  "headY": 0.78,
+  "height": 1.214
+ },
+ "archer_2_gunpowder": {
+  "headY": 0.68,
+  "height": 0.788
+ },
+ "archer_2_industrial": {
+  "headY": 0.7,
+  "height": 0.794
+ },
+ "archer_2_modern": {
+  "headY": 0.68,
+  "height": 1.206
+ },
  "archer_3": {
   "headY": 0.84,
   "height": 1.499
+ },
+ "archer_3_cyberpunk": {
+  "headY": 0.98,
+  "height": 1.414
+ },
+ "archer_3_gunpowder": {
+  "headY": 0.86,
+  "height": 1.559
+ },
+ "archer_3_industrial": {
+  "headY": 0.88,
+  "height": 1.199
+ },
+ "archer_3_modern": {
+  "headY": 0.86,
+  "height": 1.386
  },
  "archer_crew": {
   "animations": [
@@ -83,34 +131,166 @@
   "headY": 0.44,
   "height": 0.55
  },
+ "ballista_1_cyberpunk": {
+  "headY": 0.42,
+  "height": 0.42
+ },
+ "ballista_1_gunpowder": {
+  "headY": 0.402,
+  "height": 0.552
+ },
+ "ballista_1_industrial": {
+  "headY": 0.382,
+  "height": 0.395
+ },
+ "ballista_1_modern": {
+  "headY": 0.382,
+  "height": 0.381
+ },
  "ballista_2": {
   "headY": 0.58,
   "height": 0.757
+ },
+ "ballista_2_cyberpunk": {
+  "headY": 0.56,
+  "height": 0.56
+ },
+ "ballista_2_gunpowder": {
+  "headY": 0.542,
+  "height": 0.692
+ },
+ "ballista_2_industrial": {
+  "headY": 0.522,
+  "height": 0.535
+ },
+ "ballista_2_modern": {
+  "headY": 0.522,
+  "height": 0.54
  },
  "ballista_3": {
   "headY": 0.74,
   "height": 0.97
  },
+ "ballista_3_cyberpunk": {
+  "headY": 0.72,
+  "height": 0.72
+ },
+ "ballista_3_gunpowder": {
+  "headY": 0.702,
+  "height": 0.852
+ },
+ "ballista_3_industrial": {
+  "headY": 0.682,
+  "height": 0.695
+ },
+ "ballista_3_modern": {
+  "headY": 0.682,
+  "height": 0.737
+ },
  "ballista_head": {
   "height": 0.355
+ },
+ "ballista_head_cyberpunk": {
+  "height": 0.35
+ },
+ "ballista_head_gunpowder": {
+  "height": 0.384
+ },
+ "ballista_head_industrial": {
+  "height": 0.42
+ },
+ "ballista_head_modern": {
+  "height": 0.41
  },
  "banner_1": {
   "height": 1.64
  },
+ "banner_1_cyberpunk": {
+  "height": 1.274
+ },
+ "banner_1_gunpowder": {
+  "height": 1.68
+ },
+ "banner_1_industrial": {
+  "height": 1.63
+ },
+ "banner_1_modern": {
+  "height": 1.626
+ },
  "banner_2": {
   "height": 1.76
+ },
+ "banner_2_cyberpunk": {
+  "height": 1.374
+ },
+ "banner_2_gunpowder": {
+  "height": 1.78
+ },
+ "banner_2_industrial": {
+  "height": 1.73
+ },
+ "banner_2_modern": {
+  "height": 1.726
  },
  "banner_3": {
   "height": 1.88
  },
+ "banner_3_cyberpunk": {
+  "height": 1.474
+ },
+ "banner_3_gunpowder": {
+  "height": 1.88
+ },
+ "banner_3_industrial": {
+  "height": 1.83
+ },
+ "banner_3_modern": {
+  "height": 1.826
+ },
  "barracks_1": {
   "height": 0.801
+ },
+ "barracks_1_cyberpunk": {
+  "height": 0.4
+ },
+ "barracks_1_gunpowder": {
+  "height": 0.92
+ },
+ "barracks_1_industrial": {
+  "height": 0.506
+ },
+ "barracks_1_modern": {
+  "height": 0.719
  },
  "barracks_2": {
   "height": 1.001
  },
+ "barracks_2_cyberpunk": {
+  "height": 0.555
+ },
+ "barracks_2_gunpowder": {
+  "height": 1.062
+ },
+ "barracks_2_industrial": {
+  "height": 0.768
+ },
+ "barracks_2_modern": {
+  "height": 0.779
+ },
  "barracks_3": {
   "height": 1.419
+ },
+ "barracks_3_cyberpunk": {
+  "height": 1.014
+ },
+ "barracks_3_gunpowder": {
+  "height": 1.181
+ },
+ "barracks_3_industrial": {
+  "height": 1.159
+ },
+ "barracks_3_modern": {
+  "height": 0.839
  },
  "beast_colossus": {
   "animations": [
@@ -173,13 +353,61 @@
   "headY": 0.72,
   "height": 1.051
  },
+ "brazier_1_cyberpunk": {
+  "headY": 0.82,
+  "height": 0.83
+ },
+ "brazier_1_gunpowder": {
+  "headY": 0.78,
+  "height": 1.115
+ },
+ "brazier_1_industrial": {
+  "headY": 0.8,
+  "height": 1.07
+ },
+ "brazier_1_modern": {
+  "headY": 0.78,
+  "height": 1.055
+ },
  "brazier_2": {
   "headY": 0.82,
   "height": 1.218
  },
+ "brazier_2_cyberpunk": {
+  "headY": 0.94,
+  "height": 1.035
+ },
+ "brazier_2_gunpowder": {
+  "headY": 0.88,
+  "height": 1.265
+ },
+ "brazier_2_industrial": {
+  "headY": 0.91,
+  "height": 1.23
+ },
+ "brazier_2_modern": {
+  "headY": 0.89,
+  "height": 1.215
+ },
  "brazier_3": {
   "headY": 0.94,
   "height": 1.406
+ },
+ "brazier_3_cyberpunk": {
+  "headY": 1.08,
+  "height": 1.175
+ },
+ "brazier_3_gunpowder": {
+  "headY": 1.0,
+  "height": 1.435
+ },
+ "brazier_3_industrial": {
+  "headY": 1.04,
+  "height": 1.41
+ },
+ "brazier_3_modern": {
+  "headY": 1.02,
+  "height": 1.395
  },
  "brute": {
   "animations": [
@@ -201,16 +429,76 @@
   "headY": 0.306,
   "height": 0.396
  },
+ "catapult_1_cyberpunk": {
+  "headY": 0.3,
+  "height": 0.4
+ },
+ "catapult_1_gunpowder": {
+  "headY": 0.264,
+  "height": 0.407
+ },
+ "catapult_1_industrial": {
+  "headY": 0.264,
+  "height": 0.39
+ },
+ "catapult_1_modern": {
+  "headY": 0.244,
+  "height": 0.44
+ },
  "catapult_2": {
   "headY": 0.426,
   "height": 0.574
+ },
+ "catapult_2_cyberpunk": {
+  "headY": 0.42,
+  "height": 0.52
+ },
+ "catapult_2_gunpowder": {
+  "headY": 0.364,
+  "height": 0.507
+ },
+ "catapult_2_industrial": {
+  "headY": 0.364,
+  "height": 0.49
+ },
+ "catapult_2_modern": {
+  "headY": 0.344,
+  "height": 0.54
  },
  "catapult_3": {
   "headY": 0.566,
   "height": 1.149
  },
+ "catapult_3_cyberpunk": {
+  "headY": 0.56,
+  "height": 0.66
+ },
+ "catapult_3_gunpowder": {
+  "headY": 0.504,
+  "height": 1.089
+ },
+ "catapult_3_industrial": {
+  "headY": 0.504,
+  "height": 0.825
+ },
+ "catapult_3_modern": {
+  "headY": 0.484,
+  "height": 0.822
+ },
  "catapult_head": {
   "height": 0.5
+ },
+ "catapult_head_cyberpunk": {
+  "height": 0.682
+ },
+ "catapult_head_gunpowder": {
+  "height": 0.554
+ },
+ "catapult_head_industrial": {
+  "height": 0.646
+ },
+ "catapult_head_modern": {
+  "height": 0.506
  },
  "dragon_1": {
   "headY": 0.5,
@@ -231,25 +519,145 @@
   "headY": 1.17,
   "height": 1.12
  },
+ "frost_1_cyberpunk": {
+  "headY": 0.96,
+  "height": 1.02
+ },
+ "frost_1_gunpowder": {
+  "headY": 1.04,
+  "height": 0.92
+ },
+ "frost_1_industrial": {
+  "headY": 0.97,
+  "height": 1.01
+ },
+ "frost_1_modern": {
+  "headY": 0.92,
+  "height": 0.91
+ },
  "frost_2": {
   "headY": 1.29,
   "height": 1.3
+ },
+ "frost_2_cyberpunk": {
+  "headY": 1.1,
+  "height": 1.16
+ },
+ "frost_2_gunpowder": {
+  "headY": 1.16,
+  "height": 1.04
+ },
+ "frost_2_industrial": {
+  "headY": 1.09,
+  "height": 1.13
+ },
+ "frost_2_modern": {
+  "headY": 1.04,
+  "height": 1.03
  },
  "frost_3": {
   "headY": 1.41,
   "height": 1.48
  },
+ "frost_3_cyberpunk": {
+  "headY": 1.26,
+  "height": 1.32
+ },
+ "frost_3_gunpowder": {
+  "headY": 1.3,
+  "height": 1.18
+ },
+ "frost_3_industrial": {
+  "headY": 1.23,
+  "height": 1.27
+ },
+ "frost_3_modern": {
+  "headY": 1.18,
+  "height": 1.17
+ },
  "house_1": {
   "height": 0.795
+ },
+ "house_1_cyberpunk": {
+  "height": 0.563
+ },
+ "house_1_gunpowder": {
+  "height": 0.797
+ },
+ "house_1_industrial": {
+  "height": 0.75
+ },
+ "house_1_modern": {
+  "height": 0.49
  },
  "house_2": {
   "height": 1.146
  },
+ "house_2_cyberpunk": {
+  "height": 1.134
+ },
+ "house_2_gunpowder": {
+  "height": 0.995
+ },
+ "house_2_industrial": {
+  "height": 0.93
+ },
+ "house_2_modern": {
+  "height": 0.655
+ },
  "house_3": {
   "height": 1.136
  },
+ "house_3_cyberpunk": {
+  "height": 1.454
+ },
+ "house_3_gunpowder": {
+  "height": 1.157
+ },
+ "house_3_industrial": {
+  "height": 1.13
+ },
+ "house_3_modern": {
+  "height": 1.231
+ },
  "keep": {
   "height": 2.719
+ },
+ "keep_1_cyberpunk": {
+  "height": 2.685
+ },
+ "keep_1_gunpowder": {
+  "height": 2.199
+ },
+ "keep_1_industrial": {
+  "height": 2.364
+ },
+ "keep_1_modern": {
+  "height": 2.106
+ },
+ "keep_2_cyberpunk": {
+  "height": 2.885
+ },
+ "keep_2_gunpowder": {
+  "height": 2.319
+ },
+ "keep_2_industrial": {
+  "height": 2.494
+ },
+ "keep_2_modern": {
+  "height": 2.366
+ },
+ "keep_3_cyberpunk": {
+  "height": 3.085
+ },
+ "keep_3_gunpowder": {
+  "height": 2.439
+ },
+ "keep_3_industrial": {
+  "height": 2.624
+ },
+ "keep_3_modern": {
+  "height": 2.626
  },
  "knight": {
   "animations": [
@@ -292,11 +700,47 @@
  "lumber_1": {
   "height": 0.711
  },
+ "lumber_1_cyberpunk": {
+  "height": 0.705
+ },
+ "lumber_1_gunpowder": {
+  "height": 0.968
+ },
+ "lumber_1_industrial": {
+  "height": 0.948
+ },
+ "lumber_1_modern": {
+  "height": 0.41
+ },
  "lumber_2": {
   "height": 0.711
  },
+ "lumber_2_cyberpunk": {
+  "height": 0.895
+ },
+ "lumber_2_gunpowder": {
+  "height": 1.068
+ },
+ "lumber_2_industrial": {
+  "height": 1.068
+ },
+ "lumber_2_modern": {
+  "height": 0.44
+ },
  "lumber_3": {
   "height": 0.989
+ },
+ "lumber_3_cyberpunk": {
+  "height": 1.085
+ },
+ "lumber_3_gunpowder": {
+  "height": 1.168
+ },
+ "lumber_3_industrial": {
+  "height": 1.188
+ },
+ "lumber_3_modern": {
+  "height": 0.47
  },
  "outrider": {
   "animations": [
@@ -327,11 +771,47 @@
  "quarry_1": {
   "height": 0.393
  },
+ "quarry_1_cyberpunk": {
+  "height": 1.088
+ },
+ "quarry_1_gunpowder": {
+  "height": 0.802
+ },
+ "quarry_1_industrial": {
+  "height": 1.035
+ },
+ "quarry_1_modern": {
+  "height": 0.481
+ },
  "quarry_2": {
   "height": 0.75
  },
+ "quarry_2_cyberpunk": {
+  "height": 1.188
+ },
+ "quarry_2_gunpowder": {
+  "height": 0.802
+ },
+ "quarry_2_industrial": {
+  "height": 1.135
+ },
+ "quarry_2_modern": {
+  "height": 0.51
+ },
  "quarry_3": {
   "height": 1.059
+ },
+ "quarry_3_cyberpunk": {
+  "height": 1.287
+ },
+ "quarry_3_gunpowder": {
+  "height": 1.024
+ },
+ "quarry_3_industrial": {
+  "height": 1.235
+ },
+ "quarry_3_modern": {
+  "height": 0.628
  },
  "raider": {
   "animations": [
@@ -362,16 +842,76 @@
   "headY": 0.414,
   "height": 0.48
  },
+ "repeater_1_cyberpunk": {
+  "headY": 0.4,
+  "height": 0.5
+ },
+ "repeater_1_gunpowder": {
+  "headY": 0.364,
+  "height": 0.482
+ },
+ "repeater_1_industrial": {
+  "headY": 0.362,
+  "height": 0.445
+ },
+ "repeater_1_modern": {
+  "headY": 0.364,
+  "height": 0.362
+ },
  "repeater_2": {
   "headY": 0.534,
   "height": 0.6
+ },
+ "repeater_2_cyberpunk": {
+  "headY": 0.54,
+  "height": 0.64
+ },
+ "repeater_2_gunpowder": {
+  "headY": 0.484,
+  "height": 0.602
+ },
+ "repeater_2_industrial": {
+  "headY": 0.482,
+  "height": 0.565
+ },
+ "repeater_2_modern": {
+  "headY": 0.484,
+  "height": 0.53
  },
  "repeater_3": {
   "headY": 0.674,
   "height": 0.74
  },
+ "repeater_3_cyberpunk": {
+  "headY": 0.7,
+  "height": 0.8
+ },
+ "repeater_3_gunpowder": {
+  "headY": 0.624,
+  "height": 0.742
+ },
+ "repeater_3_industrial": {
+  "headY": 0.622,
+  "height": 0.705
+ },
+ "repeater_3_modern": {
+  "headY": 0.624,
+  "height": 0.67
+ },
  "repeater_head": {
   "height": 0.485
+ },
+ "repeater_head_cyberpunk": {
+  "height": 0.44
+ },
+ "repeater_head_gunpowder": {
+  "height": 0.342
+ },
+ "repeater_head_industrial": {
+  "height": 0.56
+ },
+ "repeater_head_modern": {
+  "height": 0.645
  },
  "rival": {
   "animations": [
@@ -501,7 +1041,111 @@
   ],
   "height": 1.0
  },
+ "villager_cyberpunk": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
  "villager_f": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "villager_f_cyberpunk": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "villager_f_gunpowder": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "villager_f_industrial": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "villager_f_modern": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "villager_gunpowder": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "villager_industrial": {
+  "animations": [
+   "attack-melee-right",
+   "die",
+   "holding-both-shoot",
+   "holding-right",
+   "holding-right-shoot",
+   "idle",
+   "sprint",
+   "walk"
+  ],
+  "height": 1.0
+ },
+ "villager_modern": {
   "animations": [
    "attack-melee-right",
    "die",
@@ -516,6 +1160,18 @@
  },
  "wall_block": {
   "height": 0.62
+ },
+ "wall_block_cyberpunk": {
+  "height": 0.59
+ },
+ "wall_block_gunpowder": {
+  "height": 0.55
+ },
+ "wall_block_industrial": {
+  "height": 0.55
+ },
+ "wall_block_modern": {
+  "height": 0.66
  },
  "warlord": {
   "animations": [

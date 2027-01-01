@@ -844,6 +844,7 @@ FIGURES = dict(archer_crew=archer_crew, swordsman=swordsman, knight=knight, pike
 ages.setup(globals())
 FIGURES.update(ages.SOLDIERS)
 FIGURES.update(ages.VEHICLES)
+FIGURES.update(ages.TOWNSFOLK)
 
 
 def build(name):

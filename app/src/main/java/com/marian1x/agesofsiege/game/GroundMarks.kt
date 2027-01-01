@@ -25,7 +25,7 @@ internal class GroundMarks(private val r3d: Renderer3D) {
             used = 0
         }
 
-        fun put(x: Float, z: Float, size: Float) {
+        fun put(x: Float, z: Float, size: Float, y: Float = 0f) {
             if (used == entities.size) {
                 entities += r3d.createRenderable(mesh, mi, shadows = false).also { r3d.setPriority(it, 2) }
                 shown += false
@@ -34,7 +34,7 @@ internal class GroundMarks(private val r3d: Renderer3D) {
                 r3d.scene.addEntity(entities[used])
                 shown[used] = true
             }
-            r3d.setTransform(entities[used++], x, 0f, z, scale = size, sy = 1f)
+            r3d.setTransform(entities[used++], x, y, z, scale = size, sy = 1f)
         }
 
         fun end() {
@@ -68,8 +68,8 @@ internal class GroundMarks(private val r3d: Renderer3D) {
     /** A soft dark blob under a unit at ([x], [z]) with [radius] (smaller and lighter for fliers). */
     fun shadow(x: Float, z: Float, radius: Float) = units.put(x, z, radius)
 
-    /** Soft shade around the foot of a building [size] tiles wide. */
-    fun footprint(x: Float, z: Float, size: Float) = buildings.put(x, z, size / 2f)
+    /** Soft shade around the foot of a building [size] tiles wide; it lies below the pavement the building may stand on. */
+    fun footprint(x: Float, z: Float, size: Float) = buildings.put(x, z, size / 2f, 0.014f - Y)
 
     /** Hides the shadows not used this frame. */
     fun endShadows() {

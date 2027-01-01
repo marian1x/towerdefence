@@ -1,6 +1,6 @@
 """Renders exported game models: a QA contact sheet and/or transparent UI icons.
 
-  blender --background --factory-startup --python tools/blender/render_previews.py -- <project-root> sheet|icons|enemies|chars [only-key ...]
+  blender --background --factory-startup --python tools/blender/render_previews.py -- <project-root> sheet|icons|ages|enemies|chars [only-key ...]
 """
 import json
 import math
@@ -16,6 +16,7 @@ import kit  # noqa: E402
 ROOT, MODE, *ONLY = sys.argv[sys.argv.index("--") + 1:]
 MODELS = os.path.join(ROOT, "app", "src", "main", "assets", "models")
 ICONS = os.path.join(ROOT, "app", "src", "main", "res", "drawable-nodpi")
+AGE_ICONS = os.path.join(ROOT, "app", "src", "main", "assets", "icons")
 OUTDIR = os.path.join(ROOT, "tools", "blender", "out")
 with open(os.path.join(MODELS, "models.json")) as f:
     META = json.load(f)
@@ -25,13 +26,18 @@ def load(name, x=0.0, y=0.0, z=0.0, rot=0.0, scale=1.0, pose=None, frame=6):
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=os.path.join(MODELS, name + ".glb"))
     new = [o for o in bpy.data.objects if o not in before]
+    for o in new:
+        if o.type == 'MESH' and o.data.materials and o.data.materials[0].name.startswith("Neon"):
+            # The lights of the last age shine in the game's own shader; here in a material that looks the same.
+            o.data.materials[0].name = "Imported"
+            o.data.materials[0] = kit.material(kit.LIGHT)
     for r in [o for o in new if o.parent is None]:
         r.location = c.gl(x, y, z)
         r.rotation_euler = (0, 0, math.radians(rot))
         r.scale = (scale,) * 3
     if pose:
         for o in new:
-            if o.type == 'ARMATURE':
+            if o.type == 'ARMATURE' and pose in bpy.data.actions:
                 o.animation_data_create()
                 o.animation_data.action = bpy.data.actions[pose]
                 bpy.context.scene.frame_set(frame)
@@ -90,6 +96,39 @@ ICON_SET = {
     "unit_knight": lambda: load("knight", pose="idle", frame=4),
     "unit_pikeman": lambda: load("pikeman", pose="idle", frame=4),
 }
+
+
+AGES = ("gunpowder", "industrial", "modern", "cyberpunk")
+
+
+def age_icons():
+    """The buildings and soldiers of the later ages for the build bar (ONLY = ages or names)."""
+    os.makedirs(AGE_ICONS, exist_ok=True)
+    names = ["archer", "ballista", "catapult", "frost", "brazier", "repeater", "banner", "wall", "house", "lumber", "quarry", "barracks",
+             "unit_swordsman", "unit_bowman", "unit_knight"]
+    for age in AGES:
+        for key in names:
+            if ONLY and age not in ONLY and key not in ONLY:
+                continue
+            c.reset()
+            if key.startswith("unit_"):
+                objs = load("%s_%s" % ({"unit_bowman": "archer_crew"}.get(key, key[5:]), age), pose="idle", frame=4)
+            elif key == "wall":
+                objs = load("wall_block_%s" % age)
+            else:
+                name = "%s_2_%s" % (key, age)
+                objs = load(name)
+                y = META[name].get("headY", 0.0)
+                if key == "archer":
+                    objs += load("archer_crew_%s" % age, y=y, scale=0.5, pose="idle")
+                elif key in ("ballista", "catapult", "repeater"):
+                    objs += load("%s_head_%s" % (key, age), y=y, rot=-30)
+            c.setup_render(res=192, transparent=True, ambient=0.5 if age == "cyberpunk" else 0.42, sun=2.7)
+            if key.startswith("unit_") and any(o.type == 'ARMATURE' for o in objs):
+                c.frame_camera(box=((0.0, 0.0, 0.48), 1.02), margin=1.0, yaw=28.0, pitch=14.0)
+            else:
+                c.frame_camera(objs, margin=1.0 if key == "wall" else 0.9, yaw=35.0, pitch=28.0)
+            c.render(os.path.join(AGE_ICONS, "%s_%s.png" % (key, age)))
 
 
 def falling_arrows():
@@ -356,6 +395,8 @@ def chars():
 
 if MODE == "sheet":
     sheet()
+elif MODE == "ages":
+    age_icons()
 elif MODE == "chars":
     chars()
 elif MODE == "enemies":

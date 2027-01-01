@@ -1,5 +1,6 @@
 package com.marian1x.agesofsiege.engine
 
+import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.KeepSkin
 import com.marian1x.agesofsiege.engine.MeshBuilder.Companion.mix
 import com.marian1x.agesofsiege.engine.MeshBuilder.Companion.neon
@@ -103,6 +104,43 @@ internal object KeepArt {
         }
     }
 
+    /** The post of a marksman in the style of [era]. */
+    private fun MeshBuilder.lookout(top: Float, era: Era) {
+        when (era) {
+            Era.MEDIEVAL -> tower(top, STONE, 0x8E96A8)
+            Era.GUNPOWDER -> tower(top, 0xB98468, 0xC9A050)
+            Era.INDUSTRIAL, Era.MODERN -> {
+                // A lattice mast with a platform and a railing.
+                val steel = if (era == Era.INDUSTRIAL) 0x6E5A50 else 0xC6D0D8
+                val accent = if (era == Era.INDUSTRIAL) BRONZE else 0x3F8FE0
+                for (i in 0 until 4) push {
+                    rotateY(i * TAU / 4f + TAU / 8f)
+                    box(0.15f, 0f, -0.02f, 0.19f, top, 0.02f, steel)
+                    for (j in 0 until 3) push {
+                        val y = top * (0.12f + 0.3f * j)
+                        rotateY(TAU / 8f)
+                        box(0.105f, y, -0.12f, 0.125f, y + 0.03f, 0.12f, shade(steel, 0.85f))
+                    }
+                }
+                prism(8, 0.22f, 0.26f, top - 0.03f, top + 0.06f, shade(steel, 0.9f), shade(steel, 0.7f))
+                for (i in 0 until 8) push {
+                    rotateY((i + 0.5f) * TAU / 8f)
+                    box(0.225f, top + 0.12f, -0.1f, 0.24f, top + 0.16f, 0.1f, accent)
+                    box(0.225f, top + 0.05f, -0.1f, 0.24f, top + 0.14f, -0.085f, steel)
+                }
+            }
+            Era.CYBERPUNK -> {
+                prism(8, 0.2f, 0.16f, 0.02f, top, 0x46527C)
+                for (i in 0 until 4) push {
+                    rotateY(i * TAU / 4f)
+                    box(0.15f, 0.1f, -0.014f, 0.195f, top - 0.08f, 0.014f, neon(0x39DCFF))
+                }
+                prism(8, 0.17f, 0.26f, top - 0.06f, top + 0.05f, 0x8892B4, 0x3A4470)
+                prism(8, 0.266f, 0.266f, top + 0.01f, top + 0.03f, neon(0xFF4AC8))
+            }
+        }
+    }
+
     private fun MeshBuilder.crystal(r: Float, h: Float, color: Int, lean: Float = 0f, turn: Float = 0f) = push {
         rotateY(turn)
         rotateX(lean)
@@ -111,12 +149,12 @@ internal object KeepArt {
     }
 
     /** Corner towers and ornaments of [skin]; without a skin only the towers that carry guns and marksmen. */
-    fun keep(b: MeshBuilder, skin: KeepSkin?, level: Int, archers: Int) = with(b) {
+    fun keep(b: MeshBuilder, skin: KeepSkin?, level: Int, archers: Int, era: Era = Era.MEDIEVAL) = with(b) {
         val top = towerTop(level)
         // Towers with a marksman stay open: front left, front right, back right.
         fun open(corner: Int) = corner !in listOf(3, 0, 1).take(archers)
         if (skin == null) {
-            if (archers > 0) corners { tower(top, STONE, 0x8E96A8) }
+            if (archers > 0) corners { lookout(top, era) }
             return@with
         }
         val wall = skin.wall

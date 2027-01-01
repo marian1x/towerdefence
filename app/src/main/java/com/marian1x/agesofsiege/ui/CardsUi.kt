@@ -1,9 +1,12 @@
 package com.marian1x.agesofsiege.ui
 
-import com.marian1x.agesofsiege.engine.MeshIcon
-import com.marian1x.agesofsiege.engine.CyberArt
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -66,6 +69,7 @@ import com.marian1x.agesofsiege.core.Card
 import com.marian1x.agesofsiege.core.CardKind
 import com.marian1x.agesofsiege.core.Cards
 import com.marian1x.agesofsiege.core.Content
+import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.LevelDef
 import com.marian1x.agesofsiege.core.PlayerProfile
 import com.marian1x.agesofsiege.game.GameController
@@ -99,24 +103,27 @@ internal fun buildIconRes(id: String): Int = when (id) {
     else -> R.drawable.ic_build_quarry
 }
 
-private val cyberIcons = HashMap<String, ImageBitmap>()
+private val ageIcons = HashMap<String, ImageBitmap>()
 
-/** Icon of a building of the Cyberpunk age, drawn from its real model the first time it is needed. */
-internal fun cyberIcon(id: String): ImageBitmap = cyberIcons.getOrPut(id) {
-    MeshIcon.render(160) {
-        when (id) {
-            "wall" -> CyberArt.wall(this, null)
-            "house", "barracks", "lumber", "quarry" -> CyberArt.building(this, id, 2, null)
-            else -> {
-                CyberArt.tower(this, id, 2, null, null)
-                if (CyberArt.hasHead(id)) push {
-                    translate(0f, CyberArt.headY(id, 2), 0f)
-                    CyberArt.head(this, id)
-                }
-            }
-        }
-    }.asImageBitmap()
+/** Picture of a building or soldier as it looks in [era] (assets/icons, rendered by tools/blender/render_previews.py). */
+@Composable
+private fun agePainter(key: String, era: Era, medieval: Int): Painter {
+    if (era == Era.MEDIEVAL) return painterResource(medieval)
+    val name = "${key}_${era.name.lowercase()}"
+    val context = LocalContext.current
+    val icon = remember(name) {
+        ageIcons.getOrPut(name) { context.assets.open("icons/$name.png").use { BitmapFactory.decodeStream(it) }.asImageBitmap() }
+    }
+    return remember(icon) { BitmapPainter(icon, filterQuality = FilterQuality.Medium) }
 }
+
+@Composable
+internal fun buildPainter(id: String, era: Era): Painter = agePainter(id, era, buildIconRes(id))
+
+/** Pikemen and militia carry the arms of the time; only the Middle Ages know pikes. */
+@Composable
+internal fun unitPainter(id: String, era: Era): Painter =
+    agePainter(if (id == "bowman" || id == "knight") "unit_$id" else "unit_swordsman", era, unitIcon(id))
 
 internal fun abilityIconRes(a: Ability): Int = when (a) {
     Ability.VOLLEY -> R.drawable.ic_ability_volley

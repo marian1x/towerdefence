@@ -263,13 +263,21 @@ class MeshBuilder {
             val r = ((color shr 16 and 0xff) * f).toInt().coerceIn(0, 255)
             val g = ((color shr 8 and 0xff) * f).toInt().coerceIn(0, 255)
             val b = ((color and 0xff) * f).toInt().coerceIn(0, 255)
-            return (color and NEON) or (r shl 16) or (g shl 8) or b
+            return (color and (NEON or DIM)) or (r shl 16) or (g shl 8) or b
         }
 
         internal const val NEON = 0x1000000
 
         /** Marks a color as a light source. */
         fun neon(color: Int): Int = color or NEON
+
+        private const val DIM = 0x2000000
+
+        /** Marks a color as a soft light: a lit window, a screen. */
+        fun dim(color: Int): Int = color or DIM
+
+        /** How much of [color] is paint (the rest shines), as the vertex alpha of the neon material. */
+        fun paint(color: Int): Int = if (color and NEON != 0) 0 else if (color and DIM != 0) 128 else 255
 
         fun mix(a: Int, b: Int, t: Float): Int {
             fun ch(s: Int) = (((a shr s and 0xff) * (1 - t)) + ((b shr s and 0xff) * t)).toInt().coerceIn(0, 255)

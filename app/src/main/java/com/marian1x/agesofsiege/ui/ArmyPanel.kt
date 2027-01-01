@@ -78,7 +78,7 @@ fun ArmyPanel(c: GameController) {
                     .background(PanelCardBg).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(painterResource(unitIcon(u.id)), unitTitle, Modifier.size(64.dp))
+                Image(unitPainter(u.id, hud.era), unitTitle, Modifier.size(64.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     GameText(unitTitle, fontFamily = GameFont, fontSize = 18.sp, lineHeight = 22.sp, color = Color.White)

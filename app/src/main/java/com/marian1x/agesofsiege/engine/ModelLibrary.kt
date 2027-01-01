@@ -62,6 +62,8 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
     private val free = HashMap<String, ArrayDeque<Model>>()
     private val assets = ArrayList<FilamentAsset>()
     private val boundsByName = HashMap<String, FloatArray>()
+    /** Everything of the last age shares one material whose lights shine (see "Neon" in tools/blender/kit.py). */
+    private val neon by lazy { r.litInstance(0xFFFFFF, r.neonMaterial) }
 
     private val meta: JsonObject = context.assets.open("models/models.json").use {
         Json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
@@ -168,6 +170,9 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
                     val ri = rm.getInstance(e)
                     rm.setCastShadows(ri, true)
                     rm.setReceiveShadows(ri, true)
+                    for (p in 0 until rm.getPrimitiveCount(ri)) {
+                        if (rm.getMaterialInstanceAt(ri, p).name.startsWith("Neon")) rm.setMaterialInstanceAt(ri, p, neon)
+                    }
                 }
             }
             val anims = HashMap<String, Int>()

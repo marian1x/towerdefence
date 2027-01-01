@@ -86,11 +86,8 @@ class RealmView internal constructor(
     private val poiModels = HashMap<Int, Model>()
     private val colonyModels = HashMap<Int, Model>()
     private val colonyRings = HashMap<Int, Int>()
-    private val colonySkylines = HashMap<Int, Int>()
-    private var landmarkEra: Era? = null
     private var homeSkin: ArmorySkin? = null
     private var homeLevel = 0
-    private var homeSkyline = 0
     private val colonyRingMesh by lazy { r3d.upload(MeshBuilder().apply { Models.ringMesh(this) }) }
     private val capitalModels = HashMap<Int, Model>()
     private var homeModel: Model? = null
@@ -225,7 +222,6 @@ class RealmView internal constructor(
         capitalModels.clear()
         homeModel?.let { models.release(it) }; homeModel = null
         allyModel?.let { models.release(it) }; allyModel = null
-        clearSkylines()
         for (a in armies.values) releaseArmy(a)
         armies.clear()
         sites.values.forEach(::releaseSite)
@@ -522,7 +518,7 @@ class RealmView internal constructor(
     // ------------------------------------------------------------------ the map of an online world
 
     /** A city, a camp or a ruin that stands on the map. */
-    private class Site(val look: String, val model: Model, val skyline: Int)
+    private class Site(val look: String, val model: Model)
     private val sites = HashMap<String, Site>()
     private val marchers = HashMap<String, Army>()
     private val marchPlaces = HashMap<String, FloatArray>()
@@ -530,7 +526,6 @@ class RealmView internal constructor(
 
     private fun releaseSite(site: Site) {
         models.release(site.model)
-        if (site.skyline != 0) r3d.destroyEntity(site.skyline)
     }
 
     /** One province of an online world as the server told it in [map], at server time [now]. */
@@ -548,11 +543,11 @@ class RealmView internal constructor(
         for (w in map.wilds) {
             if (w.backMs > now) continue
             alive += w.ref
-            site(w.ref, "${w.kind}", w.cell) { Triple(models.acquire(landmarkModel(w.kind).first, 4, r3d.realmScene), 0, landmarkModel(w.kind).second) }
+            site(w.ref, "${w.kind}", w.cell) { models.acquire(landmarkModel(w.kind).first, 4, r3d.realmScene) to landmarkModel(w.kind).second }
         }
         map.boss?.takeIf { it.backMs <= now }?.let { b ->
             alive += b.ref
-            site(b.ref, "${b.kind}", b.cell) { Triple(models.acquire(b.kind.model, 1, r3d.realmScene), 0, b.kind.size * 1.15f) }
+            site(b.ref, "${b.kind}", b.cell) { models.acquire(b.kind.model, 1, r3d.realmScene) to b.kind.size * 1.15f }
             val fights = b.guests.any { it.fighting }
             sites[b.ref]?.model?.animate(if (fights && b.kind != BossKind.DRAGON) "attack-melee-right" else "idle", time * (if (fights) 0.8f else 0.6f))
         }
@@ -561,23 +556,21 @@ class RealmView internal constructor(
         showSelection(selected, world)
     }
 
-    private fun city(c: MapCity): Triple<Model, Int, Float> {
-        val model = models.acquire("keep", 4, r3d.realmScene, foe = !c.me && c.skin == null, paint = c.skin?.let { KeepSkin.of(it) }?.let(KeepArt::paint))
-        eraVisuals.tint(model, c.era)
-        return Triple(model, eraVisuals.skyline(c.era, r3d.realmScene), (if (c.me) 0.95f else 0.85f) + 0.045f * (c.keep - 1).coerceAtMost(12))
+    private fun city(c: MapCity): Pair<Model, Float> {
+        val model = models.acquire(eraVisuals.keepModel(c.era, c.keep), 2, r3d.realmScene, foe = !c.me && c.skin == null, paint = c.skin?.let { KeepSkin.of(it) }?.let(KeepArt::paint))
+        return model to (if (c.me) 0.95f else 0.85f) + 0.045f * (c.keep - 1).coerceAtMost(12)
     }
 
-    private inline fun site(ref: String, look: String, cell: Int, make: () -> Triple<Model, Int, Float>) {
+    private inline fun site(ref: String, look: String, cell: Int, make: () -> Pair<Model, Float>) {
         val old = sites[ref]
         if (old?.look == look) return
         if (old != null) releaseSite(old)
-        val (model, skyline, scale) = make()
+        val (model, scale) = make()
         val x = cellCenter(cell % World.W)
         val z = cellCenter(cell / World.W)
-        val yaw = if (skyline != 0 || model.name == "keep") 0f else if (model.name.startsWith("beast")) 0.5f else hash(cell, 7) * 6.28f
+        val yaw = if (model.name.startsWith("keep")) 0f else if (model.name.startsWith("beast")) 0.5f else hash(cell, 7) * 6.28f
         r3d.setTransform(model.root, x, heightAt(x, z), z, yaw = yaw, scale = scale)
-        if (skyline != 0) r3d.setTransform(skyline, x, heightAt(x, z), z, yaw = yaw, scale = scale)
-        sites[ref] = Site(look, model, skyline)
+        sites[ref] = Site(look, model)
     }
 
     /** Cells an army walks in this province, in the order it walks them now. */
@@ -646,23 +639,18 @@ class RealmView internal constructor(
         val era = camp.evolution.era
         val skin = profile.skin(ArmorySlot.KEEP)
         val level = camp.evolution.keepLevel
+        val look = eraVisuals.keepModel(era, level)
+        homeModel?.takeIf { it.name != look }?.let { models.release(it); homeModel = null }
         val existing = homeModel
-        val home = existing ?: models.acquire("keep", 1, r3d.realmScene).also { homeModel = it }
-        if (existing == null || landmarkEra != era || homeSkin != skin || homeLevel != level) {
+        val home = existing ?: models.acquire(look, 1, r3d.realmScene).also { homeModel = it }
+        if (existing == null || homeSkin != skin || homeLevel != level) {
             val x = cellCenter(world.home.first)
             val z = cellCenter(world.home.second)
             val scale = 1.05f + 0.07f * (level - 1)
-            eraVisuals.tint(home, era, skin)
+            eraVisuals.dress(home, skin)
             r3d.setTransform(home.root, x, heightAt(x, z), z, scale = scale)
             homeSkin = skin
             homeLevel = level
-            if (landmarkEra != era || existing == null) {
-                clearSkylines()
-                landmarkEra = era
-                homeSkyline = eraVisuals.skyline(era, r3d.realmScene)
-                for (model in colonyModels.values) eraVisuals.tint(model, era)
-            }
-            if (homeSkyline != 0) r3d.setTransform(homeSkyline, x, heightAt(x, z), z, scale = scale)
         }
         val ally = world.allyHome
         if (ally != null && allyModel == null) {
@@ -720,15 +708,11 @@ class RealmView internal constructor(
             val cz = cellCenter(col.y)
             val y = heightAt(cx, cz)
             val scale = 0.62f + 0.06f * col.level
-            val m = colonyModels.getOrPut(col.id) {
-                models.acquire("keep", 6, r3d.realmScene).also { eraVisuals.tint(it, era) }
-            }
+            val style = eraVisuals.keepModel(era, 1)
+            colonyModels[col.id]?.takeIf { it.name != style }?.let { models.release(it); colonyModels.remove(col.id) }
+            val m = colonyModels.getOrPut(col.id) { models.acquire(style, 2, r3d.realmScene) }
             val yaw = hash(col.id, 13) * 6.28f
             r3d.setTransform(m.root, cx, y, cz, yaw = yaw, scale = scale)
-            if (era != Era.MEDIEVAL) {
-                val skyline = colonySkylines.getOrPut(col.id) { eraVisuals.skyline(era, r3d.realmScene) }
-                r3d.setTransform(skyline, cx, y, cz, yaw = yaw, scale = scale)
-            }
             val ring = colonyRings.getOrPut(col.id) {
                 val mi = r3d.litInstance(col.focus.accentRgb, r3d.glowMaterial)
                 r3d.createRenderable(colonyRingMesh, mi, shadows = false).also { r3d.realmScene.addEntity(it) }
@@ -742,7 +726,6 @@ class RealmView internal constructor(
                 models.release(m)
                 cIt.remove()
                 colonyRings.remove(id)?.let { r3d.destroyEntity(it) }
-                colonySkylines.remove(id)?.let { r3d.destroyEntity(it) }
             }
         }
     }
@@ -759,14 +742,6 @@ class RealmView internal constructor(
         val x = cellCenter(a % World.W) * (1 - f) + cellCenter(b % World.W) * f
         val z = cellCenter(a / World.W) * (1 - f) + cellCenter(b / World.W) * f
         return floatArrayOf(x, z)
-    }
-
-    private fun clearSkylines() {
-        if (homeSkyline != 0) r3d.destroyEntity(homeSkyline)
-        homeSkyline = 0
-        colonySkylines.values.forEach(r3d::destroyEntity)
-        colonySkylines.clear()
-        landmarkEra = null
     }
 
     private fun releaseArmy(army: Army) {

@@ -549,6 +549,52 @@ internal object SceneryArt {
         }
     }
 
+    /** What clutters the plaza of the last age instead of boulders: cargo, a generator, or scrap metal. */
+    private fun cargo(kind: Int) = MeshBuilder().apply {
+        fun crate(x: Float, z: Float, w: Float, d: Float, y0: Float, y1: Float, color: Int, turn: Float) = push {
+            translate(x, 0f, z)
+            rotateY(turn)
+            cbox(w, d, y0, y1, color, MeshBuilder.mix(color, 0xFFFFFF, 0.18f))
+            for (i in -1..1) box(i * w * 0.3f - 0.02f, y0 + 0.03f, d / 2f, i * w * 0.3f + 0.02f, y1 - 0.03f, d / 2f + 0.015f, MeshBuilder.shade(color, 0.75f))
+            for (sx in listOf(-1f, 1f)) for (sz in listOf(-1f, 1f)) cbox2(sx * w / 2f, sz * d / 2f, y0, y1, 0xB4BEDC)
+        }
+        when (kind) {
+            0 -> {
+                crate(-0.06f, -0.12f, 0.66f, 0.34f, 0f, 0.3f, 0x3D6FC4, 0.12f)
+                crate(0.1f, 0.24f, 0.4f, 0.26f, 0f, 0.24f, 0xE08A3C, -0.2f)
+                crate(-0.1f, -0.1f, 0.36f, 0.28f, 0.3f, 0.52f, 0xC8D0E6, 0.35f)
+            }
+            1 -> {
+                cbox(0.62f, 0.46f, 0f, 0.1f, 0x4A5378, 0x6B7AAA)
+                push { translate(0f, 0.28f, 0f); rotateZ(MeshBuilder.TAU / 4f); prism(12, 0.17f, 0.17f, -0.24f, 0.24f, 0xA7B2D2, 0x6B7AAA) }
+                for (x in listOf(-0.16f, 0f, 0.16f)) push { translate(x, 0.28f, 0f); rotateZ(MeshBuilder.TAU / 4f); prism(12, 0.185f, 0.185f, -0.02f, 0.02f, 0x5A6690) }
+                box(0.14f, 0.1f, 0.16f, 0.3f, 0.34f, 0.24f, 0x3A4470, 0x5A6690)
+                box(0.17f, 0.2f, 0.24f, 0.27f, 0.3f, 0.25f, 0x7FF0FF)
+                prism(8, 0.03f, 0.03f, 0.4f, 0.62f, 0x8892B4)
+            }
+            else -> {
+                crate(0.02f, -0.04f, 0.5f, 0.4f, 0f, 0.22f, 0x8C97BC, -0.3f)
+                for (k in 0 until 3) push {
+                    translate(-0.24f + k * 0.17f, 0f, 0.26f - k * 0.04f)
+                    prism(10, 0.085f, 0.085f, 0f, 0.24f, if (k == 1) 0xE0B040 else 0x46A8A0, 0xC8D0E6)
+                    prism(10, 0.09f, 0.09f, 0.09f, 0.12f, 0x5A6690)
+                }
+                push { translate(0.05f, 0.24f, -0.05f); rotateY(0.5f); rotateZ(0.18f); cbox(0.52f, 0.05f, 0f, 0.05f, 0xB4BEDC) }
+            }
+        }
+    }
+
+    private fun MeshBuilder.cbox2(x: Float, z: Float, y0: Float, y1: Float, color: Int) = box(x - 0.022f, y0, z - 0.022f, x + 0.022f, y1 + 0.01f, z + 0.022f, color)
+
+    /** The round bed a street tree grows in. */
+    private fun planter() = MeshBuilder().apply {
+        prism(10, 0.3f, 0.28f, 0f, 0.09f, 0xB4BEDC, 0x4A7A6A)
+        prism(10, 0.31f, 0.31f, 0.02f, 0.045f, 0x46C8DC)
+    }
+
+    private val cargoes by lazy { List(3) { cargo(it) } }
+    private val treeBed by lazy { planter() }
+
     private class Set(theme: LevelTheme, val look: Look) {
         val trees = if (look.dead) List(4) { deadTree(it * 31 + 5) } else look.leaves.flatMapIndexed { i, r -> List(2) { broadleaf(r, i * 17 + it * 7 + 3, true) } }
         val farTrees = if (look.dead) trees.take(2) else look.leaves.mapIndexed { i, r -> broadleaf(r, i * 13 + 91, false) }
@@ -602,7 +648,8 @@ internal object SceneryArt {
                 pine -> (if (near) set.pines else set.farPines).pick(rnd)
                 else -> (if (near) set.trees else set.farTrees).pick(rnd)
             }
-            out.chunk(if (near) out.near else out.far, x, z).stamp(proto, x, 0f, z, turn(), size, light())
+            out.chunk(if (near) out.near else out.far, x, z).stamp(proto, x, if (city) 0.06f else 0f, z, turn(), size, light())
+            if (city && near) out.solids.stamp(treeBed, x, 0f, z, 0f, size)
             out.shades += PaintedGround.Shade(x, z, size * (if (set.look.dead) 0.45f else 0.72f), if (set.look.dead) 0.35f else 0.62f)
         }
         fun rock(x: Float, z: Float, size: Float) {
@@ -615,6 +662,8 @@ internal object SceneryArt {
             out.shades += PaintedGround.Shade(x, z, size * 0.42f, 0.5f)
         }
         fun undergrowth(x: Float, z: Float, size: Float) {
+            // Nothing grows between the slabs of a plaza.
+            if (city) return
             when (val r = rnd.nextFloat()) {
                 in 0f..0.45f -> out.plants.stamp(set.ferns.pick(rnd), x, 0f, z, turn(), size, light())
                 in 0.45f..0.7f -> out.plants.stamp(set.flowers.pick(rnd), x, 0f, z, turn(), size, 1f)
@@ -688,7 +737,10 @@ internal object SceneryArt {
             val cx = o.x + 0.5f
             val cz = o.y + 0.5f
             val a = or.nextFloat() * 6.28f
-            if (o.kind == 1) {
+            if (o.kind == 1 && city) {
+                out.solids.stamp(cargoes[(o.variant and 0xFFFF) % 3], cx, 0f, cz, (or.nextInt(4) + or.nextFloat() * 0.2f) * 1.57f, 1.15f, 1f)
+                out.shades += PaintedGround.Shade(cx, cz, 0.62f, 0.5f)
+            } else if (o.kind == 1) {
                 rock(cx - 0.06f, cz - 0.08f, 0.36f + or.nextFloat() * 0.08f)
                 rock(cx + 0.27f, cz + 0.16f, 0.18f + or.nextFloat() * 0.06f)
                 if (or.nextBoolean()) rock(cx - 0.3f, cz + 0.24f, 0.12f)
@@ -750,7 +802,7 @@ internal object SceneryArt {
 
         // Inside the field: plants gather along roads and shores, the open meadow stays calm for building.
         var z = 0.12f
-        while (z < h) {
+        while (!city && z < h) {
             var x = 0.12f
             while (x < w) {
                 val px = x + (rnd.nextFloat() - 0.5f) * 0.3f

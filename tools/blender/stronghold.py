@@ -15,6 +15,10 @@ import bpy
 sys.path.insert(0, os.path.dirname(__file__))
 import arsenal  # noqa: E402
 import common as c  # noqa: E402
+import era_cyberpunk  # noqa: E402
+import era_gunpowder  # noqa: E402
+import era_industrial  # noqa: E402
+import era_modern  # noqa: E402
 from kit import *  # noqa: E402,F403
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -888,26 +892,38 @@ for _lvl in (1, 2, 3):
         BUILDERS["%s_%d" % (_name, _lvl)] = (lambda f=_fn, l=_lvl: f(l))
 BUILDERS.update(ballista_head=ballista_head, catapult_head=catapult_head, repeater_head=repeater_head, keep=keep, realm_rival_castle=rival_castle,
                 wall_block=wall_block, realm_camp=realm_camp, realm_cache=realm_cache, realm_ruins=realm_ruins, arrow=arrow, boulder=boulder, **arsenal.SINGLE)
+# The later ages: the same names with the age behind them.
+AGES = dict(gunpowder=era_gunpowder, industrial=era_industrial, modern=era_modern, cyberpunk=era_cyberpunk)
+for _age, _mod in AGES.items():
+    for _name, _fn in _mod.LEVELED.items():
+        for _lvl in (1, 2, 3):
+            BUILDERS["%s_%d_%s" % (_name, _lvl, _age)] = (lambda f=_fn, l=_lvl: f(l))
+    BUILDERS.update({"%s_%s" % (_name, _age): _fn for _name, _fn in _mod.SINGLE.items()})
 
 
 def build(name):
     k, info = BUILDERS[name]()
-    return k.finish(name, ground=name not in ("arrow", "boulder", "cannonball")), info
+    # (The neon city keeps its courts light: everything in it shines a little.)
+    return k.finish(name, ao=0.38 if name.endswith("_cyberpunk") else 0.75, ground=name not in ("arrow", "boulder", "cannonball")), info
 
 
 def main():
     if SHEET:
         c.reset()
-        names = sorted(ONLY) if ONLY else list(BUILDERS)
+        names = [n for n in BUILDERS if n in ONLY or any(o.startswith("@") and n.endswith(o[1:]) and "_head" not in n and "keep" not in n for o in ONLY)] if ONLY else list(BUILDERS)
         per = max(3, math.ceil(math.sqrt(len(names) * 1.7)))
+        gap = 2.5 if all(n.startswith("keep") for n in names) else 1.35
         for i, name in enumerate(names):
             obj, info = build(name)
-            obj.location = c.gl((i % per) * 1.35, 0, (i // per) * 1.7)
+            obj.location = c.gl((i % per) * gap, 0, (i // per) * gap * 1.26)
+            age = next((a for a in AGES if name.endswith("_" + a)), None)
+            plain = name.removesuffix("_%s" % age)
             head = {"archer": None, "ballista": "ballista_head", "catapult": "catapult_head", "repeater": "repeater_head",
-                    "bombard": "bombard_head", "dragon": "dragon_head"}.get(name.rsplit("_", 1)[0]) if name[-1].isdigit() else None
+                    "bombard": "bombard_head", "dragon": "dragon_head"}.get(plain.rsplit("_", 1)[0]) if plain[-1].isdigit() else None
             if head:
+                head += "_" + age if age else ""
                 h, _ = build(head)
-                h.location = c.gl((i % per) * 1.35, info["headY"], (i // per) * 1.7)
+                h.location = c.gl((i % per) * gap, info["headY"], (i // per) * gap * 1.26)
                 h.rotation_euler = (0, 0, math.radians(35))
         plane = bpy.data.meshes.new("floor")
         plane.from_pydata([(-3, -30, 0), (30, -30, 0), (30, 5, 0), (-3, 5, 0)], [], [(0, 1, 2, 3)])
@@ -927,7 +943,7 @@ def main():
         with open(META) as f:
             meta = json.load(f)
     for name in BUILDERS:
-        if ONLY and name not in ONLY:
+        if ONLY and name not in ONLY and not any(o.startswith("@") and name.endswith(o[1:]) for o in ONLY):
             continue
         c.reset()
         obj, info = build(name)
