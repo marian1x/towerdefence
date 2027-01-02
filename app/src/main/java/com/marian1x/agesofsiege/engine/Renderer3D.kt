@@ -4,6 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import android.view.SurfaceView
 import com.google.android.filament.Box
@@ -17,7 +21,6 @@ import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
 import com.google.android.filament.Material
 import com.google.android.filament.MaterialInstance
-import com.google.android.filament.MathUtils
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.Renderer
 import com.google.android.filament.Scene
@@ -29,10 +32,11 @@ import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import com.google.android.filament.android.DisplayHelper
 import com.google.android.filament.android.UiHelper
-import com.google.android.filament.filamat.MaterialBuilder
 import com.google.android.filament.gltfio.Gltfio
 import com.google.android.filament.utils.KTX1Loader
 import com.google.android.filament.utils.Utils
+import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -48,12 +52,15 @@ class Mesh(val vb: VertexBuffer, val ib: IndexBuffer, val indexCount: Int, val b
  * Thin wrapper over Filament: engine, view, lights, post-processing, materials and mesh upload.
  * All calls happen on the main thread.
  */
-class Renderer3D(context: Context) {
+class Renderer3D(private val context: Context) {
     val engine: Engine
     val renderer: Renderer
     val scene: Scene
     /** Second scene for the zoomed-out 3D realm (same sky, its own sun). */
     val realmScene: Scene
+    /** One speck of every material, see [nextSample]. */
+    private val sampleScene: Scene
+    private val samples = ArrayList<Int>()
     var showingRealm = false
         private set
     val view: View
@@ -89,6 +96,12 @@ class Renderer3D(context: Context) {
     /** Shared instance for static scenery (white tint, no flash). */
     val defaultLit: MaterialInstance
 
+    /** Materials whose programs the graphics chip has not seen yet. (Before init, which fills it.) */
+    private val unprepared = ArrayList<Material>()
+    /** Filament ends the app if a material goes while an instance of it is alive, so all of them are kept in mind. */
+    private val materials = ArrayList<Material>()
+    private val instances = ArrayList<MaterialInstance>()
+
     private val sunEntity: Int
     private val realmSunEntity: Int
     private val anchorPointLight: Int
@@ -98,7 +111,12 @@ class Renderer3D(context: Context) {
     private val tmpMat = FloatArray(16)
 
     companion object {
+        private const val ALL_EFFECTS = 3
         const val MAX_POINT_LIGHTS = 4
+        private const val BIAS = 1f / 32767f
+        private val BIASED = sqrt(1f - BIAS * BIAS)
+        /** Screen colours as the light sees them, 0..255. */
+        private val LINEAR = IntArray(256) { (MeshBuilder.srgbToLinear(it) * 255f + 0.5f).toInt() }
         private val REALM_SUN = floatArrayOf(0.5f, -0.9f, -0.45f)
     }
 
@@ -124,26 +142,19 @@ class Renderer3D(context: Context) {
         Filament.init()
         Gltfio.init()
         Utils.init()
-        MaterialBuilder.init()
         engine = Engine.Builder().backend(Engine.Backend.OPENGL).build()
         renderer = engine.createRenderer()
         scene = engine.createScene()
         realmScene = engine.createScene()
+        sampleScene = engine.createScene()
         view = engine.createView()
         cameraEntity = EntityManager.get().create()
         camera = engine.createCamera(cameraEntity)
         view.scene = scene
         view.camera = camera
 
-        buildMaterials()
-        buildWaterMaterial()
-        buildNeonMaterial()
-        buildFoliageMaterial()
-        buildClothMaterial()
-        buildDecalMaterial()
-        buildVaporMaterial()
+        loadMaterials()
         markerLayer = MarkerLayer(this)
-        MaterialBuilder.shutdown()
         defaultLit = litInstance(0xFFFFFF)
 
         setupPostProcessing()
@@ -244,335 +255,18 @@ class Renderer3D(context: Context) {
         uiHelper.attachTo(surfaceView)
     }
 
-    private fun buildMaterials() {
-        litMaterial = compile(
-            MaterialBuilder()
-                .name("vertexColorLit")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.LIT)
-                .doubleSided(true)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec3 c = getColor().rgb * materialParams.tint.rgb;
-                        material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
-                        material.roughness = 0.78;
-                        material.metallic = 0.0;
-                        material.reflectance = 0.35;
-                    }
-                    """.trimIndent()
-                )
-        )
-        metalMaterial = compile(
-            MaterialBuilder()
-                .name("vertexColorMetal")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.LIT)
-                .doubleSided(true)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec3 c = getColor().rgb * materialParams.tint.rgb;
-                        material.baseColor = vec4(mix(c, vec3(1.0, 0.95, 0.86), materialParams.flash), 1.0);
-                        material.roughness = 0.28;
-                        material.metallic = 0.78;
-                        material.reflectance = 0.65;
-                    }
-                    """.trimIndent()
-                )
-        )
-        crystalMaterial = compile(
-            MaterialBuilder()
-                .name("vertexColorCrystal")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.LIT)
-                .doubleSided(true)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec3 c = getColor().rgb * materialParams.tint.rgb;
-                        material.baseColor = vec4(mix(c, vec3(0.95, 0.99, 1.0), materialParams.flash), 1.0);
-                        material.roughness = 0.14;
-                        material.metallic = 0.08;
-                        material.reflectance = 0.92;
-                        material.emissive = vec4(c * 0.28, 0.0);
-                    }
-                    """.trimIndent()
-                )
-        )
-        glowMaterial = compile(
-            MaterialBuilder()
-                .name("glow")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.UNLIT)
-                .doubleSided(true)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        material.baseColor = vec4(getColor().rgb * materialParams.tint.rgb * (1.0 + materialParams.flash), 1.0);
-                    }
-                    """.trimIndent()
-                )
-        )
-        ghostMaterial = compile(
-            MaterialBuilder()
-                .name("ghost")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.UNLIT)
-                .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
-                .doubleSided(true)
-                .depthWrite(false)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec4 c = vec4(getColor().rgb * materialParams.tint.rgb, materialParams.tint.a);
-                        material.baseColor = vec4(c.rgb * c.a, c.a);
-                    }
-                    """.trimIndent()
-                )
-        )
-    }
-
-    private fun buildWaterMaterial() {
-        waterMaterial = compile(
-            MaterialBuilder()
-                .name("water")
-                .variable(MaterialBuilder.Variable.CUSTOM0, "pos")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "deepColor")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "shallowColor")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "foamColor")
-                .shading(MaterialBuilder.Shading.LIT)
-                .materialVertex(
-                    """
-                    void materialVertex(inout MaterialVertexInputs material) {
-                        material.pos = getPosition();
-                    }
-                    """.trimIndent()
-                )
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        vec3 p = variable_pos.xyz;
-                        float t = getUserTime().x;
-                        float a = sin(p.x * 1.5 + t * 1.4) * 0.45 + sin((p.x + p.z) * 0.85 + t * 0.8) * 0.35 + sin(p.z * 2.4 - t * 1.7) * 0.2;
-                        float b = cos(p.z * 1.4 - t * 1.2) * 0.45 + cos((p.x - p.z) * 1.05 - t * 0.95) * 0.35 + cos(p.x * 2.1 + t * 1.5) * 0.2;
-                        material.normal = normalize(vec3(a * 0.085, b * 0.085, 1.0));
-                        prepareMaterial(material);
-                        // Distance outside the island box (-2.2..28.2, -2.2..18.2) creates coastal shallows & animated foam.
-                        vec2 center = vec2(13.0, 8.0);
-                        vec2 halfExt = vec2(15.2, 10.2);
-                        vec2 q = abs(p.xz - center) - halfExt;
-                        float edgeDist = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0);
-                        float shallow = exp(-max(edgeDist, 0.0) * 0.22);
-                        float waveFoam = smoothstep(0.55, 0.92, sin(edgeDist * 2.8 - t * 2.4 + a * 1.3));
-                        float foam = clamp(exp(-max(edgeDist, 0.0) * 0.95) * 0.65 + exp(-max(edgeDist, 0.0) * 0.45) * waveFoam * 0.38, 0.0, 1.0);
-                        vec3 deepCol = materialParams.deepColor.rgb;
-                        vec3 shallowCol = materialParams.shallowColor.rgb;
-                        vec3 foamCol = materialParams.foamColor.rgb;
-                        float emStrength = materialParams.foamColor.a;
-                        vec3 col = mix(deepCol, shallowCol, shallow);
-                        col = mix(col, foamCol, foam * 0.72);
-                        material.baseColor = vec4(col, 1.0);
-                        material.roughness = mix(0.11, 0.45, foam);
-                        material.metallic = 0.0;
-                        material.reflectance = mix(0.85, 0.35, foam);
-                        if (emStrength > 0.001) {
-                            float glowMask = clamp(foam * 0.85 + shallow * 0.45 + waveFoam * 0.25, 0.0, 1.2);
-                            material.emissive = vec4(foamCol * glowMask * emStrength, 0.0);
-                        }
-                    }
-                    """.trimIndent()
-                )
-        )
-    }
-
-    private fun buildNeonMaterial() {
-        neonMaterial = compile(
-            MaterialBuilder()
-                .name("neon")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.LIT)
-                .doubleSided(true)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec3 c = getColor().rgb * materialParams.tint.rgb;
-                        float light = 1.0 - getColor().a;
-                        highp vec3 p = getUserWorldPosition();
-                        float pulse = 0.9 + 0.1 * sin(getUserTime().x * 2.2 + p.x * 0.8 + p.z * 0.5);
-                        material.baseColor = vec4(mix(c * (1.0 - 0.45 * light), vec3(1.0), materialParams.flash), 1.0);
-                        material.roughness = mix(0.34, 0.6, light);
-                        material.metallic = 0.0;
-                        material.reflectance = 0.5;
-                        material.emissive = vec4(c * light * 0.95 * pulse, 0.0);
-                    }
-                    """.trimIndent()
-                )
-        )
-    }
-
-    private fun buildFoliageMaterial() {
-        foliageMaterial = compile(
-            MaterialBuilder()
-                .name("foliage")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "wind")
-                .shading(MaterialBuilder.Shading.LIT)
-                .doubleSided(false)
-                .materialVertex(
-                    """
-                    void materialVertex(inout MaterialVertexInputs material) {
-                        vec3 p = getPosition().xyz;
-                        float t = getUserTime().x;
-                        float bend = clamp(p.y * 3.2, 0.0, 1.4);
-                        bend *= bend;
-                        float gust = sin(t * 0.55 + p.x * 0.21 - p.z * 0.13) * 0.5 + 0.5;
-                        float w = sin(t * 1.9 + p.x * 1.1 + p.z * 0.7) * 0.65 + sin(t * 3.3 + p.x * 2.7 - p.z * 1.9) * 0.2;
-                        float s = materialParams.wind * bend * (0.35 + 0.65 * gust);
-                        material.worldPosition.x += (w * 0.05 + 0.03 * gust) * s;
-                        material.worldPosition.z += w * 0.032 * s;
-                    }
-                    """.trimIndent()
-                )
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec3 c = getColor().rgb * materialParams.tint.rgb;
-                        material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
-                        material.roughness = 0.85;
-                        material.metallic = 0.0;
-                        material.reflectance = 0.3;
-                    }
-                    """.trimIndent()
-                )
-        )
-    }
-
-    private fun buildDecalMaterial() {
-        decalMaterial = compile(
-            MaterialBuilder()
-                .name("decal")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.UNLIT)
-                .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
-                .doubleSided(true)
-                .depthWrite(false)
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        float a = materialParams.tint.a * getColor().r;
-                        material.baseColor = vec4(materialParams.tint.rgb * a, a);
-                    }
-                    """.trimIndent()
-                )
-        )
-    }
-
-    /**
-     * Smoke, dust and fire: a soft lumpy cloud on a square that faces the camera (see [setBillboard]).
-     * "seed" gives every cloud a shape of its own and lets it churn, "heat" 1 = it burns instead of being lit by the day.
-     */
-    private fun buildVaporMaterial() {
-        vaporMaterial = compile(
-            MaterialBuilder()
-                .name("vapor")
-                .variable(MaterialBuilder.Variable.CUSTOM0, "at")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "seed")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "heat")
-                .shading(MaterialBuilder.Shading.UNLIT)
-                .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
-                .doubleSided(true)
-                .depthWrite(false)
-                .materialVertex(
-                    """
-                    void materialVertex(inout MaterialVertexInputs material) {
-                        material.at = getPosition();
-                    }
-                    """.trimIndent()
-                )
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec2 q = variable_at.xy;
-                        float s = materialParams.seed;
-                        float heat = materialParams.heat;
-                        float lumps = sin(q.x * 4.7 + s) * sin(q.y * 4.1 + s * 1.7) + 0.5 * sin(q.x * 8.3 - s * 1.3 + q.y * 3.0) * sin(q.y * 9.1 + s * 0.7);
-                        float edge = 0.8 + 0.13 * lumps;
-                        float r = length(q);
-                        float a = (1.0 - smoothstep(edge - mix(0.42, 0.3, heat), edge, r)) * materialParams.tint.a;
-                        vec3 smoke = materialParams.tint.rgb * (0.82 + 0.26 * q.y - 0.1 * q.x + 0.1 * lumps);
-                        vec3 fire = mix(materialParams.tint.rgb, vec3(1.0, 0.95, 0.8), smoothstep(0.7, 0.05, r / edge) * 0.75) * (1.0 + materialParams.flash);
-                        material.baseColor = vec4(mix(smoke, fire, heat) * a, a);
-                    }
-                    """.trimIndent()
-                )
-        )
-    }
-
-    private fun buildClothMaterial() {
-        clothMaterial = compile(
-            MaterialBuilder()
-                .name("cloth")
-                .require(MaterialBuilder.VertexAttribute.COLOR)
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "tint")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "flash")
-                .shading(MaterialBuilder.Shading.LIT)
-                .doubleSided(true)
-                .materialVertex(
-                    """
-                    void materialVertex(inout MaterialVertexInputs material) {
-                        vec3 p = getPosition().xyz;
-                        float t = getUserTime().x;
-                        float k = clamp(p.x / 0.62, 0.0, 1.0);
-                        float phase = material.worldPosition.x * 1.3 + material.worldPosition.z * 0.7;
-                        float wave = sin(t * 5.2 - p.x * 9.0 + phase) * 0.075 + sin(t * 8.1 - p.x * 15.0 + p.y * 6.0) * 0.022;
-                        float lift = cos(t * 4.3 - p.x * 7.0 + phase) * 0.018;
-                        vec4 off = getWorldFromModelMatrix() * vec4(-k * 0.05, lift * k, wave * k, 0.0);
-                        material.worldPosition.xyz += off.xyz;
-                    }
-                    """.trimIndent()
-                )
-                .material(
-                    """
-                    void material(inout MaterialInputs material) {
-                        prepareMaterial(material);
-                        vec3 c = getColor().rgb * materialParams.tint.rgb;
-                        material.baseColor = vec4(mix(c, vec3(1.0, 0.92, 0.85), materialParams.flash), 1.0);
-                        material.roughness = 0.9;
-                        material.metallic = 0.0;
-                        material.reflectance = 0.3;
-                    }
-                    """.trimIndent()
-                )
-        )
+    private fun loadMaterials() {
+        litMaterial = compile(Shaders.LIT)
+        metalMaterial = compile(Shaders.METAL)
+        crystalMaterial = compile(Shaders.CRYSTAL)
+        glowMaterial = compile(Shaders.GLOW)
+        ghostMaterial = compile(Shaders.GHOST)
+        waterMaterial = compile(Shaders.WATER)
+        neonMaterial = compile(Shaders.NEON)
+        foliageMaterial = compile(Shaders.FOLIAGE)
+        decalMaterial = compile(Shaders.DECAL)
+        vaporMaterial = compile(Shaders.VAPOR)
+        clothMaterial = compile(Shaders.CLOTH)
     }
 
     private fun prewarmMaterials() {
@@ -586,7 +280,12 @@ class Renderer3D(context: Context) {
             val e = createRenderable(m, mi, shadows = false)
             setTransform(e, camTargetX, -2.5f, camTargetZ, scale = 0.02f)
             scene.addEntity(e)
+            samples += e
         }
+        sampleScene.skybox = scene.skybox
+        sampleScene.indirectLight = scene.indirectLight
+        sampleScene.addEntity(sunEntity)
+        sampleScene.addEntity(anchorPointLight)
     }
 
     private val pointLightActive = BooleanArray(MAX_POINT_LIGHTS)
@@ -619,14 +318,68 @@ class Renderer3D(context: Context) {
         for (i in fromSlot.coerceAtLeast(0) until pointLights.size) clearPointLight(i)
     }
 
-    internal fun compile(builder: MaterialBuilder): Material {
-        val pkg = builder
-            .platform(MaterialBuilder.Platform.MOBILE)
-            .targetApi(MaterialBuilder.TargetApi.OPENGL)
-            .build()
-        check(pkg.isValid) { "Material compilation failed" }
-        val buffer = pkg.buffer
-        return Material.Builder().payload(buffer, buffer.remaining()).build(engine)
+    internal fun compile(shader: Shader): Material {
+        val pkg = compiled(shader)
+        return Material.Builder().payload(pkg, pkg.remaining()).build(engine).also {
+            materials += it
+            unprepared += it
+        }
+    }
+
+    /** An instance that lives as long as the renderer. */
+    internal fun instance(material: Material): MaterialInstance = material.createInstance().also { instances += it }
+
+    private fun compiled(shader: Shader): ByteBuffer {
+        try {
+            return readAsset(context, "shaders/${shader.file}")
+        } catch (_: IOException) {
+            // Changed since tools/shaders.py ran last.
+        }
+        val kept = File(context.cacheDir, "shaders/${shader.file}")
+        runCatching { kept.readBytes() }.getOrNull()?.let { return direct(it) }
+        Log.w("AgesOfSiege", "Shader ${shader.file} is not in the app, compiling it")
+        val pkg = shader.compile()
+        runCatching {
+            val bytes = ByteArray(pkg.remaining()).also { pkg.duplicate().get(it) }
+            kept.parentFile?.mkdirs()
+            val part = File(kept.path + ".part")
+            part.writeBytes(bytes)
+            part.renameTo(kept)
+        }
+        return pkg
+    }
+
+    /** Programs on their way to the graphics chip. */
+    class Preparation internal constructor(private var left: Int) {
+        private val since = SystemClock.uptimeMillis()
+        internal fun finished() { left-- }
+        /** (Nothing waits forever: what is missing then is prepared while drawing, as it would be without all this.) */
+        val done: Boolean get() = left <= 0 || SystemClock.uptimeMillis() - since > 8_000
+    }
+
+    /**
+     * Has the programs of all new materials and of [more] prepared in the background. A picture that needs a program
+     * which isn't ready waits for it, and whoever talks to the graphics driver in the meantime (closing the app, for
+     * example) waits too.
+     */
+    internal fun prepare(more: Collection<Material> = emptyList(), urgent: Boolean = false): Preparation {
+        val all = unprepared + more
+        unprepared.clear()
+        val p = Preparation(all.size)
+        val main = Handler(Looper.getMainLooper())
+        val bits = Material.UserVariantFilterBit.DIRECTIONAL_LIGHTING or Material.UserVariantFilterBit.DYNAMIC_LIGHTING or
+            Material.UserVariantFilterBit.SKINNING or Material.UserVariantFilterBit.FOG
+        for (m in all) m.compile(if (urgent) Material.CompilerPriorityQueue.CRITICAL else Material.CompilerPriorityQueue.HIGH, bits, main) { p.finished() }
+        engine.flush()
+        return p
+    }
+
+    private var firstShaders: Preparation? = null
+
+    /** Everything for the first picture has been created; it is drawn as soon as the programs are ready. */
+    fun begin(models: Collection<Material>) {
+        firstShaders = prepare(models, urgent = true)
+        nextSample()
     }
 
     private fun setupPostProcessing() {
@@ -768,10 +521,39 @@ class Renderer3D(context: Context) {
         applyFog(currentLook)
     }
 
+    private var high = true
+
+    /**
+     * The first pictures are drawn behind the start screen: one material after the other, then the world, then one
+     * effect more every time. A driver finishes a program when it is used for the first time, and with everything in one
+     * picture it is busy for seconds, for which a phone that is locked at that moment has to wait.
+     */
+    private var effects = 0
+    private var picturesWithThese = 0
+
+    private fun nextSample(): Boolean {
+        if (samples.isEmpty()) return false
+        if (sampleScene.hasEntity(samples.first())) sampleScene.remove(samples.removeAt(0))
+        samples.firstOrNull()?.let { sampleScene.addEntity(it) }
+        view.scene = if (samples.isNotEmpty()) sampleScene else if (showingRealm) realmScene else scene
+        return true
+    }
+
+    private fun nextEffect() {
+        if (nextSample() || ++picturesWithThese < 2) return
+        picturesWithThese = 0
+        if (effects < ALL_EFFECTS) {
+            effects++
+            setQuality(high)
+        } else ready = true
+    }
+
     /** High = ambient occlusion, bloom and MSAA 4x (no redundant FXAA); Low = FXAA + lower dynamic resolution. */
     fun setQuality(high: Boolean) {
-        view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { enabled = high }
-        view.bloomOptions = view.bloomOptions.apply { enabled = high }
+        this.high = high
+        view.isPostProcessingEnabled = effects >= 1
+        view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { enabled = high && effects >= 2 }
+        view.bloomOptions = view.bloomOptions.apply { enabled = high && effects >= 3 }
         view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply {
             enabled = high
             sampleCount = if (high) 4 else 1
@@ -787,7 +569,7 @@ class Renderer3D(context: Context) {
     }
 
     fun litInstance(color: Int, material: Material = litMaterial, alpha: Float = 1f): MaterialInstance {
-        val mi = material.createInstance()
+        val mi = instance(material)
         setTint(mi, color, alpha)
         mi.setParameter("flash", 0f)
         return mi
@@ -807,26 +589,22 @@ class Renderer3D(context: Context) {
     fun upload(b: MeshBuilder, index: IntArray? = null): Mesh {
         val n = b.vertexCount
         val stride = 32
-        val data = ByteBuffer.allocateDirect(n * stride).order(ByteOrder.nativeOrder())
+        // (One plain array filled here and copied in one go: a call into Filament for every vertex took half the time of
+        // a scene change.)
+        val words = IntArray(n * 8)
         val q = FloatArray(4)
+        var at = 0
         for (i in 0 until n) {
-            data.putFloat(b.positions[i * 3]); data.putFloat(b.positions[i * 3 + 1]); data.putFloat(b.positions[i * 3 + 2])
-            val nx = b.normals[i * 3]; val ny = b.normals[i * 3 + 1]; val nz = b.normals[i * 3 + 2]
-            // Any tangent perpendicular to the normal works for flat shading.
-            var tx: Float; var ty: Float; var tz: Float
-            if (abs(nx) < 0.9f) { tx = 0f; ty = nz; tz = -ny } else { tx = -nz; ty = 0f; tz = nx }
-            val tl = sqrt(tx * tx + ty * ty + tz * tz)
-            tx /= tl; ty /= tl; tz /= tl
-            val bx = ny * tz - nz * ty; val by = nz * tx - nx * tz; val bz = nx * ty - ny * tx
-            MathUtils.packTangentFrame(tx, ty, tz, bx, by, bz, nx, ny, nz, q)
-            data.putFloat(q[0]); data.putFloat(q[1]); data.putFloat(q[2]); data.putFloat(q[3])
+            words[at++] = b.positions[i * 3].toRawBits()
+            words[at++] = b.positions[i * 3 + 1].toRawBits()
+            words[at++] = b.positions[i * 3 + 2].toRawBits()
+            tangentFrame(b.normals[i * 3], b.normals[i * 3 + 1], b.normals[i * 3 + 2], q)
+            for (k in 0..3) words[at++] = q[k].toRawBits()
             val c = b.colors[i]
-            data.put((MeshBuilder.srgbToLinear(c shr 16 and 0xff) * 255f + 0.5f).toInt().toByte())
-            data.put((MeshBuilder.srgbToLinear(c shr 8 and 0xff) * 255f + 0.5f).toInt().toByte())
-            data.put((MeshBuilder.srgbToLinear(c and 0xff) * 255f + 0.5f).toInt().toByte())
-            data.put(MeshBuilder.paint(c).toByte())
+            words[at++] = LINEAR[c shr 16 and 0xff] or (LINEAR[c shr 8 and 0xff] shl 8) or (LINEAR[c and 0xff] shl 16) or ((MeshBuilder.paint(c).toInt() and 0xff) shl 24)
         }
-        data.flip()
+        val data = ByteBuffer.allocateDirect(n * stride).order(ByteOrder.nativeOrder())
+        data.asIntBuffer().put(words)
         val vb = VertexBuffer.Builder()
             .bufferCount(1)
             .vertexCount(n)
@@ -839,8 +617,7 @@ class Renderer3D(context: Context) {
 
         val count = index?.size ?: n
         val indices = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder())
-        if (index == null) for (i in 0 until n) indices.putInt(i) else for (i in index) indices.putInt(i)
-        indices.flip()
+        indices.asIntBuffer().put(index ?: IntArray(n) { it })
         val ib = IndexBuffer.Builder()
             .indexCount(count)
             .bufferType(IndexBuffer.Builder.IndexType.UINT)
@@ -850,6 +627,38 @@ class Renderer3D(context: Context) {
         val cx = (b.minB[0] + b.maxB[0]) / 2; val cy = (b.minB[1] + b.maxB[1]) / 2; val cz = (b.minB[2] + b.maxB[2]) / 2
         val hx = (b.maxB[0] - b.minB[0]) / 2 + 0.01f; val hy = (b.maxB[1] - b.minB[1]) / 2 + 0.01f; val hz = (b.maxB[2] - b.minB[2]) / 2 + 0.01f
         return Mesh(vb, ib, count, Box(cx, cy, cz, hx, hy, hz)).also { meshes += it }
+    }
+
+    /** The same as MathUtils.packTangentFrame with any tangent at right angles to the normal ([nx], [ny], [nz]). */
+    private fun tangentFrame(nx: Float, ny: Float, nz: Float, q: FloatArray) {
+        var tx: Float; var ty: Float; var tz: Float
+        if (abs(nx) < 0.9f) { tx = 0f; ty = nz; tz = -ny } else { tx = -nz; ty = 0f; tz = nx }
+        val tl = sqrt(tx * tx + ty * ty + tz * tz)
+        tx /= tl; ty /= tl; tz /= tl
+        val bx = ny * tz - nz * ty; val by = nz * tx - nx * tz; val bz = nx * ty - ny * tx
+        var x: Float; var y: Float; var z: Float; var w: Float
+        val trace = tx + by + nz
+        if (trace > 0f) {
+            val s = sqrt(trace + 1f) * 2f
+            w = s / 4f; x = (bz - ny) / s; y = (nx - tz) / s; z = (ty - bx) / s
+        } else if (tx > by && tx > nz) {
+            val s = sqrt(1f + tx - by - nz) * 2f
+            w = (bz - ny) / s; x = s / 4f; y = (bx + ty) / s; z = (nx + tz) / s
+        } else if (by > nz) {
+            val s = sqrt(1f + by - tx - nz) * 2f
+            w = (nx - tz) / s; x = (bx + ty) / s; y = s / 4f; z = (ny + bz) / s
+        } else {
+            val s = sqrt(1f + nz - tx - by) * 2f
+            w = (ty - bx) / s; x = (nx + tz) / s; y = (ny + bz) / s; z = s / 4f
+        }
+        val l = sqrt(x * x + y * y + z * z + w * w) * (if (w < 0f) -1f else 1f)
+        x /= l; y /= l; z /= l; w /= l
+        // The sign of w tells which way the frame is turned, so it must not vanish.
+        if (w < BIAS) {
+            w = BIAS
+            x *= BIASED; y *= BIASED; z *= BIASED
+        }
+        q[0] = -x; q[1] = -y; q[2] = -z; q[3] = -w
     }
 
     /** Creates a renderable entity (not yet added to the scene). */
@@ -913,7 +722,10 @@ class Renderer3D(context: Context) {
     }
 
     private fun readAsset(context: Context, path: String): ByteBuffer {
-        val bytes = context.assets.open(path).use { it.readBytes() }
+        return direct(context.assets.open(path).use { it.readBytes() })
+    }
+
+    private fun direct(bytes: ByteArray): ByteBuffer {
         return ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.flip() }
     }
 
@@ -1083,6 +895,11 @@ class Renderer3D(context: Context) {
         updateCamera()
         val sc = swapChain ?: return
         if (!uiHelper.isReadyToRender) return
+        if (firstShaders?.done == false) {
+            // Empty pictures behind the start screen keep the driver going.
+            if (renderer.beginFrame(sc, frameTimeNanos)) renderer.endFrame()
+            return
+        }
         if (renderer.beginFrame(sc, frameTimeNanos)) {
             val draw = drawMarkers.takeIf { !showingRealm }
             markerLayer.begin()
@@ -1091,7 +908,8 @@ class Renderer3D(context: Context) {
             rememberView()
             renderer.render(view)
             renderer.endFrame()
-            if (++framesDrawn >= 6 && !ready) ready = true
+            framesDrawn++
+            if (!ready) nextEffect()
         }
     }
 
@@ -1103,6 +921,8 @@ class Renderer3D(context: Context) {
             engine.destroyVertexBuffer(m.vb)
             engine.destroyIndexBuffer(m.ib)
         }
+        for (mi in instances) engine.destroyMaterialInstance(mi)
+        for (m in materials) engine.destroyMaterial(m)
         engine.destroyEntity(sunEntity)
         EntityManager.get().destroy(sunEntity)
         engine.destroyEntity(anchorPointLight)
@@ -1114,6 +934,7 @@ class Renderer3D(context: Context) {
         engine.destroyEntity(realmSunEntity)
         EntityManager.get().destroy(realmSunEntity)
         engine.destroyScene(realmScene)
+        engine.destroyScene(sampleScene)
         engine.destroyRenderer(renderer)
         engine.destroyView(view)
         engine.destroyScene(scene)

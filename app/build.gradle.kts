@@ -53,6 +53,9 @@ android {
         // The official game server (online worlds and party battles). To play on your own: -PgameServer=host[:port]
         buildConfigField("String", "GAME_SERVER", "\"${providers.gradleProperty("gameServer").getOrElse("ages-of-siege-pi5.tail20b2a.ts.net")}\"")
 
+        // Part of the fingerprint of the compiled shaders: another Filament needs new ones.
+        buildConfigField("String", "FILAMENT", "\"${libs.versions.filament.get()}\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

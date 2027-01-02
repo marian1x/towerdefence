@@ -78,3 +78,12 @@ blender --background --factory-startup --python tools/blender/icon_goblin.py -- 
 (transparent) it gives `drawable-nodpi/ic_launcher_back.webp` and `ic_launcher_front.webp`; `?layer=store` at 512 x 512 is the icon of the Play Store.
 `drawable/ic_launcher_mono.xml` is the one-colour version for themed icons and `drawable-nodpi/goblin_king.webp` the picture on the start screen;
 its lines are in `ui/StartQuotes.kt`.
+
+## Shaders
+
+The game's own materials are written in `engine/Shaders.kt`. Compiling them takes seconds, so the compiled files are part of the app
+(`app/src/main/assets/shaders`, one per material, with a fingerprint of source and Filament version in the name). After a change there, or a
+new Filament version: install the debug build, start it, wait for the main menu, run `python tools/shaders.py [device]` and build again. A file
+that is missing is compiled on the phone (slow, with a warning in the log); the unit test `ShadersTest` fails before it gets that far.
+
+A new material also belongs into `Renderer3D.prewarmMaterials`, and its instances come from `Renderer3D.instance`, which frees them in the right order.

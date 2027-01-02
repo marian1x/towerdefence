@@ -130,6 +130,16 @@ class RealmView internal constructor(
     private val drafts = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "realm").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
     private var draft: Pair<Long, java.util.concurrent.Future<Plan>>? = null
 
+    private var shaders: Renderer3D.Preparation? = null
+
+    /** Creates the painted land and the mist long before anybody opens the map. */
+    fun warmUp() {
+        if (shaders != null) return
+        ground
+        mist.value
+        shaders = r3d.prepare()
+    }
+
     /** Begins to draw the map of [world] if nobody has, and shows it as soon as it is finished. Returns whether it is there. */
     private fun ready(world: World, homes: () -> List<Pair<Int, Int>>, show: Boolean = true): Boolean {
         if (builtSeed == world.seed) return true
@@ -137,7 +147,9 @@ class RealmView internal constructor(
             val cities = homes().map { (x, y) -> world.idx(x, y) }
             (world.seed to drafts.submit<Plan> { Plan(world, cities) }).also { draft = it }
         }
-        if (!show || !now.second.isDone) return false
+        if (!show) return false
+        warmUp()
+        if (!now.second.isDone || shaders?.done != true) return false
         draft = null
         build(world.seed, now.second.get())
         return true

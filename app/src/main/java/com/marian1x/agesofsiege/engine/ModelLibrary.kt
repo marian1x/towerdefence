@@ -2,6 +2,7 @@ package com.marian1x.agesofsiege.engine
 
 import android.content.Context
 import com.google.android.filament.EntityManager
+import com.google.android.filament.Material
 import com.google.android.filament.Scene
 import com.google.android.filament.gltfio.Animator
 import com.google.android.filament.gltfio.AssetLoader
@@ -165,6 +166,7 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
         val queue = free.getOrPut(pool) { ArrayDeque() }
         for (inst in instances) {
             inst ?: continue
+            if (inst === instances[0]) for (mi in inst.materialInstances) mi.material.let { shaderByAddress.putIfAbsent(it.nativeObject, it) }
             for (e in inst.entities) {
                 if (rm.hasComponent(e)) {
                     val ri = rm.getInstance(e)
@@ -224,6 +226,11 @@ class ModelLibrary(private val r: Renderer3D, private val context: Context) {
             if ((free[name]?.size ?: 0) < count) grow(name, count)
         }
     }
+
+    private val shaderByAddress = LinkedHashMap<Long, Material>()
+
+    /** The materials of all models loaded so far. (UbershaderProvider.getMaterials crashes in Filament 1.81.) */
+    val shaders: Collection<Material> get() = shaderByAddress.values
 
     fun destroy() {
         for (a in assets) assetLoader.destroyAsset(a)

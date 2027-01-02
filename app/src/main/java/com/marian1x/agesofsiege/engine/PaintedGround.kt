@@ -6,7 +6,6 @@ import com.google.android.filament.Material
 import com.google.android.filament.MaterialInstance
 import com.google.android.filament.Texture
 import com.google.android.filament.TextureSampler
-import com.google.android.filament.filamat.MaterialBuilder
 import com.marian1x.agesofsiege.core.Era
 import com.marian1x.agesofsiege.core.LevelTheme
 import com.marian1x.agesofsiege.core.Tile
@@ -126,8 +125,8 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
     /** The brush strokes; the realm map is painted with them too. */
     val detail: Texture
 
-    private val material: Material = buildMaterial()
-    val instance: MaterialInstance = material.createInstance()
+    val material: Material = r3d.compile(Shaders.PAINTED_GROUND)
+    val instance: MaterialInstance = r3d.instance(material)
     private var mask: Texture? = null
     private var maskW = 0
     private var maskH = 0
@@ -481,154 +480,5 @@ internal class PaintedGround(private val r3d: Renderer3D, context: Context) {
             }
         }
         return out
-    }
-
-    private fun buildMaterial(): Material {
-        MaterialBuilder.init()
-        return try {
-            val b = MaterialBuilder().name("paintedGround")
-                .samplerParameter(
-                    MaterialBuilder.SamplerType.SAMPLER_2D, MaterialBuilder.SamplerFormat.FLOAT,
-                    MaterialBuilder.ParameterPrecision.HIGH, "mask",
-                )
-                .samplerParameter(
-                    MaterialBuilder.SamplerType.SAMPLER_2D, MaterialBuilder.SamplerFormat.FLOAT,
-                    MaterialBuilder.ParameterPrecision.MEDIUM, "detail",
-                )
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "origin")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "field")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "clouds")
-                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "tech")
-            for (name in listOf("grassDark", "grassLight", "dry", "forest", "road", "roadLight", "bank", "bankDark", "glow", "waterDeep", "waterShallow", "foam")) {
-                b.uniformParameter(MaterialBuilder.UniformType.FLOAT4, name)
-            }
-            r3d.compile(
-                b.shading(MaterialBuilder.Shading.LIT)
-                    .material(
-                        """
-                        void material(inout MaterialInputs material) {
-                            highp vec2 p = getUserWorldPosition().xz;
-                            highp vec4 m = texture(materialParams_mask, (p - materialParams.origin.xy) / materialParams.origin.zw);
-                            // Close-up strokes, a larger turned copy that breaks up the repetition, and broad sweeps.
-                            vec3 fine = texture(materialParams_detail, p * 0.125).rgb;
-                            vec3 mid = texture(materialParams_detail, vec2(p.y, -p.x) * 0.047 + 0.31).rgb;
-                            // (Bent out of line: noise this large would show its grid as straight edges.)
-                            vec2 bend = (mid.gr - 0.5) * 0.05;
-                            vec3 broad = texture(materialParams_detail, vec2(p.x + p.y, p.y - p.x) * 0.0143 + 0.17 + bend).rgb;
-                            highp float t = getUserTime().x;
-
-                            // Blades hang over the edges of roads and ponds; a slow wobble keeps the edges hand-drawn.
-                            // (Streets of the last age have ruler-straight edges.)
-                            float tech = materialParams.tech;
-                            float wobble = (mid.g - 0.5) * 0.3 * (1.0 - tech);
-                            float hang = fine.b * 0.12 * (1.0 - tech);
-                            float roadIn = -(m.r + wobble * 0.5 + hang);
-                            float pondIn = -(m.g + wobble * 1.15 + hang * 0.45);
-                            float inside = max(roadIn, pondIn);
-                            float aa = max(fwidth(m.r + m.g) * 0.7, 0.008);
-                            float sunk = smoothstep(-aa, aa, inside);
-                            float isPond = smoothstep(-0.02, 0.02, pondIn - roadIn);
-                            // The far side shows an earth bank, the near side only a thin dark lip.
-                            float farSide = smoothstep(0.35, -0.75, m.b);
-                            float bankW = mix(0.035, 0.15, farSide) * (0.8 + 0.4 * fine.g) + isPond * 0.03;
-
-                            // Meadow: broad light and dark sweeps, painted strokes, dry patches.
-                            float strokes = materialParams.grassDark.a;
-                            float sweep = smoothstep(0.36, 0.64, broad.r * 0.55 + mid.r * 0.45);
-                            vec3 grass = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, sweep);
-                            grass = mix(grass, materialParams.dry.rgb, smoothstep(0.55, 0.7, broad.g) * materialParams.dry.a);
-                            vec2 beyond = max(materialParams.field.xy - p, p - materialParams.field.zw);
-                            float outside = smoothstep(-0.2, 2.6, max(beyond.x, beyond.y));
-                            grass = mix(grass, materialParams.forest.rgb, outside * 0.8);
-                            grass *= 1.0 + ((fine.r - 0.5) * 0.8 + (mid.r - 0.5) * 0.3) * strokes;
-                            // A plaza of big slabs, one to a tile, crossed by service channels with a line of running light.
-                            float aaP = max(fwidth(p.x) + fwidth(p.y), 0.004) * 0.6;
-                            highp vec2 cell = floor(p);
-                            vec2 toJoint = min(fract(p), 1.0 - fract(p));
-                            float tone = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 437.585);
-                            float joint = 1.0 - smoothstep(0.012, 0.012 + aaP, min(toJoint.x, toJoint.y));
-                            vec3 plate = mix(materialParams.grassDark.rgb, materialParams.grassLight.rgb, clamp(0.28 + 0.34 * tone + (broad.r - 0.5) * 1.3, 0.0, 1.0));
-                            // Every slab is worn a little differently: some carry ribs, some a frame.
-                            float ribs = step(0.9, tone) * step(0.5, fract(p.x * 8.0)) * (1.0 - smoothstep(0.03, 0.1, aaP));
-                            float frame = step(0.55, tone) * step(tone, 0.72) * smoothstep(0.1, 0.1 + aaP, min(toJoint.x, toJoint.y)) * (1.0 - smoothstep(0.13, 0.13 + aaP, min(toJoint.x, toJoint.y)));
-                            plate *= 1.0 - joint * 0.22 - ribs * 0.12 - frame * 0.14;
-                            plate *= 1.0 + (fine.g - 0.5) * 0.12;
-                            highp vec2 lane = abs(fract(p / vec2(6.0, 5.0)) - 0.5) * vec2(6.0, 5.0);
-                            float toLane = min(lane.x, lane.y);
-                            float channel = 1.0 - smoothstep(0.15, 0.15 + aaP, toLane);
-                            plate = mix(plate, materialParams.road.rgb * 1.25, channel * 0.85);
-                            plate = mix(plate, materialParams.grassLight.rgb * 1.35, (1.0 - smoothstep(0.02, 0.02 + aaP, abs(toLane - 0.17))) * 0.6);
-                            plate = mix(plate, materialParams.forest.rgb, outside * 0.45);
-                            highp float along = lane.x < lane.y ? p.y : p.x;
-                            float run = fract(along * 0.11 - t * 0.16 + fract(sin(dot(floor(p / vec2(6.0, 5.0)), vec2(7.1, 3.3))) * 91.7));
-                            float circuit = (1.0 - smoothstep(0.022, 0.022 + aaP, toLane)) * (0.22 + 1.2 * smoothstep(0.7, 1.0, run));
-                            plate = mix(plate, materialParams.glow.rgb, min(circuit, 1.0) * 0.75);
-                            grass = mix(grass, plate, tech);
-                            // Sunlit rim right above the bank.
-                            float rim = smoothstep(-0.14, -0.01, inside) * (1.0 - sunk);
-                            grass = mix(grass, materialParams.grassLight.rgb * 1.12, rim * mix(0.15, 0.55, farSide));
-
-                            // Packed dirt: worn lighter toward the middle, brushed and pebbled.
-                            float worn = smoothstep(0.08, 0.42, roadIn + (mid.g - 0.5) * 0.35);
-                            vec3 dirt = mix(materialParams.road.rgb, materialParams.roadLight.rgb, worn);
-                            dirt *= 1.0 + (fine.g - 0.5) * 0.45;
-                            dirt *= 1.0 - smoothstep(0.52, 0.72, 1.0 - broad.g) * 0.12;
-                            // Streets: asphalt with painted edges and a dashed line down the middle.
-                            vec3 street = mix(materialParams.road.rgb, materialParams.roadLight.rgb, 0.35 + 0.5 * (fine.g - 0.5) + 0.4 * broad.g);
-                            dirt = mix(dirt, street, tech);
-                            float edgeLine = smoothstep(0.17, 0.17 + aa, roadIn) * (1.0 - smoothstep(0.2, 0.2 + aa, roadIn));
-                            float guide = smoothstep(0.515, 0.515 + aa, roadIn) * step(0.5, fract((p.x + p.y) * 0.8)) * tech;
-                            dirt = mix(dirt, vec3(0.8, 0.85, 0.95), edgeLine * 0.45 * tech);
-                            dirt = mix(dirt, vec3(1.0, 0.8, 0.35), guide * 0.85);
-                            // Shade cast by the bank, and a softer one hugging the near edge.
-                            dirt *= 1.0 - (1.0 - smoothstep(bankW, bankW + mix(0.08, 0.26, farSide), roadIn)) * mix(0.16, 0.3, farSide);
-
-                            // Ponds: shallow ring, deep center, foam lapping at the shore.
-                            float flow = materialParams.waterDeep.a;
-                            highp float tf = t * flow;
-                            float wa = texture(materialParams_detail, p * 0.09 + vec2(tf * 0.011, tf * 0.007)).g;
-                            float wb = texture(materialParams_detail, vec2(p.y, p.x) * 0.13 - vec2(tf * 0.009, -tf * 0.012)).g;
-                            float depth = pondIn - bankW;
-                            float lap = 0.026 + 0.016 * sin(tf * 1.4 + (wa - 0.5) * 14.0);
-                            float foam = (1.0 - smoothstep(lap - 0.015, lap + 0.015, depth)) * 0.7;
-                            float glint = smoothstep(0.6, 0.68, wa * 0.5 + wb * 0.5) * 0.2 * min(flow, 1.0);
-                            vec3 pond = mix(materialParams.waterShallow.rgb, materialParams.waterDeep.rgb, smoothstep(0.02, 0.65, depth + (wa - 0.5) * 0.3));
-                            pond = mix(pond, materialParams.foam.rgb, clamp(foam + glint, 0.0, 1.0));
-
-                            // Earth bank between the meadow and whatever lies below it.
-                            float onBank = 1.0 - smoothstep(bankW - aa, bankW + aa, inside);
-                            vec3 earth = mix(materialParams.bank.rgb, materialParams.bankDark.rgb, smoothstep(0.15, 1.0, inside / bankW));
-                            earth *= 1.0 + (fine.g - 0.5) * 1.1 * (1.0 - tech);
-                            vec3 low = mix(mix(dirt, pond, isPond), earth, onBank);
-                            vec3 col = mix(grass, low, sunk);
-                            float wetness = sunk * isPond * (1.0 - onBank);
-
-                            // Soft shade under trees and rocks (cooler, never black), then drifting cloud shadows.
-                            col *= mix(vec3(0.42, 0.5, 0.56), vec3(1.0), clamp(m.a, 0.0, 1.0));
-                            float cloud = texture(materialParams_detail, vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6) * 0.016 + bend + vec2(t * 0.0042, t * 0.0024)).g;
-                            col *= 1.0 - smoothstep(0.5, 0.66, cloud) * materialParams.clouds * 0.3;
-
-                            material.normal = normalize(vec3((wa - 0.5) * 0.5 * wetness * flow, (wb - 0.5) * 0.5 * wetness * flow, 1.0));
-                            prepareMaterial(material);
-                            material.baseColor = vec4(col, 1.0);
-                            material.roughness = mix(mix(0.95, 0.42, tech), mix(0.22, 0.7, foam), wetness);
-                            material.metallic = 0.0;
-                            material.reflectance = mix(mix(0.15, 0.45, tech), 0.45, wetness);
-                            // Glowing cracks in the banks and lava pools (Ashen Marches).
-                            float pulse = 0.7 + 0.3 * sin(t * 1.8 + p.x * 2.7 + p.y * 1.3);
-                            float cracks = sunk * onBank * smoothstep(0.5, 0.62, fine.g);
-                            // The last age: light along every kerb and shore, in the seams and down the streets.
-                            float kerb = smoothstep(bankW - aa, bankW + aa, inside) * (1.0 - smoothstep(bankW + 0.045, bankW + 0.045 + aa * 2.0, inside));
-                            float neon = kerb * 0.95 + (1.0 - sunk) * circuit * 0.6 + sunk * (1.0 - isPond) * guide * 0.15;
-                            vec3 glowCol = materialParams.glow.rgb * mix(cracks, neon, tech) * materialParams.glow.a * pulse;
-                            glowCol += pond * wetness * materialParams.foam.a * (0.8 + 0.2 * pulse);
-                            material.emissive = vec4(glowCol, 0.0);
-                        }
-                        """.trimIndent(),
-                    ),
-            )
-        } finally {
-            MaterialBuilder.shutdown()
-        }
     }
 }

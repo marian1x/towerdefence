@@ -52,7 +52,8 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     repeat(3) { withFrameNanos { } }
                     val begun = SystemClock.uptimeMillis()
-                    val c = GameController(this@MainActivity).also { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) it.start() }
+                    val c = GameController.create(this@MainActivity) { withFrameNanos { } }
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) c.start()
                     controller = c
                     delay(QUOTE_MS - (SystemClock.uptimeMillis() - begun))
                     c.quoteRead = true

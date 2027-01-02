@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import com.marian1x.agesofsiege.game.DiskWriter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -150,7 +151,10 @@ object AppUpdater {
                 val apk = withContext(Dispatchers.IO) { download(app, release) }
                 state = UpdateState.Installing(release)
                 beforeInstall?.invoke()
-                withContext(Dispatchers.IO) { install(app, apk) }
+                withContext(Dispatchers.IO) {
+                    DiskWriter.flush()
+                    install(app, apk)
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "Update failed", t)
                 state = UpdateState.Failed("Download failed: ${t.message ?: "unknown error"}", release)

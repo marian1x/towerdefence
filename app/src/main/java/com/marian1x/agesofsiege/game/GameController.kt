@@ -328,9 +328,7 @@ class HudState {
 }
 
 /** Where a camera looks from: orbit target, distance, pitch and yaw. One per view (base / realm). */
-class GameController(private val context: Context) : Choreographer.FrameCallback {
-    val r3d = Renderer3D(context)
-    private val models = ModelLibrary(r3d, context)
+class GameController private constructor(private val context: Context, val r3d: Renderer3D, private val models: ModelLibrary) : Choreographer.FrameCallback {
     val hud = HudState()
     /** Bumped every frame so the overlay canvas redraws. */
     val frame = mutableIntStateOf(0)
@@ -357,7 +355,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     /** [campaign] shows the online city right now, so it must not be saved over the player's own realm. */
     private var showingCity = false
     val game: BaseGame get() = battle?.game ?: city?.raid?.game ?: city?.siege?.game ?: campaign.base
-    val hasSave: Boolean get() = saveFile.exists()
+    val hasSave: Boolean get() = DiskWriter.exists(saveFile)
     /** Coins flying to the gold counter (drawn by the HUD overlay). */
     val coinFlies = ArrayList<CoinFly>()
     /** A fixed realm used as the illustrated campaign map. */
@@ -510,6 +508,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val volleyMi = r3d.litInstance(0xFF5533, r3d.ghostMaterial, 0.3f)
     private val volleyEntity = r3d.createRenderable(mesh("disc") { Models.discMesh(this) }, volleyMi, shadows = false)
     private var gridEntity = 0
+    private var gridMesh: Mesh? = null
+    private val gridMi = r3d.litInstance(0xFFFFFF, r3d.ghostMaterial, 0.24f)
     private var ringShown = false
     private var nextRingShown = false
     private var buildRangeShown = false
@@ -556,13 +556,14 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private var weatherTimer = 0f
     private var keepSmokeTimer = 0f
 
-    init {
-        models.warmUp("raider" to 16, "arrow" to 16, "archer_crew" to 8)
+    /** The last step of [create]. */
+    private fun settle() {
         buildWorld()
         r3d.camTargetX = 14f
         r3d.camTargetZ = 8.6f
         r3d.setQuality(prefs.highQuality)
         refreshHud()
+        r3d.begin(models.shaders)
     }
 
     /** The simulation only runs while playing (not on menus or open dialogs). */
@@ -579,10 +580,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     // ------------------------------------------------------------ campaign battles
 
-    private val profileFile get() = AtomicFile(File(context.filesDir, "profile.json"))
+    private val profileFile get() = File(context.filesDir, "profile.json")
 
     private fun loadProfile(): PlayerProfile = try {
-        PlayerProfile.fromJson(profileFile.readFully().decodeToString())
+        PlayerProfile.fromJson(AtomicFile(profileFile).readFully().decodeToString())
     } catch (_: FileNotFoundException) {
         PlayerProfile()
     } catch (t: Throwable) {
@@ -591,19 +592,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     fun saveProfile() {
-        val file = profileFile
-        try {
-            val stream = file.startWrite()
-            try {
-                stream.write(profile.toJson().encodeToByteArray())
-                file.finishWrite(stream)
-            } catch (t: Throwable) {
-                file.failWrite(stream)
-                throw t
-            }
-        } catch (t: Throwable) {
-            Log.w("AgesOfSiege", "Profile save failed", t)
-        }
+        DiskWriter.write(profileFile, profile.toJson().encodeToByteArray())
         hud.profileVersion++
     }
 
@@ -2263,6 +2252,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     private val saveFile get() = File(context.filesDir, "base_save.json")
 
     private fun loadOrNew(): Campaign {
+        DiskWriter.flush() // the last window of the game may have closed a moment ago
         try {
             val text = AtomicFile(saveFile).readFully().decodeToString()
             return if (text.contains("\"base\"")) {
@@ -2283,17 +2273,8 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
 
     fun save() {
         if (campaign.mp != null || showingCity) return // matches and the online city are not saved over the single-player game
-        val file = AtomicFile(saveFile)
         try {
-            val contents = campaign.toSave().toJson().encodeToByteArray()
-            val stream = file.startWrite()
-            try {
-                stream.write(contents)
-                file.finishWrite(stream)
-            } catch (t: Throwable) {
-                file.failWrite(stream)
-                throw t
-            }
+            DiskWriter.write(saveFile, campaign.toSave().toJson().encodeToByteArray())
         } catch (t: Throwable) {
             Log.w("AgesOfSiege", "Save failed", t)
         }
@@ -2848,7 +2829,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             }
         }
         if (gridEntity != 0) r3d.destroyEntity(gridEntity)
-        gridEntity = r3d.createRenderable(r3d.upload(grid), r3d.litInstance(0xFFFFFF, r3d.ghostMaterial, 0.24f), shadows = false)
+        gridMesh?.let { r3d.destroyMesh(it) }
+        val lines = r3d.upload(grid)
+        gridMesh = lines
+        gridEntity = r3d.createRenderable(lines, gridMi, shadows = false)
         r3d.setTransform(gridEntity, 0f, 0f, 0f)
         gridShown = false
     }
@@ -3111,6 +3095,7 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
             refreshHud()
         }
         r3d.render(frameTimeNanos)
+        if (r3d.ready) realm.warmUp()
         frame.intValue++
     }
 
@@ -5249,6 +5234,34 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     companion object {
+        /**
+         * Builds the whole game. Every step takes a moment, so [pause] lets the system and the start screen have
+         * their turn in between: an app that leaves a touch unanswered for five seconds "isn't responding".
+         */
+        suspend fun create(context: Context, pause: suspend () -> Unit): GameController {
+            val r3d = Renderer3D(context)
+            var models: ModelLibrary? = null
+            var game: GameController? = null
+            try {
+                pause()
+                models = ModelLibrary(r3d, context)
+                models.warmUp("raider" to 16, "arrow" to 16, "archer_crew" to 8)
+                pause()
+                game = GameController(context, r3d, models)
+                pause()
+                game.settle()
+                pause()
+                return game
+            } catch (t: Throwable) {
+                // The window was closed in the meantime.
+                if (game != null) game.destroy() else {
+                    models?.destroy()
+                    r3d.destroy()
+                }
+                throw t
+            }
+        }
+
         /** Kenney mini characters are ~1 unit tall; raiders are drawn a bit over half a tile tall. */
         /** Fixed realm seed of the illustrated campaign map. */
         const val CAMPAIGN_MAP_SEED = 0x5E1A6E5L

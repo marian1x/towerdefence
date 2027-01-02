@@ -5,7 +5,6 @@ import com.google.android.filament.EntityManager
 import com.google.android.filament.IndexBuffer
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.VertexBuffer
-import com.google.android.filament.filamat.MaterialBuilder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.cos
@@ -21,26 +20,7 @@ import kotlin.math.sin
  */
 class MarkerLayer(private val r3d: Renderer3D) {
     private val engine = r3d.engine
-    private val material = r3d.compile(
-        MaterialBuilder()
-            .name("marker")
-            .require(MaterialBuilder.VertexAttribute.COLOR)
-            .vertexDomain(MaterialBuilder.VertexDomain.VIEW)
-            .shading(MaterialBuilder.Shading.UNLIT)
-            .blending(MaterialBuilder.BlendingMode.TRANSPARENT)
-            .doubleSided(true)
-            .depthWrite(false)
-            .depthCulling(false)
-            .material(
-                """
-                void material(inout MaterialInputs material) {
-                    prepareMaterial(material);
-                    vec4 c = getColor();
-                    material.baseColor = vec4(c.rgb * c.a, c.a);
-                }
-                """.trimIndent(),
-            ),
-    )
+    private val material = r3d.compile(Shaders.MARKER)
 
     private val vertices = VertexBuffer.Builder()
         .bufferCount(1)
@@ -72,7 +52,7 @@ class MarkerLayer(private val r3d: Renderer3D) {
         RenderableManager.Builder(1)
             .boundingBox(Box(0f, 0f, 0f, 1e4f, 1e4f, 1e4f))
             .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, vertices, indices, 0, 6)
-            .material(0, material.createInstance())
+            .material(0, r3d.instance(material))
             .culling(false)
             .castShadows(false)
             .receiveShadows(false)
