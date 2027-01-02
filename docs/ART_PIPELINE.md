@@ -65,3 +65,16 @@ python tools\art\ground_texture.py "$PWD"
 - Colours live in the vertices; the materials are only `Paint`, `Shine`, `Glow` and `Frost`. No textures, no outlines.
 - Budget: troops and raiders 3-5k triangles, towers and houses 2-8k, the Keep 23k. Small parts are plain 12-triangle boxes.
 - To restyle: edit the functions in `stronghold.py` or `figures.py`, rebuild with `--sheet`, then re-render the icons.
+
+## Launcher icon and start screen
+
+The goblin with the stolen crown is a sculpture of its own (`tools/blender/icon_goblin.py`, distance fields and Cycles), not a model of the game:
+
+```
+blender --background --factory-startup --python tools/blender/icon_goblin.py -- tools/blender/out/icon_goblin.png 1280 128
+```
+
+`tools/blender/icon_layers.html` puts it on its background. Opened in a browser window of 432 x 432 with `?layer=back` and `?layer=front`
+(transparent) it gives `drawable-nodpi/ic_launcher_back.webp` and `ic_launcher_front.webp`; `?layer=store` at 512 x 512 is the icon of the Play Store.
+`drawable/ic_launcher_mono.xml` is the one-colour version for themed icons and `drawable-nodpi/goblin_king.webp` the picture on the start screen;
+its lines are in `ui/StartQuotes.kt`.

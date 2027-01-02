@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8">
+<style>
+  /* ?layer=back | front | both (round mask, as a launcher shows it) | store (the square of the Play Store). 108 units wide, only the middle 72 are sure to be seen. */
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: transparent; }
+  #all { position: absolute; inset: 0; transform-origin: 50% 50%; }
+  #all > div { position: absolute; inset: 0; }
+  .sky { position: absolute; inset: 0; background: radial-gradient(circle at 50% 48%, #ffe3a8 0, #ff8fd0 17%, #b449f2 32%, #6b2ce6 50%, #30149c 76%); }
+  .rays { position: absolute; inset: -30%; background: repeating-conic-gradient(from 5deg at 50% 49%, rgba(255, 190, 250, .30) 0 10deg, transparent 10deg 20deg); -webkit-mask: radial-gradient(circle, #000 15%, transparent 52%); }
+  .hero { position: absolute; width: 84%; left: 9.3%; top: 9.3%; filter: drop-shadow(0 0 .55vw #1c0a4a) drop-shadow(0 0 .35vw #1c0a4a) drop-shadow(0 1vw 1.4vw rgba(20, 4, 70, .55)) saturate(1.1); }
+</style>
+<div id="all">
+  <div id="back"><div class="sky"></div><div class="rays"></div></div>
+  <div id="front"><img class="hero" ></div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search), layer = q.get('layer') || 'both';
+  document.querySelector('.hero').src = q.get('hero') || 'out/icon_goblin.png';
+  if (layer === 'back') document.getElementById('front').remove();
+  if (layer === 'front') document.getElementById('back').remove();
+  if (layer === 'both') document.body.style.clipPath = 'circle(33.33vw at 50vw 50vh)';
+  if (layer === 'store') document.getElementById('all').style.transform = 'scale(1.36)';
+</script>

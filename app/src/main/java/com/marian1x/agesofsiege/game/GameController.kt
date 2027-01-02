@@ -5059,7 +5059,10 @@ class GameController(private val context: Context) : Choreographer.FrameCallback
     }
 
     /** The 3D world is on the screen; until then the loading picture covers it. */
-    val sceneReady: Boolean get() = r3d.ready
+    val sceneReady: Boolean get() = r3d.ready && quoteRead
+
+    /** The line on the start screen was there long enough to be read, even on a very fast phone. */
+    var quoteRead by mutableStateOf(false)
 
     /** Moves the realm camera to a cell (e.g. a report or a landmark). */
     fun focusRealmCell(x: Int, y: Int) = cam.focusRealmCell(x, y)

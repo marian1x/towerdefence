@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -26,6 +28,9 @@ import com.marian1x.agesofsiege.ui.GameScreen
 import com.marian1x.agesofsiege.ui.LoadingVeil
 import com.marian1x.agesofsiege.update.AppUpdater
 import com.marian1x.agesofsiege.update.UpdateCheckWorker
+
+/** So long the line on the start screen can be read at least. */
+private const val QUOTE_MS = 2_200L
 
 class MainActivity : ComponentActivity() {
     /** Null while the loading picture is drawn for the first time: building the 3D world takes a moment. */
@@ -46,7 +51,11 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 LaunchedEffect(Unit) {
                     repeat(3) { withFrameNanos { } }
-                    controller = GameController(this@MainActivity).also { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) it.start() }
+                    val begun = SystemClock.uptimeMillis()
+                    val c = GameController(this@MainActivity).also { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) it.start() }
+                    controller = c
+                    delay(QUOTE_MS - (SystemClock.uptimeMillis() - begun))
+                    c.quoteRead = true
                 }
                 Box {
                     controller?.let { GameScreen(it) }

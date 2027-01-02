@@ -29,6 +29,14 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.marian1x.agesofsiege.R
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -181,19 +189,28 @@ internal fun Modifier.entrance(shown: Boolean, order: Int, fromTop: Boolean = fa
     }
 }
 
-/** Covers the black window while the 3D world is being prepared, then fades away. */
+/** Covers the black window while the 3D world is being prepared, then fades away. The goblin of the icon tells a joke. */
 @Composable
 internal fun LoadingVeil(ready: Boolean) {
+    val context = LocalContext.current
+    val quote = rememberSaveable(saver = StartQuotes.Saver) { StartQuotes.next(context) }
     AnimatedVisibility(!ready, enter = EnterTransition.None, exit = fadeOut(tween(650))) {
         Column(
             Modifier.fillMaxSize().noTouch(Unit)
                 .background(Brush.verticalGradient(listOf(Color(0xFF3B5BB5), Color(0xFF26307A), Color(0xFF14163F)))),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Image(painterResource(R.drawable.goblin_king), contentDescription = null, modifier = Modifier.fillMaxHeight(0.42f))
             GameTitleEmblem()
-            Spacer(Modifier.height(18.dp))
-            val dots by rememberInfiniteTransition(label = "loading").animateFloat(0f, 4f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "dots")
-            GameText("Raising the walls" + ".".repeat(dots.toInt().coerceAtMost(3)), Modifier.width(150.dp), color = Color(0xFFD8E6F8), fontSize = 15.sp)
+            Spacer(Modifier.height(14.dp))
+            GameText("\u201C${quote.text}\u201D", Modifier.widthIn(max = 620.dp).padding(horizontal = 24.dp), fontSize = 19.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(4.dp))
+            GameText("\u2014 ${quote.by}", color = Color(0xFFFFD84A), fontSize = 13.sp)
+            Spacer(Modifier.height(12.dp))
+            val step by rememberInfiniteTransition(label = "loading").animateFloat(0f, 3f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "dots")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) { i -> Box(Modifier.size(8.dp).graphicsLayer { alpha = if (step.toInt() == i) 1f else 0.3f }.background(Color(0xFFD8E6F8), CircleShape)) }
+            }
         }
     }
 }
